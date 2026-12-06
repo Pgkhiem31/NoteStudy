@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createNote, deleteNote, listNotes, renameNote } from "./api";
 import type { Note } from "./api";
 import { StudyIcon } from "./StudyIcon";
+import { ButtonLabel, LoadingStatus } from "./Loading";
 
 const noteDate = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 
@@ -49,7 +50,9 @@ export function ActionDialog({ title, description, initialName, submitLabel, dan
         <div className="dialog-actions">
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>Hủy</button>
           <button className={"btn" + (danger ? " btn-danger" : "")}
-            disabled={busy || (initialName !== undefined && !name.trim())}>{busy ? "Đang xử lý…" : submitLabel}</button>
+            disabled={busy || (initialName !== undefined && !name.trim())}>
+            <ButtonLabel pending={busy ? "Đang xử lý" : undefined}>{submitLabel}</ButtonLabel>
+          </button>
         </div>
       </form>
     </dialog>
@@ -85,7 +88,7 @@ export function NoteManagement() {
             </div>
             <button type="button" className="btn" onClick={() => setDialog({ kind: "new" })}><StudyIcon name="plus" />Tạo NoteStudy</button>
           </div>
-          {status === "loading" && <p className="note-list-state" role="status">Đang tải danh sách…</p>}
+          {status === "loading" && <LoadingStatus className="note-list-state loading-center" label="Đang tải danh sách NoteStudy" />}
           {status === "error" && (
             <div className="note-list-state"><p role="alert">Không tải được danh sách NoteStudy.</p>
               <button type="button" className="btn btn-quiet" onClick={() => setRetryKey((value) => value + 1)}>Tải lại</button>

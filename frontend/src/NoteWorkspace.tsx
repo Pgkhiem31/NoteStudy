@@ -5,6 +5,7 @@ import type { Answer, Note, NoteExchange, NoteUpload, Provider } from "./api";
 import { AnswerContent } from "./AnswerContent";
 import { ActionDialog, Brand } from "./NoteManagement";
 import { StudyIcon } from "./StudyIcon";
+import { ButtonLabel, LoadingStatus, Spinner } from "./Loading";
 
 const suggestions = [
   { icon: "summary", label: "Tóm tắt tài liệu", prompt: "Tóm tắt những ý chính trong tài liệu." },
@@ -36,6 +37,8 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
   const [uploads, setUploads] = useState<NoteUpload[]>([]);
   const [uploadError, setUploadError] = useState("");
   const [uploadLoading, setUploadLoading] = useState(true);
+  const [refreshingUploads, setRefreshingUploads] = useState(false);
+  const [retryingUploads, setRetryingUploads] = useState<string[]>([]);
   const [localUploads, setLocalUploads] = useState<LocalUpload[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string>();
   const [provider, setProvider] = useState<Provider>("gemini");
@@ -106,7 +109,7 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
 
   useLayoutEffect(() => {
     if (chatHistory.current) chatHistory.current.scrollTop = chatHistory.current.scrollHeight;
-  }, [messages]);
+  }, [messages, busy]);
 
   function replaceUpload(upload: NoteUpload) {
     uploadRevision.current++;
@@ -132,11 +135,14 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
   }
 
   async function retryFile(uploadId: string) {
+    setRetryingUploads((current) => [...current, uploadId]);
     try {
       replaceUpload(await retryUpload(noteId, uploadId));
       setUploadError("");
     } catch (error) {
       setUploadError(error instanceof ApiError ? error.message : "Chưa thể thử lại tệp này.");
+    } finally {
+      setRetryingUploads((current) => current.filter((id) => id !== uploadId));
     }
   }
 
@@ -154,7 +160,8 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
     setMessages((items) => [...items, { id, kind: "question", text, time: new Date().toISOString() }]);
     try {
       const exchange = await ask(noteId, text, provider, selected?.doc_id);
-      setMessages((items) => [...items.filter((item) => item.id !== id), ...exchangeMessages(exchange)]);
+      const [savedQuestion, answer] = exchangeMessages(exchange);
+      setMessages((items) => [...items.map((item) => item.id === id ? { ...savedQuestion, id } : item), answer]);
     } catch (error) {
       setMessages((items) => [...items, {
         id: id + ":error", kind: "error",
@@ -193,9 +200,9 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
       {!note ? (
         <main className="note-management">
           <section className="glass-panel note-catalog note-list-state">
-            <h1>{loadError ? "Không mở được NoteStudy" : "Đang mở NoteStudy…"}</h1>
-            {loadError && <><p role="alert">{loadError}</p><button className="btn btn-secondary"
-              onClick={() => setRetryKey((value) => value + 1)}>Thử lại</button></>}
+            {loadError ? <><h1>Không mở được NoteStudy</h1><p role="alert">{loadError}</p><button className="btn btn-secondary"
+              onClick={() => setRetryKey((value) => value + 1)}>Thử lại</button></>
+              : <LoadingStatus className="loading-center" label="Đang mở NoteStudy" />}
           </section>
         </main>
       ) : (
@@ -215,9 +222,13 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
               {documents.length > 1 && <button type="button" className="btn btn-quiet all-files"
                 aria-pressed={!selected} onClick={() => setSelectedDocId(undefined)}>Hỏi trên tất cả tệp</button>}
               {uploadError && <div><p className="status-bar error" role="alert">{uploadError}</p>
-                <button className="btn btn-quiet" onClick={() => void refreshUploads()}>Tải lại</button></div>}
-              <div className="doc-list" aria-live="polite" aria-busy={uploadLoading}>
-                {uploadLoading && <p className="doc-meta">Đang tải tài liệu…</p>}
+                <button className="btn btn-quiet" disabled={refreshingUploads} onClick={async () => {
+                  setRefreshingUploads(true);
+                  try { await refreshUploads(); }
+                  finally { setRefreshingUploads(false); }
+                }}><ButtonLabel pending={refreshingUploads ? "Đang tải lại tài liệu" : undefined}>Tải lại</ButtonLabel></button></div>}
+              {uploadLoading && <LoadingStatus className="loading-center" label="Đang tải tài liệu" />}
+              <div className="doc-list" aria-live="polite" aria-busy={uploadLoading || refreshingUploads}>
                 {!uploadLoading && !uploadError && uploads.length + localUploads.length === 0 &&
                   <p className="doc-meta">Chưa có tài liệu trong NoteStudy này.</p>}
                 {uploads.map((upload) => {
@@ -231,16 +242,23 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                       <span className="file-state ready">{uploadLabels.ready}</span>
                     </button>;
                   }
+                  const retrying = retryingUploads.includes(upload.id);
                   return <div className="file-job" key={upload.id}>
                     <strong>{upload.filename}</strong>
-                    <span className={"file-state " + upload.status}>{uploadLabels[upload.status]}</span>
+                    <span className={"file-state " + upload.status}>
+                      {(upload.status === "queued" || upload.status === "indexing") && <Spinner />}
+                      {uploadLabels[upload.status]}
+                    </span>
                     {upload.error && <p className="status-bar error">{upload.error}</p>}
-                    {upload.status === "error" && <button className="btn btn-quiet" onClick={() => void retryFile(upload.id)}>Thử lại</button>}
+                    {upload.status === "error" && <button className="btn btn-quiet" disabled={retrying} onClick={() => void retryFile(upload.id)}>
+                      <ButtonLabel pending={retrying ? "Đang gửi yêu cầu lập chỉ mục lại" : undefined}>Thử lại</ButtonLabel>
+                    </button>}
                   </div>;
                 })}
                 {localUploads.map((upload) => <div className="file-job" key={"local:" + upload.id}>
                   <strong>{upload.file.name}</strong>
                   <span className={"file-state " + upload.status}>
+                    {upload.status !== "error" && <Spinner />}
                     {upload.status === "error" ? "Lỗi tải lên" : upload.status === "waiting" ? "Chờ tải lên" : "Đang tải lên"}
                   </span>
                   {upload.error && <p className="status-bar error">{upload.error}</p>}
@@ -270,9 +288,10 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                     <span className="figure-page figure-page-front" /><span className="figure-lens" />
                   </div>
                   <h2>Bạn muốn tìm hiểu gì?</h2>
-                  <p>{documents.length ? "Đặt câu hỏi và xem đoạn trích từ tài liệu."
-                    : processing ? "Bạn có thể hỏi về tài liệu sau khi tệp lập chỉ mục xong."
-                    : "Thêm PDF, DOCX hoặc PPTX để hỏi về nội dung tài liệu."}</p>
+                  {uploadLoading ? <LoadingStatus label="Đang kiểm tra tài liệu" />
+                    : <p>{documents.length ? "Đặt câu hỏi và xem đoạn trích từ tài liệu."
+                      : processing ? "Bạn có thể hỏi về tài liệu sau khi tệp lập chỉ mục xong."
+                      : "Thêm PDF, DOCX hoặc PPTX để hỏi về nội dung tài liệu."}</p>}
                   {documents.length > 0 && <ul className="starter-list">
                     {suggestions.map(({ icon, label, prompt }) => <li key={icon}>
                       <button type="button" className="starter" onClick={() => {
@@ -280,7 +299,7 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                       }}><StudyIcon name={icon} />{label}<span aria-hidden="true">↗</span></button>
                     </li>)}
                   </ul>}
-                  {documents.length === 0 && !processing && <button type="button" className="btn empty-upload"
+                  {!uploadLoading && documents.length === 0 && !processing && <button type="button" className="btn empty-upload"
                     onClick={() => chooseFiles(true)}><StudyIcon name="plus" />Thêm tài liệu</button>}
                 </div>}
                 {messages.map((message) => <article key={message.id}
@@ -294,6 +313,7 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                   </>}
                   {message.time && <time className="message-time" dateTime={message.time}>{dateFormat.format(new Date(message.time))}</time>}
                 </article>)}
+                {busy && <LoadingStatus className="message-card assistant-msg answer-loading" label="Đang tìm câu trả lời" />}
               </div>
             </div>
 
@@ -317,7 +337,6 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                   </div>
                 </div>
               </form>
-              {busy && <p className="status-bar composer-status" role="status">Đang tìm câu trả lời…</p>}
             </div>
           </main>
         </div>

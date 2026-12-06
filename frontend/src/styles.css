@@ -1,37 +1,35 @@
-/* Hallmark · redesign: full · scope: app · material: frosted glass by request */
-/* A translucent study desk makes the library, evidence and next question easy to find. */
+/* Flat light ground, white sheets on hairlines, one teal accent (taste-skill deal). */
 :root {
   color-scheme: light;
-  --ground: #dce5fa;
-  --mist-blue: #a7bdf1;
-  --mist-peach: #f7d9cd;
-  --mist-clear: #ffffff00;
-  --ice: #f8faff;
-  --glass: #f5f7ff94;
-  --glass-edge: #fffffff0;
-  --surface: #ffffffbd;
-  --raised: #e7edfa;
-  --active: #dce5ff;
-  --border: #263c721c;
-  --control: #8395c36b;
-  --text: #1c2850;
-  --muted: #475575;
-  --accent: #344fb3;
-  --accent-hover: #273f9a;
-  --accent-ink: #f8faff;
-  --disabled-ink: #566385;
-  --negative: #9c263b;
-  --shadow: #34478111;
-  --sketch-ink: #7286c2;
-  --sketch-wash: #d9e3ff92;
+  /* taste-skill deal: palette cool-white-slate, type mona (Mona Sans + Geist Mono), radius round */
+  --ground: #f7f9fa;
+  --ice: #ffffff;
+  --glass: #ffffff;
+  --glass-edge: #1f30381a;
+  --surface: #ffffff;
+  --raised: #ecf0f2;
+  --active: #dcecee;
+  --border: #1f30381a;
+  --control: #1f303833;
+  --text: #1f3038;
+  --muted: #5d6b72;
+  --accent: #0d7480;
+  --accent-hover: #0a5e68;
+  --accent-ink: #ffffff;
+  --disabled-ink: #5d6b72;
+  --negative: #a32638;
+  --shadow: #1f303814;
+  --sketch-ink: #0d7480;
+  --sketch-wash: #dcecee;
   --radius: 12px;
-  --sheet-radius: 28px;
+  --sheet-radius: 24px;
   --rail: 280px;
   --gutter: 26px;
   --frame: clamp(16px, 3vw, 44px);
   --measure: 760px;
-  --body-face: "IBM Plex Sans", system-ui, sans-serif;
-  --display-face: "Lora", Georgia, serif;
+  --body-face: "Mona Sans", system-ui, sans-serif;
+  --display-face: "Mona Sans", system-ui, sans-serif;
+  --mono-face: "Geist Mono", ui-monospace, Consolas, monospace;
   font: 400 15px/1.5 var(--body-face);
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -44,10 +42,7 @@ body {
   block-size: 100dvh;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  background:
-    radial-gradient(ellipse at 86% 13%, var(--mist-peach), var(--mist-clear) 57%),
-    radial-gradient(ellipse at 23% 91%, var(--mist-blue), var(--mist-clear) 68%),
-    var(--ground);
+  background: var(--ground);
   color: var(--text);
 }
 h1, h2, h3, p, blockquote { margin: 0; }
@@ -103,9 +98,6 @@ h1, h2 { text-wrap: balance; }
   border: 1px solid var(--glass-edge);
   border-radius: var(--sheet-radius);
   background: var(--ice);
-}
-@supports (backdrop-filter: blur(1px)) {
-  .glass-panel { background: var(--glass); backdrop-filter: blur(26px) saturate(122%); }
 }
 .sidebar-panel { overflow: auto; padding: 24px 16px; }
 .sidebar-section + .sidebar-section {
@@ -176,9 +168,14 @@ h1, h2 { text-wrap: balance; }
   background: var(--accent);
   color: var(--accent-ink);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
+  text-decoration: none;
+  transition: transform 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
 }
-.btn:not(:disabled):hover { background: var(--accent-hover); }
+.btn:not(:disabled):hover { background: var(--accent-hover); transform: translateY(-1px); }
+.btn:not(:disabled):active { transform: translateY(1px); transition-duration: 60ms; }
+.btn-quiet:not(:disabled):hover, .btn-quiet:not(:disabled):active { transform: none; }
+@media (prefers-reduced-motion: reduce) { .btn, .btn:not(:disabled):hover, .btn:not(:disabled):active { transform: none; transition: none; } }
 .btn-secondary { border-color: var(--control); background: var(--surface); color: var(--accent); }
 .btn-secondary:not(:disabled):hover { background: var(--raised); }
 .btn:disabled { border-color: var(--control); background: var(--raised); color: var(--disabled-ink); }
@@ -439,7 +436,6 @@ summary.source-summary::after {
 .shortcut kbd { font: inherit; font-weight: 600; }
 .send-btn { min-width: 82px; }
 .send-btn .icon { inline-size: 17px; block-size: 17px; }
-.composer-status { width: min(100%, var(--measure)); padding-block-start: 6px; margin-inline: auto; }
 
 @media (max-width: 900px) {
   .app-header { min-block-size: 66px; }
@@ -555,12 +551,51 @@ summary.source-summary::after {
 .file-job { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .file-job strong { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 .file-job .btn { justify-self: start; }
-.file-state { color: var(--muted); font-size: 13px; }
+.file-state { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 .file-state.ready, .file-state.indexing { color: var(--accent); }
 .file-state.error { color: var(--negative); }
 .sheet-heading h1 { overflow-wrap: anywhere; }
 .answer-actions { min-width: 0; }
 .message-time { display: block; margin-block-start: 6px; color: var(--muted); font-size: 12px; }
+
+.spinner {
+  display: inline-block;
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  vertical-align: -.1em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+.loading-center { display: grid; justify-items: center; padding-block: 20px; color: var(--accent); }
+.loading-center .spinner { font-size: 22px; }
+.chat-empty > [role="status"] { color: var(--accent); }
+.answer-loading { inline-size: fit-content; color: var(--accent); }
+.button-label { position: relative; }
+.button-label-hidden { visibility: hidden; }
+.button-spinner { position: absolute; inset: 0; display: grid; place-items: center; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .spinner { animation: spin 750ms linear infinite; }
+  .btn, .doc-item, .starter, .source-summary {
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, translate 120ms ease-out;
+  }
+  .btn:not(:disabled):active, .doc-item:active, .starter:active { translate: 0 1px; }
+  .main-panel, .chat-empty, .note-row, .file-job, .doc-item,
+  .message-card, .source-item[open] .source-snippet {
+    animation: appear 180ms ease-out;
+  }
+  .note-dialog[open] { animation: enter 240ms cubic-bezier(.22, 1, .36, 1); }
+  .note-dialog[open]::backdrop { animation: appear 180ms ease-out; }
+  @media (max-width: 900px) {
+    .sidebar-panel.is-open { animation: enter 200ms cubic-bezier(.22, 1, .36, 1); }
+  }
+}
+
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes appear { from { opacity: .45; } }
+@keyframes enter { from { opacity: .45; translate: 0 6px; } }
 @media (max-width: 560px) {
   .workspace-navigation { gap: 8px; }
   .back-to-notes { display: none; }
@@ -569,3 +604,19 @@ summary.source-summary::after {
   .note-catalog-heading { align-items: start; }
   .answer-actions .btn { min-block-size: 36px; font-size: 13px; }
 }
+
+/* Moving between the note list and a note: a short cross-fade with a lift (View Transitions; a fade-in where unsupported). */
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  ::view-transition-old(root) { animation: page-out 180ms ease-in both; }
+  ::view-transition-new(root) { animation: page-in 320ms cubic-bezier(.2,.7,.2,1) both; }
+  @supports not (view-transition-name: none) {
+    .landing, .app-header, .layout-container { animation: page-in 320ms cubic-bezier(.2,.7,.2,1) both; }
+  }
+}
+@keyframes page-out { to { opacity: 0; transform: translateY(-8px); } }
+@keyframes page-in { from { opacity: 0; transform: translateY(12px); } }
+/* Picking a document, a starter question or a note row eases into its new state. */
+.doc-item, .starter, .note-row { transition: background-color 180ms ease, border-color 180ms ease, transform 160ms ease; }
+.doc-item:active, .starter:active { transform: scale(.985); transition-duration: 60ms; }
+@media (prefers-reduced-motion: reduce) { .doc-item, .starter, .note-row { transition: none; transform: none; } }

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Session } from "@supabase/supabase-js";
 import { authClient, loadAuth } from "./auth";
 import { Landing } from "./Landing";
@@ -11,12 +12,23 @@ function activeNote() {
 
 export function App() {
   const [noteId, setNoteId] = useState(activeNote);
+  const shownNote = useRef(noteId);
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const [local, setLocal] = useState(false);
   const [error, setError] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
   useEffect(() => {
-    const onNavigate = () => setNoteId(activeNote());
+    const onNavigate = () => {
+      const next = activeNote();
+      if (next === shownNote.current) return;  // a jump to a section of the same page scrolls instead
+      shownNote.current = next;
+      const swap = () => flushSync(() => setNoteId(next));
+      if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        document.startViewTransition(swap);
+      } else swap();
+      window.scrollTo({ top: 0, behavior: "instant" });
+    };
     window.addEventListener("hashchange", onNavigate);
     return () => window.removeEventListener("hashchange", onNavigate);
   }, []);
@@ -49,18 +61,23 @@ export function App() {
   }, []);
 
   async function signOut() {
-    const result = await authClient()?.auth.signOut({ scope: "local" });
-    if (result?.error) {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const result = await authClient()?.auth.signOut({ scope: "local" });
+      if (result?.error) throw result.error;
+      setError("");
+      window.location.hash = "";
+    } catch {
       setError("Chưa thể đăng xuất. Hãy thử lại.");
-      return;
+    } finally {
+      setSigningOut(false);
     }
-    setError("");
-    window.location.hash = "";
   }
 
   if (ready && (session || local) && noteId) {
     return <NoteWorkspace key={(session?.user.id ?? "local") + noteId} noteId={noteId} />;
   }
   return <Landing key={session?.user.id ?? "visitor"} signedIn={Boolean(session)} ready={ready}
-    local={local} error={error} signOut={() => void signOut()} />;
+    local={local} error={error} signingOut={signingOut} signOut={() => void signOut()} />;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Provider } from "@supabase/supabase-js";
 import { authClient } from "./auth";
+import { ButtonLabel } from "./Loading";
 
 export type AuthMode = "sign-in" | "sign-up";
 
@@ -9,7 +10,8 @@ const socialProviders: { provider: Provider; label: string }[] = [{ provider: "g
 export function AuthDialog({ initialMode, close }: { initialMode: AuthMode; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [mode, setMode] = useState(initialMode);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"email" | Provider>();
+  const busy = pending !== undefined;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const auth = authClient()?.auth;
@@ -26,7 +28,7 @@ export function AuthDialog({ initialMode, close }: { initialMode: AuthMode; clos
   async function emailSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!auth || busy) return;
-    setBusy(true);
+    setPending("email");
     setError("");
     setNotice("");
     const form = new FormData(event.currentTarget);
@@ -54,13 +56,13 @@ export function AuthDialog({ initialMode, close }: { initialMode: AuthMode; clos
     } catch {
       setError("Không thể kết nối đến dịch vụ đăng nhập.");
     } finally {
-      setBusy(false);
+      setPending(undefined);
     }
   }
 
   async function socialSignIn(provider: Provider) {
     if (!auth || busy) return;
-    setBusy(true);
+    setPending(provider);
     setError("");
     try {
       const { error: failure } = await auth.signInWithOAuth({ provider, options: { redirectTo: returnUrl } });
@@ -69,7 +71,7 @@ export function AuthDialog({ initialMode, close }: { initialMode: AuthMode; clos
     } catch {
       setError("Không thể kết nối đến dịch vụ đăng nhập.");
     }
-    setBusy(false);
+    setPending(undefined);
   }
 
   return (
@@ -82,7 +84,7 @@ export function AuthDialog({ initialMode, close }: { initialMode: AuthMode; clos
       <div className="auth-options">
         {socialProviders.map(({ provider, label }) => (
           <button className="btn btn-secondary" key={provider} type="button" onClick={() => void socialSignIn(provider)} disabled={!auth || busy}>
-            Tiếp tục với {label}
+            <ButtonLabel pending={pending === provider ? `Đang kết nối ${label}` : undefined}>Tiếp tục với {label}</ButtonLabel>
           </button>
         ))}
       </div>
@@ -99,7 +101,9 @@ export function AuthDialog({ initialMode, close }: { initialMode: AuthMode; clos
         {(!auth || error) && <p className="landing-auth-status" role="alert">{error || "Đăng nhập đang chờ cấu hình Supabase."}</p>}
         {notice && <p className="landing-auth-status" role="status">{notice}</p>}
         <button className="btn" disabled={!auth || busy}>
-          {busy ? "Đang xử lý…" : signingUp ? "Đăng ký bằng email" : "Đăng nhập bằng email"}
+          <ButtonLabel pending={pending === "email" ? (signingUp ? "Đang đăng ký" : "Đang đăng nhập") : undefined}>
+            {signingUp ? "Đăng ký bằng email" : "Đăng nhập bằng email"}
+          </ButtonLabel>
         </button>
       </form>
       <button type="button" className="btn btn-quiet auth-switch" disabled={busy} onClick={() => {
