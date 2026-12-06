@@ -4,6 +4,13 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261206-09 — Chuyển tiếp và biểu tượng chờ trên frontend
+
+- **Trạng thái** — Hoàn tất · 2026-12-06 (UTC+7).
+- **Đã làm** — Thêm vòng xoay dùng chung cho sổ tay, tài liệu, hỏi đáp và xác thực. Thêm phản hồi khi nhấn và chuyển tiếp khi mở nội dung. Đưa trạng thái chờ câu trả lời vào hội thoại để giữ chiều cao ô soạn, có hỗ trợ tùy chọn giảm chuyển động.
+- **Kiểm tra** — TypeScript và Vite build đạt. Edge ở 1440 px và 390 px với API mô phỏng có độ trễ kiểm tra được tải phiên, mở và tạo sổ tay, tải và lập chỉ mục tệp, hỏi đáp thành công và báo lỗi có giữ bản nháp, mở trích dẫn, đóng thư viện bằng Escape, xóa lịch sử và lỗi đăng nhập email. Ô soạn giữ nguyên kích thước và vị trí khi đang chờ. Vòng xoay hiển thị tĩnh với tùy chọn giảm chuyển động.
+- **Bước tiếp theo** — Đã bàn giao thay đổi frontend.
+
 ### P-20261206-07 — Sửa các lỗi chất lượng từ bộ đánh giá
 
 - **Trạng thái và cập nhật lần cuối** — Xong · 2026-12-06 (UTC+7).
@@ -461,3 +468,50 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 ## Prompt để tiếp tục trong phiên khác
 
 > Đọc `BLUEPRINT.md` và tiếp tục mục `<mã hoặc tiêu đề prompt>`. Đối chiếu mốc đã lưu với workspace hiện tại, làm từ **Bước tiếp theo** và cập nhật file sau mốc tiếp theo.
+
+### P-20261206-08 — Lỗi 7: bộ chia đoạn coi văn bản căn đều là bảng
+
+- **Trạng thái và cập nhật lần cuối** — Tạm dừng: hết hạn mức Gemini (2026-12-06)
+- **Đã làm** — Commit `29f6007` đã push lên `origin/main`. `ingest/adaptive_chunker.py`: dòng có khoảng trắng rộng chỉ là hàng bảng khi vị trí bắt đầu các cột trùng (±1 ký tự) với hàng bảng kề bên (`_same_table`); văn bản căn đều có khoảng trắng rộng nhưng không thẳng cột. Chỉ dùng layout text khi trang có ít nhất hai hàng thẳng cột; dòng văn xuôi được gộp khoảng trắng.
+- **Kiểm tra** — `pytest -q` 79 passed; `test_justified_prose_is_not_split_into_table_cells` thất bại khi bỏ điều kiện thẳng cột. Test bảng cũ đổi sang hàng thẳng cột như bản trích thật. Trên PDF thật (`H:/NoteStudy_diag/pipe_check.py`): WorkspaceAI 40 dòng văn xuôi bị chèn " | " → 0, chỉ còn " | " ở mục lục, danh mục hình/bảng, bảng UC-01; bảng frame của Report Socket giữ nguyên.
+- **Đo** (`eval_v7.jsonl`, Ollama 2 lượt W01–W17): 26/34 so với 28/34 trên dump cũ. W04 sai → đạt 2/2; W05, W17 đạt → trượt. Đo lại 3 lượt (`eval_v7_ab.jsonl`): dump cũ 6/6, bản chia mới 0/6 — tụt thật, không phải dao động. W05: đoạn "digest" vẫn hạng 1 khi truy xuất, model bỏ chi tiết. Gemini W04 vẫn trượt (dịch "statuses").
+- **Vướng** — Dump cũ được chia bằng chunker cũ hơn HEAD, nên chưa tách được phần do sửa lỗi 7. Chia lại bằng chunker HEAD (`chunks_workspace_v6.json`) thất bại: hết hạn mức embedding Gemini trong ngày.
+- **Trạng thái** — Bản sửa nằm trong working tree, chưa commit, chưa push. Không nên tải lại WorkspaceAI cho tới khi đo xong.
+- **Bước tiếp theo** — Khi hạn mức làm mới: chia lại bằng chunker HEAD (bỏ bản sửa), đo W04, W05, W17 × 3 trên v6 và v7; nếu v6 cũng tụt thì nguyên nhân là các thay đổi chunker trước đó, không phải lỗi 7.
+
+### P-20261206-09 — So sánh model embedding: Gemini và Qwen3-Embedding-4B (local)
+
+- **Trạng thái và cập nhật lần cuối** — Xong (2026-12-06)
+- **Đã làm** — Tải `qwen3-embedding:4b` (Q4_K_M, 2,5 GB) vào Ollama (`H:\Ollama\models`). Script `H:/NoteStudy_diag/embed_compare.py`: chỉ so truy xuất, cùng đoạn (dump cũ), cùng truy vấn (câu độc lập trong `eval_final_gemini.jsonl`), cùng BM25; đo page@8 và ideas@8 cho vector và hybrid. Không sửa mã app.
+- **Kết quả Qwen** (30 câu): 1536 chiều vector 29/30, 96%; hybrid 28/30, 94%. 2560 chiều: vector 28/30, 94%; hybrid 28/30, 93%.
+- **Kết quả Gemini** (key project mới trong `eval.env`): vector 30/30, 100%; hybrid 29/30, 99%. Qwen-1536 hybrid kém hơn ở S12 (0,75), W09 (0,67), W02 (0 — không tìm được ý nào); hơn ở S10 (1,0 so với 0,75).
+- **Kết luận** — Giữ `gemini-embedding-001`. Không đổi mã app.
+
+### P-20261206-10 — Thông báo lỗi khi mạng tới Supabase chập chờn
+
+- **Trạng thái và cập nhật lần cuối** — Xong, chưa commit (2026-12-06)
+- **Nguyên nhân** — Tải tệp lên lỗi "Không thể kết nối đến Supabase": đường tải lên tới Supabase chậm (0,3 Mbit/s, ngắt kết nối với tệp 0,5–2 MB) trong khi Cloudflare 18–49 Mbit/s; status.supabase.com không có sự cố. Mọi lỗi mạng (kể cả hết giờ 25 s) đều báo cùng một câu.
+- **Đã làm** — `AccountStore.request` tách ba trường hợp: hết thời gian chờ (504, "phản hồi quá chậm"), không kết nối được (503), kết nối bị ngắt giữa chừng (503); log ghi loại lỗi httpx. Test `test_supabase_network_failures_get_distinct_messages` (thất bại trên mã cũ). `pytest -q` 80 passed.
+- **Chưa làm** — Không đổi thời gian chờ tải tệp (25 s).
+
+### P-20261206-11 — Sửa mục 1 và 2 của lần rà soát
+
+- **Trạng thái và cập nhật lần cuối** — Xong, chưa commit (2026-12-06)
+- **Mục 1** — `graph/builder.py` `vector_search`: khi Gemini embedding lỗi (`ExternalServiceError`, ví dụ hết hạn mức), ghi log `vector_search_skipped` và trả danh sách rỗng cho mỗi truy vấn; tìm theo từ khóa vẫn chạy. Test `test_keyword_search_answers_when_the_embedding_service_fails` (thất bại khi bỏ nhánh). Chạy thật bằng Ollama với key app đang hết hạn mức: S01, S06, W06, W08 đều trả lời, không lỗi; W06 thiếu "25 MiB", W08 thiếu "dùng một lần" (W08 vốn trượt).
+- **Mục 2** — `api/account_store.py` `save_file`: thời gian chờ 120 s riêng cho bước gửi tệp, thử lại tối đa 3 lần khi lỗi mạng (503/504), cách nhau 2 s rồi 4 s; lỗi HTTP từ Supabase (502) không thử lại. Test `test_file_upload_is_resent_after_a_dropped_connection` (thất bại khi chỉ thử một lần). `pytest -q` 82 passed.
+
+### P-20261206-12 — Thiết kế lại giao diện theo design-taste-frontend
+
+- **Trạng thái và cập nhật lần cuối** — Xong phần trang chủ, chưa commit (2026-12-06). Bản sao `frontend/src` và `index.html` trước khi sửa: `H:/NoteStudy_diag/frontend_backup/`.
+- **Bốc thăm (skill)** — kind software; hero `collage`; palette `cool-white-slate` (nền #f7f9fa, chữ #1f3038, teal #0d7480); phông Mona Sans + Geist Mono (có bộ chữ tiếng Việt; Outfit, Instrument Sans, Host Grotesk không có nên bỏ); close `close-word`; footer `footer-dark`; rhythm `space`; buttons `solid`.
+- **Đã làm** — `styles.css`: token mới cho toàn app (bỏ nền sương mù và kính mờ), nút nhích lên khi hover, nhấn xuống khi bấm, tôn trọng reduced-motion. `index.html`: phông mới, theme-color. `Landing.tsx` + `landing.css` viết lại: thanh nav cố định, hero có cửa sổ ứng dụng trên nền sáng và thẻ nguồn, danh sách NoteStudy khi đã đăng nhập, 4 thẻ tính năng có mảnh giao diện, mục câu hỏi thường gặp, phần kết nền tối với chữ NoteStudy lớn. Giữ nguyên luồng đăng nhập, mở sổ tay, AuthDialog, NoteManagement, NoteWorkspace.
+- **Kiểm tra** — `tsc --noEmit` và `npm run build` đạt. Ảnh chụp 1440 và 390 bằng `shoot.mjs`: các mục cao 0,92 / 1,09 / 0,73 / 0,68 màn hình.
+- **Chưa làm** — Không chép bộ kit JS/CSS của skill vào `public/assets` (nó khởi chạy lúc DOMContentLoaded, trước khi React vẽ, và trùng class `.btn`, `.sr-only`, `.is-open`), nên không chạy gate/copy-lint của skill. Chưa có moment (`marquee-row` được bốc nhưng không có nội dung thật để chạy). Màn hình NoteWorkspace chỉ đổi theo token, chưa chụp kiểm tra vì cần backend đang chạy.
+
+### P-20261206-13 — Sửa lỗi tồn đọng trước khi làm quiz/flashcard/mindmap
+
+- **Trạng thái và cập nhật lần cuối** — A/B lỗi 7 xong, chờ người dùng quyết giữ bản sửa và commit (2026-12-06)
+- **Mục 5 của lần rà soát bị loại** — `compute_doc_id` băm cả `embedding_model` (`ingest/chunker.py:21`), nên tệp dưới model khác có `doc_id` khác; không có xung đột dẫn tới IndexError như đã báo.
+- **Lỗi 7, A/B** — Script `H:/NoteStudy_diag/rechunk_ab.py <chunker.py> <old.json> <out.json> <pdf>` chia lại `WorkspaceAI_Report_Template_Cover.pdf` (Downloads) bằng bộ chia HEAD (`head_adaptive_chunker.py`) và bộ chia đã sửa, cùng key `eval.env`. Bị chặn: "Gemini daily quota exhausted". Khi có hạn mức: chạy hai lệnh rechunk ra `chunks_ws_head.json`, `chunks_ws_fix.json`, rồi `python -m evals.run_eval --dump ... --provider ollama --runs 3 --only W04,W05,W17` cho từng bản.
+- **Chờ người dùng** — Đồng ý commit mục 2 (`api/account_store.py`, `tests/test_account_routes.py`).
+- **Kết quả A/B lỗi 7** (key `.env` đã bật thanh toán; `chunks_ws_head.json` 151 đoạn, `chunks_ws_fix.json` 122 đoạn; `eval_e7_full.jsonl`, W01–W17, 1 lần mỗi câu): Ollama 14/17 cả hai (bản sửa đạt W04, trượt W05); Gemini 16/17 cả hai (W04 trượt ở cả hai, nhưng bản sửa đã dẫn đúng trang). Đoạn chứa ý W05 giống nhau ở hai bản; bản sửa vẫn tìm được trang 15, mô hình chỉ viết thiếu ý digest. Ollama trả lời gần như cố định nên 3 lần chạy không phải 3 mẫu độc lập. `pytest -q` 82 passed.
