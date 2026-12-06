@@ -14,7 +14,7 @@ async def _chunk(text, *, layout=None, embed=None, size=150):
 
 async def test_preserves_heading_table_and_log_in_a_mixed_page():
     heading = "2.1 Giao thức\nNội dung mô tả cơ chế truyền tệp.\n"
-    rows = ["Bước  Khung  Xử lý", "1  file_start  Gửi tên và kích thước", "2  file_ready  Báo sẵn sàng"]
+    rows = ["Bước  Khung       Xử lý", "1     file_start  Gửi tên và kích thước", "2     file_ready  Báo sẵn sàng"]
     log = "2026-11-30 INFO File indexed"
     plain = heading + "\n".join(" ".join(row.split()) for row in rows) + "\n" + log
     layout = heading + "\n".join(rows) + "\n" + log
@@ -90,3 +90,16 @@ async def test_table_of_contents_stays_in_one_chunk():
     assert [chunk.content for chunk in chunks] == [toc + "\n2.1 Dữ liệu dùng chung\nDanh sách thiết bị được bảo vệ bằng khóa."]
     split = await _chunk("1. Tổng Quan\nNội dung một.\n2. Kiến trúc\nNội dung hai.", size=800)
     assert [chunk.section_title for chunk in split] == ["1. Tổng Quan", "2. Kiến trúc"]
+
+
+
+async def test_justified_prose_is_not_split_into_table_cells():
+    layout = (
+        "Students  and  knowledge  workers  often  distribute  essential  information\n"
+        "specifications, policy   documents, task  spreadsheets, and email drafts. Finding\n"
+        "whether  a  requirement  has  been  completed,  and  preparing  a  reliable report."
+    )
+    plain = "\n".join(" ".join(line.split()) for line in layout.splitlines())
+    chunks = await _chunk(plain, layout=layout, size=800)
+    assert "|" not in " ".join(chunk.content for chunk in chunks)
+    assert "Students and knowledge workers" in chunks[0].content

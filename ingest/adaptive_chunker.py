@@ -56,13 +56,23 @@ def _is_table_row(line: str) -> bool:
     return line.count("|") >= 2 or _COLUMNS.search(line) is not None
 
 
+def _same_table(raw: str, other: str) -> bool:
+    """Pipe rows, or rows whose wide gaps line up; justified prose also has wide gaps, but they do not line up."""
+    if not (_is_table_row(raw.strip()) and _is_table_row(other.strip())):
+        return False
+    if raw.count("|") >= 2 or other.count("|") >= 2:
+        return True
+    starts = [[match.end() for match in _COLUMNS.finditer(line)] for line in (raw, other)]
+    shared = sum(any(abs(a - b) <= 1 for b in starts[1]) for a in starts[0])
+    return shared * 2 > max(map(len, starts))
+
+
 def _partition(page: ExtractedPage, chunk_size: int) -> list[Region]:
     plain = unicodedata.normalize("NFC", page.text).strip()
     layout = unicodedata.normalize("NFC", page.layout_text or "").strip()
     # Layout extraction is used for table whitespace only when it preserves the reading order.
-    text = layout if layout.split() == plain.split() and any(
-        _is_table_row(line.strip()) for line in layout.splitlines()
-    ) else plain
+    rows = [line for line in layout.splitlines() if _is_table_row(line.strip())]
+    text = layout if layout.split() == plain.split() and any(map(_same_table, rows, rows[1:])) else plain
     lines = text.splitlines()
     regions: list[Region] = []
     current: list[str] = []
@@ -70,6 +80,7 @@ def _partition(page: ExtractedPage, chunk_size: int) -> list[Region]:
     title: str | None = None
     in_code_fence = False
     table_column: int | None = None
+    last_row = ""
     has_body = False  # current holds more than heading lines
 
     def flush() -> None:
@@ -102,14 +113,15 @@ def _partition(page: ExtractedPage, chunk_size: int) -> list[Region]:
         if is_code or any(len(word) > max(80, chunk_size // 2) for word in line.split()):
             kind: RegionStrategy = "fixed"
         elif _is_table_row(line) and (
-            strategy == "table"
-            or _is_table_row(next(
-                (lines[lookahead].strip() for lookahead in range(index + 1, min(index + 4, len(lines)))
+            (strategy == "table" and _same_table(raw, last_row))
+            or _same_table(raw, next(
+                (lines[lookahead] for lookahead in range(index + 1, min(index + 4, len(lines)))
                  if lines[lookahead].strip()),
                 "",
             ))
         ):
             kind = "table"
+            last_row = raw
             table_column = columns[-1].end() if columns else None
             if columns:
                 line = _COLUMNS.sub(" | ", line)
@@ -123,6 +135,7 @@ def _partition(page: ExtractedPage, chunk_size: int) -> list[Region]:
             continue
         else:
             kind = "structural" if title else "recursive"
+            line = " ".join(line.split())  # justified prose on a page with a table keeps its wide gaps
 
         if current and kind != strategy:
             flush()
