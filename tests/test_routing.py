@@ -521,7 +521,7 @@ async def test_english_query_is_fused_only_for_english_material(test_settings, m
 @pytest.mark.asyncio
 async def test_keyword_search_answers_when_the_embedding_service_fails(test_settings):
     class QuotaExhausted(MockEmbeddingProvider):
-        async def embed_query(self, text):
+        async def embed_queries(self, texts):
             raise ExternalServiceError("Gemini đã hết hạn mức hằng ngày.", log_message="Gemini daily quota exhausted")
 
     chunk = RetrievedChunk(chunk_id="doc1:p3:c0", doc_id="doc1", filename="tailieu.pdf", page_number=3, chunk_index=0,

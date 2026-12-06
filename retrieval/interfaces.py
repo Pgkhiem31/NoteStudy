@@ -24,8 +24,8 @@ class EmbeddingProvider(Protocol):
     async def embed_texts(self, texts: list[str]) -> list[list[float]]:
         """Embed a batch of document texts."""
 
-    async def embed_query(self, text: str) -> list[float]:
-        """Embed a single search query."""
+    async def embed_queries(self, texts: list[str]) -> list[list[float]]:
+        """Embed search queries in one request."""
 
 
 @runtime_checkable

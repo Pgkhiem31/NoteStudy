@@ -185,10 +185,10 @@ class GeminiEmbeddingClient(_GeminiClient):
             return []
         return await self._embed(texts, is_query=False)
 
-    async def embed_query(self, text: str) -> list[float]:
-        if not text.strip():
+    async def embed_queries(self, texts: list[str]) -> list[list[float]]:
+        if not texts or not all(text.strip() for text in texts):
             raise ExternalServiceError("Không thể tạo vector cho truy vấn rỗng.")
-        return (await self._embed([text], is_query=True))[0]
+        return await self._embed(texts, is_query=True)
 
     def _embedding_request(self, text: str, *, is_query: bool) -> dict[str, Any]:
         model = self._settings.gemini_embedding_model

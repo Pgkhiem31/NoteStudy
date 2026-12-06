@@ -64,7 +64,7 @@ async def test_gemini_document_and_query_vectors_share_a_model(model):
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         client = GeminiEmbeddingClient(settings, http)
         assert len(await client.embed_texts(["Học bổng", "Học phí"])) == 2
-        assert len(await client.embed_query("Khi nào?")) == 1536
+        assert [len(v) for v in await client.embed_queries(["Khi nào?", "Hạn nộp?"])] == [1536, 1536]
 
     document, query = calls[0][0], calls[1][0]
     if model == "gemini-embedding-001":

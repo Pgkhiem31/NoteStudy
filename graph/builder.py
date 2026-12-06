@@ -302,7 +302,7 @@ def build_notestudy_graph(
         filters = state["metadata_filter"]
         queries = search_queries(state)
         try:
-            embeddings = await asyncio.gather(*(embedder.embed_query(query) for query in queries))
+            embeddings = await embedder.embed_queries(queries)
         except ExternalServiceError as error:
             # Keyword search still answers when the embedding service is down or out of quota.
             logger.warning("vector_search_skipped reason=%s", error.log_message)

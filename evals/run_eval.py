@@ -122,10 +122,11 @@ class CachedEmbedder:
     def __init__(self, inner) -> None:
         self.inner, self.cache = inner, {}
 
-    async def embed_query(self, text: str) -> list[float]:
-        if text not in self.cache:
-            self.cache[text] = await self.inner.embed_query(text)
-        return self.cache[text]
+    async def embed_queries(self, texts: list[str]) -> list[list[float]]:
+        missing = [text for text in dict.fromkeys(texts) if text not in self.cache]
+        if missing:
+            self.cache.update(zip(missing, await self.inner.embed_queries(missing)))
+        return [self.cache[text] for text in texts]
 
 
 def build_graph(settings: Settings, provider: str, store: DumpStore, embedder, reranker) -> GraphService:

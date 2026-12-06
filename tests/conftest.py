@@ -50,9 +50,9 @@ class MockEmbeddingProvider:
         self.call_count += len(texts)
         return [[0.1] * self.dimensions for _ in texts]
 
-    async def embed_query(self, text: str) -> list[float]:
-        self.call_count += 1
-        return [0.1] * self.dimensions
+    async def embed_queries(self, texts: list[str]) -> list[list[float]]:
+        self.call_count += len(texts)
+        return [[0.1] * self.dimensions for _ in texts]
 
 
 class MockStructuredChatProvider:
