@@ -1,0 +1,406 @@
+"""Unit tests for LangGraph routing branches (pdf vs direct) and filter propagation."""
+
+import asyncio
+from xml.etree import ElementTree
+
+import pytest
+from pydantic import ValidationError
+
+from config.errors import ExternalServiceError
+from graph.service import GraphService
+from graph.state import ClaimItem, GroundedAnswerPayload, RewriteResult, RouteDecision
+from retrieval.fusion import ReciprocalRankFusion
+from retrieval.models import PersistedBM25Chunk, RetrievedChunk, SearchFilters
+from tests.conftest import (
+    MockEmbeddingProvider,
+    MockKeywordRetriever,
+    MockReranker,
+    MockStructuredChatProvider,
+    MockVectorRetriever,
+)
+
+
+@pytest.mark.parametrize("claim", [{"text": "Ý chính"}, {"text": "Ý chính", "chunk_ids": []}])
+def test_grounded_claim_requires_at_least_one_citation(claim):
+    with pytest.raises(ValidationError, match="chunk_ids"):
+        GroundedAnswerPayload.model_validate({"claims": [claim]})
+
+
+@pytest.mark.asyncio
+async def test_routing_pdf_branch_with_filters(test_settings):
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", reason="explicit_pdf_question", answer_language="vi")
+
+    embedder = MockEmbeddingProvider()
+    chunk = RetrievedChunk(
+        chunk_id="doc1:p1:c0",
+        doc_id="doc1",
+        filename="tailieu.pdf",
+        page_number=1,
+        chunk_index=0,
+        content="Khái niệm cơ bản trong giáo trình tiếng Việt.",
+        score=0.9,
+        source="vector",
+    )
+    heading = chunk.model_copy(update={"chunk_id": "doc1:p2:c0", "page_number": 2, "content": "MỤC LỤC\n1. Khái niệm cơ bản"})
+    vector_retriever = MockVectorRetriever([heading, chunk])
+    keyword_retriever = MockKeywordRetriever([heading, chunk])
+    chat.rag_response = GroundedAnswerPayload(
+        claims=[ClaimItem(text="Đây là khái niệm cơ bản.", chunk_ids=["C1"])]
+    )
+    bm25_started = asyncio.Event()
+    vector_search = vector_retriever.search
+    keyword_search = keyword_retriever.search
+
+    async def concurrent_vector_search(**kwargs):
+        await asyncio.wait_for(bm25_started.wait(), timeout=2)
+        return await vector_search(**kwargs)
+
+    async def signal_keyword_search(**kwargs):
+        bm25_started.set()
+        return await keyword_search(**kwargs)
+
+    vector_retriever.search = concurrent_vector_search
+    keyword_retriever.search = signal_keyword_search
+    fusion = ReciprocalRankFusion(k=test_settings.rrf_k)
+    reranker = MockReranker()
+
+    service = GraphService(
+        settings=test_settings,
+        chat_provider=chat,
+        embedder=embedder,
+        vector_retriever=vector_retriever,
+        keyword_retriever=keyword_retriever,
+        fusion_strategy=fusion,
+        reranker=reranker,
+    )
+
+    filters = SearchFilters(doc_id="doc1", tags=["note"])
+    res = await service.run(
+        question="Khái niệm cơ bản là gì?",
+        filters=filters,
+    )
+
+    assert res["route"] == "pdf"
+    assert vector_retriever.last_filters is not None
+    assert vector_retriever.last_filters.doc_id == "doc1"
+    assert vector_retriever.last_filters.tags == ["note"]
+    assert keyword_retriever.last_filters == vector_retriever.last_filters
+    assert res["insufficient_context"] is False
+    assert "[tailieu.pdf, trang 1]" in res["answer"]
+    assert "trang 2" not in res["answer"]  # the heading-only chunk never reaches the context
+    assert len(res["request_id"]) == 12
+
+
+@pytest.mark.parametrize(("page_count", "covered_count"), [(0, 0), (7, 7), (15, 15), (100, 96)])
+@pytest.mark.parametrize(("question", "language", "location_unit", "sources_heading", "empty_answer_start"), [
+    ("Tóm tắt những ý chính trong tài liệu.", "Vietnamese", "trang", "Nguồn", "Tài liệu được chọn"),
+    ("Summarize the main ideas in the document.", "English", "page", "Sources", "The selected documents"),
+])
+async def test_overview_reads_ordered_filtered_chunks_and_cites_each_batch(
+    test_settings, page_count, covered_count, question, language, location_unit, sources_heading, empty_answer_start,
+):
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+            assert filters == SearchFilters(doc_id="doc1", tags=["note"])
+            assert offset == 0
+            return [
+                PersistedBM25Chunk(
+                    chunk_id=f"p{page}", doc_id="doc1", filename="tailieu.pdf",
+                    page_number=page, chunk_index=0, content=f"Ý chính số {page}.",
+                    term_freqs={}, doc_len=4,
+                )
+                for page in reversed(range(2, min(page_count, limit) + 2))
+            ]
+
+    class OverviewChat(MockStructuredChatProvider):
+        async def complete_structured(self, *, system_prompt, user_prompt, schema):
+            assert schema is GroundedAnswerPayload
+            assert f"values in {language}" in system_prompt
+            if "<untrusted_ideas>" in user_prompt:
+                raise ExternalServiceError("merge failed")  # the merge step falls back to batch claims
+            document = ElementTree.fromstring(f"<request>{user_prompt}</request>")
+            assert document.findtext("overview_batch") == "true"
+            claims = [
+                ClaimItem(text=chunk.text.strip(), heading="Ý chính", chunk_ids=[chunk.attrib["id"]])
+                for chunk in document.findall("./untrusted_pdf_context/chunk")
+            ]
+            return GroundedAnswerPayload(claims=[
+                *claims, claims[0], ClaimItem(text="Ý không có nguồn", chunk_ids=["C99"]),
+            ])
+
+    chat = OverviewChat()
+    embedding = MockEmbeddingProvider()
+    vector = MockVectorRetriever([])
+    keyword = MockKeywordRetriever([])
+    service = GraphService(
+        settings=test_settings, chat_provider=chat, embedder=embedding,
+        vector_retriever=vector, keyword_retriever=keyword, fusion_strategy=ReciprocalRankFusion(),
+        reranker=MockReranker(), corpus_reader=Corpus(),
+    )
+    result = await service.run(
+        question=question,
+        filters=SearchFilters(doc_id="doc1", tags=["note"]),
+        history=[{"role": "assistant", "content": "An earlier answer in English."}],
+    )
+
+    assert result["route"] == "pdf"
+    assert embedding.call_count == 0
+    assert vector.last_filters is None and keyword.last_filters is None
+    assert len(result["claims"]) == covered_count
+    assert len(result["sources"]) == covered_count
+    assert result["insufficient_context"] == (covered_count == 0)
+    assert "Ý không có nguồn" not in result["answer"]
+    assert bool(result["coverage_note"]) == (covered_count < page_count)
+    if covered_count:
+        first_page = result["sources"][0].page_number
+        assert f"[tailieu.pdf, {location_unit} {first_page}]" in result["answer"]
+        assert f"\n{sources_heading}\n" in result["answer"]
+    else:
+        assert result["answer"].startswith(empty_answer_start)
+    pages = [source.page_number for source in result["sources"]]
+    assert pages == sorted(pages)
+    if 0 < covered_count == page_count:
+        assert pages == list(range(2, page_count + 2))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("question", "language_code", "language"), [
+    ("Chào bạn, bạn làm được gì?", "vi", "Vietnamese"),
+    ("Tóm tắt lịch sử toán học.", "vi", "Vietnamese"),
+    ("Summarize the history of mathematics.", "en", "English"),
+])
+async def test_routing_direct_branch_zero_retrieval(test_settings, question, language_code, language):
+    class DirectChat(MockStructuredChatProvider):
+        async def complete_text(self, *, system_prompt, user_prompt):
+            assert f"natural {language}" in system_prompt
+            return self.direct_text_response
+
+    chat = DirectChat()
+    chat.route_response = RouteDecision(route="direct", reason="general_knowledge", answer_language=language_code)
+    chat.direct_text_response = "Xin chào! Tôi có thể giúp gì cho việc học của bạn hôm nay?"
+
+    embedder = MockEmbeddingProvider()
+    vector_retriever = MockVectorRetriever([])
+    keyword_retriever = MockKeywordRetriever([])
+    fusion = ReciprocalRankFusion(k=test_settings.rrf_k)
+    reranker = MockReranker()
+
+    service = GraphService(
+        settings=test_settings,
+        chat_provider=chat,
+        embedder=embedder,
+        vector_retriever=vector_retriever,
+        keyword_retriever=keyword_retriever,
+        fusion_strategy=fusion,
+        reranker=reranker,
+    )
+
+    res = await service.run(
+        question=question,
+        filters=SearchFilters(doc_id="selected-document"),
+    )
+
+    assert res["route"] == "direct"
+    assert res["answer"] == chat.direct_text_response
+    assert res["claims"] == []
+    assert res["sources"] == []
+    assert embedder.call_count == 0
+    assert vector_retriever.last_filters is None
+    assert keyword_retriever.last_filters is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("question", "reads_overview"), [
+    ("Nêu toàn bộ diễn biến của chiến dịch và vai trò của hậu cần", False),
+    ("ACK khác NACK thế nào?", False),
+    ("Tóm tắt chương 2", True),
+    ("tom tat chuong 2", True),
+    ("Give me an outline of chapter 3", True),
+])
+async def test_llm_overview_mode_requires_summary_cue(test_settings, question, reads_overview):
+    calls = []
+
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+            calls.append(limit)
+            return []
+
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language="vi", retrieval_mode="overview")
+    vector = MockVectorRetriever([])
+    service = GraphService(
+        settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+        vector_retriever=vector, keyword_retriever=MockKeywordRetriever([]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus(),
+    )
+    await service.run(question=question, filters=SearchFilters())
+
+    assert bool(calls) == reads_overview
+    assert (vector.last_filters is not None) == (not reads_overview)
+
+
+@pytest.mark.asyncio
+async def test_overview_skips_batches_without_claims(test_settings):
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+            return [
+                PersistedBM25Chunk(
+                    chunk_id=f"p{page}", doc_id="doc1", filename="tailieu.pdf", page_number=page,
+                    chunk_index=0, content="x" * 5000, term_freqs={}, doc_len=1,
+                )
+                for page in range(1, 5)
+            ]
+
+    class BatchChat(MockStructuredChatProvider):
+        calls = 0
+
+        async def complete_structured(self, *, system_prompt, user_prompt, schema):
+            if schema is not GroundedAnswerPayload:
+                return await super().complete_structured(
+                    system_prompt=system_prompt, user_prompt=user_prompt, schema=schema
+                )
+            if "<untrusted_ideas>" in user_prompt:
+                raise ExternalServiceError("merge failed")
+            BatchChat.calls += 1
+            if BatchChat.calls == 1:
+                return GroundedAnswerPayload(insufficient_context=True)
+            if BatchChat.calls == 2:
+                return GroundedAnswerPayload()
+            return GroundedAnswerPayload(claims=[ClaimItem(text="Ý từ lô cuối.", chunk_ids=["C1"])])
+
+    service = GraphService(
+        settings=test_settings, chat_provider=BatchChat(), embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus(),
+    )
+    result = await service.run(question="Tóm tắt tài liệu", filters=SearchFilters())
+
+    assert BatchChat.calls == 4
+    assert [claim.text for claim in result["claims"]] == ["Ý từ lô cuối."]
+    assert result["insufficient_context"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pages", [1, 3])
+async def test_overview_merges_batch_ideas_with_real_chunk_citations(test_settings, pages):
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+            return [
+                PersistedBM25Chunk(
+                    chunk_id=f"p{page}", doc_id="doc1", filename="tailieu.pdf", page_number=page,
+                    chunk_index=0, content="x" * 5000, term_freqs={}, doc_len=1,
+                )
+                for page in range(1, pages + 1)
+            ]
+
+    reduce_prompts = []
+
+    class MergeChat(MockStructuredChatProvider):
+        async def complete_structured(self, *, system_prompt, user_prompt, schema):
+            document = ElementTree.fromstring(f"<request>{user_prompt}</request>")
+            if document.find("untrusted_ideas") is not None:
+                reduce_prompts.append(user_prompt)
+                ids = [idea.attrib["id"] for idea in document.findall("./untrusted_ideas/idea")]
+                return GroundedAnswerPayload(claims=[
+                    ClaimItem(text="Ý gộp.", heading="Chủ đề", chunk_ids=[*ids, "I99"]),
+                    ClaimItem(text="Ý bịa nguồn.", chunk_ids=["I99"]),
+                ])
+            page = document.find("./untrusted_pdf_context/chunk").attrib["page"]
+            return GroundedAnswerPayload(claims=[ClaimItem(text=f"Cùng một ý, cách viết {page}.", chunk_ids=["C1"])])
+
+    service = GraphService(
+        settings=test_settings, chat_provider=MergeChat(), embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus(),
+    )
+    result = await service.run(question="Tóm tắt tài liệu", filters=SearchFilters())
+
+    assert len(reduce_prompts) == (pages > 1)
+    assert [claim.text for claim in result["claims"]] == (["Ý gộp."] if pages > 1 else ["Cùng một ý, cách viết 1."])
+    assert [source.chunk_id for source in result["sources"]] == [f"p{page}" for page in range(1, pages + 1)]
+
+
+@pytest.mark.asyncio
+async def test_router_provider_handles_routing_and_rewrite_only(test_settings):
+    router = MockStructuredChatProvider()
+    router.rewrite_response = RewriteResult(standalone_question="Câu hỏi độc lập?", is_rewritten=True)
+    answer = MockStructuredChatProvider()
+    answer.route_response = RouteDecision(route="direct", answer_language="vi")  # must be ignored
+    answer.rewrite_response = RewriteResult(standalone_question="Sai mô hình", is_rewritten=True)
+    chunk = RetrievedChunk(
+        chunk_id="c1", doc_id="doc1", filename="tailieu.pdf", page_number=1, chunk_index=0,
+        content="Nội dung.", score=0.9, source="vector",
+    )
+    keyword = MockKeywordRetriever([chunk])
+    queries = []
+    keyword_search = keyword.search
+
+    async def record_query(**kwargs):
+        queries.append(kwargs["query_text"])
+        return await keyword_search(**kwargs)
+
+    keyword.search = record_query
+    service = GraphService(
+        settings=test_settings, chat_provider=answer, router_provider=router, embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([chunk]), keyword_retriever=keyword,
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(),
+    )
+    result = await service.run(question="Còn bước sau?", history=[{"role": "user", "content": "Bước đầu là gì?"}])
+
+    assert result["route"] == "pdf"
+    assert queries == ["Câu hỏi độc lập?", "Còn bước sau?"]  # the original is searched beside the rewrite
+    assert result["insufficient_context"] is False
+
+
+def test_log_lines_carry_the_request_id():
+    import json
+    import logging
+
+    from config.logging import _JsonStageFormatter, request_id
+
+    record = logging.LogRecord("notestudy.graph", logging.INFO, __file__, 1, "stage=x status=ok", None, None)
+    token = request_id.set("abc123")
+    try:
+        assert json.loads(_JsonStageFormatter().format(record))["request_id"] == "abc123"
+    finally:
+        request_id.reset(token)
+    assert "request_id" not in json.loads(_JsonStageFormatter().format(record))
+
+
+def test_history_keeps_questions_and_shortens_long_answers():
+    from graph.builder import _format_history_xml
+
+    history = [{"role": "user", "content": "Q" * 2_000}, {"role": "assistant", "content": "A" * 7_000}] * 5
+    xml = _format_history_xml(history)
+    assert xml.count("Q") == 10_000 and xml.count("A") == 5 * 1_500
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("question", "mode", "expected"), [
+    ("Kiến trúc và phát hiện?", "search", ["Kiến trúc và phát hiện?", "Kiến trúc là gì?", "Phát hiện thế nào?"]),
+    ("Tóm tắt kiến trúc và phát hiện", "overview", ["Tóm tắt kiến trúc và phát hiện"]),
+])
+async def test_each_router_sub_question_gets_its_own_search(test_settings, question, mode, expected):
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language="vi", retrieval_mode=mode,
+                                        sub_questions=["Kiến trúc là gì?", " ", "Phát hiện thế nào?"])
+    chunk = RetrievedChunk(chunk_id="c1", doc_id="doc1", filename="tailieu.pdf", page_number=1, chunk_index=0,
+                           content="Nội dung.", score=0.9, source="vector")
+    keyword = MockKeywordRetriever([chunk])
+    queries = []
+    keyword_search = keyword.search
+
+    async def record_query(**kwargs):
+        queries.append(kwargs["query_text"])
+        return await keyword_search(**kwargs)
+
+    keyword.search = record_query
+    service = GraphService(
+        settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([chunk]), keyword_retriever=keyword,
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(),
+    )
+    await service.run(question=question)
+    # An overview keeps no sub-questions; without a corpus reader it falls back to one plain search here.
+    assert queries == expected

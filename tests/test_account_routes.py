@@ -1,0 +1,181 @@
+"""Verify the account API authenticates before accessing user data."""
+
+import asyncio
+import json
+from uuid import UUID
+
+import httpx
+
+from api.account_routes import build_account_router
+from api.app import create_app
+from graph.service import GraphService
+from retrieval.fusion import ReciprocalRankFusion
+from retrieval.supabase_store import SupabaseBM25Retriever, SupabaseVectorRetriever
+from tests.conftest import MockEmbeddingProvider, MockReranker
+from tests.test_notes import NotebookChat, PDF
+
+OWNER = "00000000-0000-4000-8000-000000000001"
+OTHER = "00000000-0000-4000-8000-000000000002"
+NOTE = "10000000-0000-4000-8000-000000000001"
+
+
+async def test_private_note_routes_use_verified_supabase_session(test_settings):
+    settings = test_settings.model_copy(update={
+        "supabase_url": "https://supabase.test", "supabase_publishable_key": "sb_publishable_test",
+        "supabase_secret_key": "sb_secret_server_only",
+    })
+    calls = []
+    note = {
+        "id": NOTE, "user_id": OWNER, "name": "Riêng",
+        "created_at": "2026-12-05T01:00:00Z", "updated_at": "2026-12-05T01:03:00Z", "deleting": False,
+    }
+
+    def supabase(request: httpx.Request):
+        path = request.url.path
+        token = request.headers["Authorization"].removeprefix("Bearer ")
+        calls.append((request.method, path, token))
+        assert request.headers["apikey"] == settings.supabase_publishable_key
+        if path == "/auth/v1/user":
+            user = {"owner": OWNER, "other": OTHER}.get(token)
+            return httpx.Response(200, json={"id": user}) if user else httpx.Response(401, json={})
+        if path == "/rest/v1/ns_notes":
+            if request.method == "POST":
+                assert json.loads(request.content) == {"name": "Note mới"}
+                return httpx.Response(201, json=[{**note, "name": "Note mới"}])
+            if request.method == "PATCH":
+                return httpx.Response(200, json=[{**note, "deleting": True}])
+            if request.method == "DELETE":
+                assert request.url.params["deleting"] == "eq.true"
+                return httpx.Response(200, json=[note])
+            return httpx.Response(200, json=[note] if token == "owner" else [])
+        if path == "/storage/v1/object/list/notestudy-documents":
+            assert json.loads(request.content)["prefix"] == f"{OWNER}/{NOTE}"
+            removed = ("DELETE", "/storage/v1/object/notestudy-documents", "owner") in calls
+            return httpx.Response(200, json=[] if removed else [{"name": "one.pdf"}])
+        if path == "/storage/v1/object/notestudy-documents":
+            assert json.loads(request.content) == {"prefixes": [f"{OWNER}/{NOTE}/one.pdf"]}
+            return httpx.Response(200, json=[{"name": "one.pdf"}])
+        assert path in {"/rest/v1/ns_exchanges", "/rest/v1/ns_files"}
+        return httpx.Response(200, json=[])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(supabase)) as service:
+        router = build_account_router(settings, MockEmbeddingProvider(), lambda *_: None, client=service)
+        app = create_app(settings=settings, account_router=router)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            assert (await client.get("/auth/config")).json() == {
+                "mode": "supabase", "url": "https://supabase.test", "key": "sb_publishable_test",
+            }
+            assert (await client.get("/notes")).status_code == 401
+            assert calls == []
+            assert (await client.get("/notes", headers={"Authorization": "Bearer invalid"})).status_code == 401
+            assert calls == [("GET", "/auth/v1/user", "invalid")]
+
+            owner = {"Authorization": "Bearer owner"}
+            other = {"Authorization": "Bearer other"}
+            assert (await client.get("/notes", headers=other)).json() == []
+            assert (await client.get(f"/notes/{NOTE}", headers=other)).status_code == 404
+            assert (await client.delete(f"/notes/{NOTE}", headers=other)).status_code == 404
+            private_notes = (await client.get("/notes", headers=owner)).json()
+            assert UUID(private_notes[0]["id"]) == UUID(NOTE)
+            assert private_notes[0]["updated_at"] == note["updated_at"]
+            created = await client.post("/notes", json={"name": "Note mới", "user_id": OTHER}, headers=owner)
+            assert created.status_code == 201
+            assert (await client.delete(f"/notes/{NOTE}", headers=owner)).status_code == 204
+            assert calls.index(("DELETE", "/storage/v1/object/notestudy-documents", "owner")) < calls.index(
+                ("DELETE", "/rest/v1/ns_notes", "owner"))
+
+
+async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(test_settings, monkeypatch):
+    monkeypatch.setattr("api.account_routes._HEARTBEAT_SECONDS", 0.01)
+    heartbeats = []
+    settings = test_settings.model_copy(update={
+        "supabase_url": "https://supabase.test", "supabase_publishable_key": "sb_publishable_test",
+    })
+    stamp = "2026-12-05T01:00:00Z"
+    files = []
+    objects = {}
+    chunks = []
+    pdf = PDF.read_bytes()
+    embedder = MockEmbeddingProvider()
+    embed_texts = embedder.embed_texts
+
+    async def slow_embed(texts):
+        await asyncio.sleep(0.05)  # long enough for a few heartbeats
+        return await embed_texts(texts)
+
+    embedder.embed_texts = slow_embed
+
+    def supabase(request: httpx.Request):
+        assert request.headers["Authorization"] == "Bearer owner"
+        path, method = request.url.path, request.method
+        if path == "/auth/v1/user":
+            return httpx.Response(200, json={"id": OWNER})
+        if path == "/rest/v1/ns_notes":
+            return httpx.Response(200, json=[
+                {"id": NOTE, "user_id": OWNER, "name": "Toán", "created_at": stamp, "updated_at": stamp, "deleting": False}
+            ])
+        if path.startswith("/storage/"):
+            key = path.split("/notestudy-documents/", 1)[1]
+            assert key.startswith(f"{OWNER}/{NOTE}/")
+            if method == "POST":
+                objects[key] = request.content
+                return httpx.Response(200, json={"Key": key})
+            assert "/object/authenticated/" in path
+            return httpx.Response(200, content=objects[key])
+        if path == "/rest/v1/ns_files":
+            assert method == "POST" or request.url.params["note_id"] == f"eq.{NOTE}"
+            data = json.loads(request.content) if request.content else {}
+            if method == "POST":
+                files.append({**data, "id": "20000000-0000-4000-8000-000000000001", "status": "queued",
+                              "created_at": stamp, "error": None, "document": None})
+                return httpx.Response(201, json=files)
+            matches = files if request.url.params.get("status", "eq.queued") == "eq.queued" else [
+                row for row in files if "eq." + row["status"] == request.url.params["status"]
+            ]
+            if method == "PATCH":
+                if set(data) == {"attempt"} and request.url.params.get("attempt") == f"eq.{data['attempt']}":
+                    heartbeats.append(data["attempt"])
+                for row in matches:
+                    row.update(data)
+            return httpx.Response(200, json=matches)
+        if path == "/rest/v1/ns_exchanges":
+            if method == "POST":
+                data = json.loads(request.content)
+                assert data["note_id"] == NOTE
+                return httpx.Response(201, json=[{**data, "id": 1, "answered_at": stamp}])
+            return httpx.Response(200, json=[])
+        data = json.loads(request.content)
+        assert data["p_note_id"] == NOTE
+        if path.endswith("/ns_commit_index"):
+            assert data["p_attempt"] == files[0]["attempt"]
+            doc = {field: data["p_" + field] for field in ("doc_id", "filename", "title", "tags",
+                                                          "page_count", "blank_pages", "chunking_version")}
+            doc.update(chunk_count=len(data["p_chunks"]), uploaded_at=stamp)
+            files[0].update(document=doc, status="ready")
+            chunks.extend({**chunk, "doc_id": doc["doc_id"], "filename": doc["filename"], "similarity": 0.9}
+                          for chunk in data["p_chunks"])
+            return httpx.Response(200, json=[doc])
+        assert path.endswith(("/ns_search_vector", "/ns_list_chunks"))
+        assert data["filter_doc_id"] == files[0]["doc_id"]
+        assert data["filter_tags"] == ["notestudy-note:" + NOTE]
+        return httpx.Response(200, json=chunks)
+
+    def graph_for(_provider, index):
+        return GraphService(
+            settings=settings, chat_provider=NotebookChat(), embedder=embedder,
+            vector_retriever=SupabaseVectorRetriever(index), keyword_retriever=SupabaseBM25Retriever(index),
+            fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=index,
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(supabase)) as service:
+        router = build_account_router(settings, embedder, graph_for, client=service)
+        app = create_app(settings=settings, account_router=router)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                     headers={"Authorization": "Bearer owner"}) as client:
+            upload = await client.post(f"/notes/{NOTE}/uploads", files={"file": ("Bài học.pdf", pdf)})
+            assert upload.status_code == 202 and upload.json()["status"] == "queued"
+            assert files[0]["status"] == "ready"
+            assert heartbeats and set(heartbeats) == {files[0]["attempt"]}
+            answer = await client.post(f"/notes/{NOTE}/ask", json={"question": "Nội dung Bài học.pdf là gì?"})
+            assert answer.status_code == 200
+            assert {source["filename"] for source in answer.json()["answer"]["sources"]} == {"Bài học.pdf"}

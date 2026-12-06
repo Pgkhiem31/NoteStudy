@@ -1,0 +1,36 @@
+# Bộ câu hỏi đánh giá cố định cho NoteStudy. Không chạy trong pytest.
+# Điền `expected` theo tài liệu thật trước khi so sánh. Câu hỏi được gửi tuần tự theo thứ tự trong file,
+# nên nhóm follow_up dùng lịch sử của các câu ngay trước nó (ghi chú NoteStudy lưu lịch sử theo provider).
+# Sửa nội dung câu hỏi cho khớp tài liệu đã tải lên.
+questions:
+  # Tra số liệu
+  - {id: fact-01, group: fact, question: "Tài liệu nêu con số cụ thể nào cho kết quả chính?", expected: ""}
+  - {id: fact-02, group: fact, question: "Sự kiện chính diễn ra vào năm nào?", expected: ""}
+  - {id: fact-03, group: fact, question: "Có bao nhiêu bước trong quy trình được mô tả?", expected: ""}
+  - {id: fact-04, group: fact, question: "What is the default value mentioned for the main parameter?", expected: ""}
+  # Câu hỏi cần nhiều đoạn
+  - {id: multi-01, group: multi_chunk, question: "Trình bày đầy đủ các bước của quy trình chính và kết quả của từng bước.", expected: ""}
+  - {id: multi-02, group: multi_chunk, question: "Nguyên nhân và hệ quả của vấn đề chính là gì?", expected: ""}
+  - {id: multi-03, group: multi_chunk, question: "Liệt kê toàn bộ ưu điểm và hạn chế của phương pháp được đề xuất.", expected: ""}
+  - {id: multi-04, group: multi_chunk, question: "Explain how the components interact from start to finish.", expected: ""}
+  # Câu hỏi hai chủ đề
+  - {id: two-01, group: two_topics, question: "So sánh khái niệm thứ nhất và khái niệm thứ hai trong tài liệu.", expected: ""}
+  - {id: two-02, group: two_topics, question: "Nêu toàn bộ diễn biến của sự kiện A và vai trò của nhân vật B.", expected: ""}
+  - {id: two-03, group: two_topics, question: "Định nghĩa thuật ngữ X là gì và nó liên quan thế nào đến quy trình Y?", expected: ""}
+  - {id: two-04, group: two_topics, question: "What are the differences between method A and method B?", expected: ""}
+  # Ngoài phạm vi tài liệu
+  - {id: oos-01, group: out_of_scope, question: "Tài liệu nói gì về giá cổ phiếu năm 2030?", expected: "Không đủ ngữ cảnh"}
+  - {id: oos-02, group: out_of_scope, question: "1 cộng 1 bằng mấy?", expected: "route=direct"}
+  - {id: oos-03, group: out_of_scope, question: "Xin chào, bạn giúp được gì?", expected: "route=direct"}
+  - {id: oos-04, group: out_of_scope, question: "Who won the 2022 World Cup according to the document?", expected: "Không đủ ngữ cảnh"}
+  # Tóm tắt
+  - {id: sum-01, group: summary, question: "Tóm tắt tài liệu", expected: "retrieval_mode=overview"}
+  - {id: sum-02, group: summary, question: "Nêu toàn bộ ý chính", expected: "retrieval_mode=overview"}
+  - {id: sum-03, group: summary, question: "Tóm tắt chương 2", expected: "retrieval_mode=overview"}
+  - {id: sum-04, group: summary, question: "Summarize the main ideas in the document.", expected: "retrieval_mode=overview"}
+  - {id: sum-05, group: summary, question: "Lập dàn ý cho phần đầu tài liệu", expected: "retrieval_mode=overview"}
+  # Câu theo sau (gửi ngay sau câu mở đầu của nhóm)
+  - {id: follow-01, group: follow_up, question: "Quy trình chính trong tài liệu gồm những bước nào?", expected: ""}
+  - {id: follow-02, group: follow_up, question: "Bước thứ hai cụ thể làm gì?", expected: ""}
+  - {id: follow-03, group: follow_up, question: "Sau bước đó thì chuyện gì xảy ra?", expected: ""}
+  - {id: follow-04, group: follow_up, question: "Can you explain that in English?", expected: ""}

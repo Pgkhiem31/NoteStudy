@@ -1,0 +1,252 @@
+"""Authenticated endpoints for private NoteStudy workspaces."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from pathlib import PurePosixPath
+from typing import Annotated, Callable
+from uuid import UUID, uuid4
+
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Response, UploadFile
+
+from api.account_store import AccountIndex, AccountStore, publishable_key
+from api.app import read_document_upload
+from api.models import AskResponse, NoteAskRequest, NoteDetail, NoteExchange, NoteName, NoteSummary, NoteUpload
+from api.note_store import note_tag, timestamp
+from config.errors import NoteStudyError
+from config.logging import get_logger
+from config.settings import Settings
+from graph.service import GraphService
+from ingest.models import DocumentMetadata
+from ingest.service import IngestService
+from retrieval.interfaces import EmbeddingProvider
+from retrieval.models import SearchFilters
+
+# list_uploads requeues a job untouched for 15 minutes; a live job refreshes updated_at well before that.
+_HEARTBEAT_SECONDS = 300
+
+
+def build_account_router(
+    settings: Settings,
+    embedder: EmbeddingProvider,
+    graph_for: Callable[[str, AccountIndex], GraphService],
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> APIRouter:
+    owns_client = client is None
+    http = client or httpx.AsyncClient(timeout=settings.http_timeout_seconds)
+    logger = get_logger("notestudy.account", settings.log_level)
+    model = settings.gemini_embedding_model
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        try:
+            yield
+        finally:
+            if owns_client:
+                await http.aclose()
+
+    router = APIRouter(lifespan=lifespan)
+
+    async def session(authorization: Annotated[str | None, Header()] = None) -> AccountStore:
+        scheme, _, token = (authorization or "").partition(" ")
+        if scheme.casefold() != "bearer" or not token or any(char.isspace() for char in token):
+            raise HTTPException(401, "Bạn cần đăng nhập để mở NoteStudy.")
+        account = AccountStore(settings, http, token)
+        await account.authenticate()
+        return account
+
+    @router.get("/auth/config")
+    async def auth_config(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return {"mode": "supabase", "url": settings.supabase_url, "key": publishable_key(settings)}
+
+    async def require_note(account: AccountStore, note_id: str, *, deleting: bool = False) -> dict:
+        rows = await account.rows("ns_notes", id=f"eq.{note_id}", limit=1)
+        if not rows:
+            raise HTTPException(404, "Không tìm thấy NoteStudy.")
+        if rows[0]["deleting"] and not deleting:
+            raise HTTPException(409, "NoteStudy đang chờ xóa.")
+        return rows[0]
+
+    async def files(account: AccountStore, note_id: str, **filters: str) -> list[dict]:
+        return await account.pages("ns_files", note_id=f"eq.{note_id}", embedding_model=f"eq.{model}",
+                                   order="created_at.asc,id.asc", **filters)
+
+    async def process_upload(account: AccountStore, note_id: str, upload_id: str) -> None:
+        attempt = str(uuid4())
+        where = {"id": f"eq.{upload_id}", "note_id": f"eq.{note_id}"}
+        try:
+            await require_note(account, note_id)
+            rows = await account.write("PATCH", "ns_files", data={"status": "indexing", "attempt": attempt},
+                                       params={**where, "status": "eq.queued"})
+            if not rows:
+                return
+            row = rows[0]
+
+            async def heartbeat() -> None:
+                while True:
+                    await asyncio.sleep(_HEARTBEAT_SECONDS)
+                    try:  # any update fires the ns_touch_file trigger, which sets updated_at
+                        await account.write("PATCH", "ns_files", data={"attempt": attempt},
+                                            params={**where, "attempt": f"eq.{attempt}"})
+                    except (NoteStudyError, HTTPException):
+                        logger.warning("account_index_heartbeat_failed")
+
+            alive = asyncio.create_task(heartbeat())
+            try:
+                content = await account.read_file(note_id, row["doc_id"])
+                service = IngestService(settings=settings, repository=AccountIndex(account, note_id, attempt),
+                                        embedder=embedder)
+                await service.ingest_document(content=content, filename=row["filename"], note_id=note_id,
+                                              tags=[note_tag(note_id)])
+            finally:
+                alive.cancel()
+        except Exception as error:
+            logger.warning("account_index_failed type=%s", type(error).__name__)
+            message = error.user_message if isinstance(error, NoteStudyError) else "Không lập được chỉ mục cho tài liệu."
+            try:
+                await account.write("PATCH", "ns_files", data={"status": "error", "error": message, "attempt": None},
+                                    params={**where, "attempt": f"eq.{attempt}"})
+            except (NoteStudyError, HTTPException):
+                logger.warning("account_upload_recovery_deferred")
+
+    @router.get("/notes", response_model=list[NoteSummary])
+    async def list_notes(account: AccountStore = Depends(session)):
+        notes = await account.pages("ns_notes", order="updated_at.desc,id.asc")
+        if not notes:
+            return []
+        ready_files = await account.pages("ns_files", select="note_id", status="eq.ready",
+                                         embedding_model=f"eq.{model}", order="id.asc")
+        counts = Counter(row["note_id"] for row in ready_files)
+        return [NoteSummary(**note, file_count=counts[note["id"]]) for note in notes]
+
+    @router.post("/notes", response_model=NoteSummary, status_code=201)
+    async def create_note(request: NoteName, account: AccountStore = Depends(session)):
+        rows = await account.write("POST", "ns_notes", data={"name": request.name})
+        return NoteSummary(**rows[0], file_count=0)
+
+    @router.get("/notes/{note_id}", response_model=NoteDetail)
+    async def get_note(note_id: UUID, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        note = await require_note(account, key)
+        history = await account.pages("ns_exchanges", note_id=f"eq.{key}", order="id.asc")
+        return NoteDetail(
+            note=NoteSummary(**note, file_count=len(await files(account, key, status="eq.ready"))),
+            history=[NoteExchange.model_validate(row) for row in history],
+        )
+
+    @router.patch("/notes/{note_id}", response_model=NoteSummary)
+    async def rename_note(note_id: UUID, request: NoteName, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key)
+        rows = await account.write("PATCH", "ns_notes", data={"name": request.name},
+                                   params={"id": f"eq.{key}", "deleting": "eq.false"})
+        if not rows:
+            raise HTTPException(409, "NoteStudy đang chờ xóa.")
+        return NoteSummary(**rows[0], file_count=len(await files(account, key, status="eq.ready")))
+
+    @router.delete("/notes/{note_id}", status_code=204)
+    async def delete_note(note_id: UUID, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key, deleting=True)
+        await account.write("PATCH", "ns_notes", data={"deleting": True}, params={"id": f"eq.{key}"})
+        await account.remove_note_files(key)
+        await account.write("DELETE", "ns_notes", params={"id": f"eq.{key}", "deleting": "eq.true"})
+        return Response(status_code=204)
+
+    @router.get("/notes/{note_id}/uploads", response_model=list[NoteUpload])
+    async def list_uploads(note_id: UUID, background: BackgroundTasks, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key)
+        stale_before = (timestamp() - timedelta(minutes=15)).isoformat()
+        await account.write("PATCH", "ns_files", data={"status": "queued", "attempt": None},
+                            params={"note_id": f"eq.{key}", "embedding_model": f"eq.{model}",
+                                    "status": "eq.indexing", "updated_at": f"lt.{stale_before}"})
+        rows = await files(account, key)
+        for row in rows:
+            if row["status"] == "queued":
+                background.add_task(process_upload, account, key, row["id"])
+        return rows
+
+    @router.post("/notes/{note_id}/uploads", response_model=NoteUpload, status_code=202)
+    async def upload(note_id: UUID, file: Annotated[UploadFile, File()], background: BackgroundTasks,
+                     account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key)
+        name, content = await read_document_upload(file, settings)
+        filename = PurePosixPath(name.replace("\\", "/")).name.strip()
+        ingest = IngestService(settings=settings, repository=AccountIndex(account, key), embedder=embedder)
+        doc_id = ingest.document_id(content, filename, key)
+        existing = await files(account, key, doc_id=f"eq.{doc_id}")
+        if existing:
+            if existing[0]["status"] == "queued":
+                background.add_task(process_upload, account, key, existing[0]["id"])
+            return existing[0]
+        await account.save_file(key, doc_id, content)
+        rows = await account.write("POST", "ns_files",
+                                   data={"note_id": key, "doc_id": doc_id, "filename": filename, "embedding_model": model},
+                                   params={"on_conflict": "user_id,note_id,doc_id"}, ignore_duplicate=True)
+        row = rows[0] if rows else (await files(account, key, doc_id=f"eq.{doc_id}"))[0]
+        if row["status"] == "queued":
+            background.add_task(process_upload, account, key, row["id"])
+        return row
+
+    @router.post("/notes/{note_id}/uploads/{upload_id}/retry", response_model=NoteUpload, status_code=202)
+    async def retry_upload(note_id: UUID, upload_id: UUID, background: BackgroundTasks,
+                           account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key)
+        existing = await files(account, key, id=f"eq.{upload_id}")
+        if not existing:
+            raise HTTPException(404, "Không tìm thấy tệp trong NoteStudy này.")
+        rows = await account.write("PATCH", "ns_files", data={"status": "queued", "error": None},
+                                   params={"id": f"eq.{upload_id}", "note_id": f"eq.{key}", "status": "eq.error"})
+        if not rows:
+            raise HTTPException(409, "Chưa thể thử lại tệp này.")
+        background.add_task(process_upload, account, key, str(upload_id))
+        return rows[0]
+
+    @router.post("/notes/{note_id}/ask", response_model=NoteExchange)
+    async def ask(note_id: UUID, request: NoteAskRequest, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        asked_at = timestamp()
+        await require_note(account, key)
+        question = request.question.strip()
+        if not question:
+            raise HTTPException(400, "Nội dung câu hỏi không được để trống.")
+        documents = [DocumentMetadata.model_validate(row["document"]) for row in
+                     await files(account, key, status="eq.ready") if row["document"]]
+        if request.doc_id and all(doc.doc_id != request.doc_id for doc in documents):
+            raise HTTPException(400, "Tài liệu không thuộc NoteStudy này.")
+        turns = []
+        if settings.max_history_turns:
+            rows = await account.rows("ns_exchanges", note_id=f"eq.{key}", provider=f"eq.{request.chat_provider}",
+                                      order="id.desc", limit=(settings.max_history_turns + 1) // 2)
+            for row in reversed(rows):
+                turns.append({"role": "user", "content": row["question"]})
+                if row["answer"]["answer"]:
+                    turns.append({"role": "assistant", "content": row["answer"]["answer"][:30_000]})
+        graph = graph_for(request.chat_provider, AccountIndex(account, key))
+        result = await graph.run(question=question, history=turns[-settings.max_history_turns:],
+                                 filters=SearchFilters(doc_id=request.doc_id, tags=[note_tag(key)]),
+                                 documents=documents)
+        answer = AskResponse.model_validate({**result, "chat_provider": request.chat_provider})
+        rows = await account.write("POST", "ns_exchanges", data={
+            "note_id": key, "question": question, "provider": request.chat_provider,
+            "asked_at": asked_at.isoformat(), "answer": answer.model_dump(mode="json"),
+        })
+        return rows[0]
+
+    @router.delete("/notes/{note_id}/history", status_code=204)
+    async def clear_history(note_id: UUID, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key)
+        await account.write("DELETE", "ns_exchanges", params={"note_id": f"eq.{key}"})
+        return Response(status_code=204)
+
+    return router

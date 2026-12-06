@@ -1,0 +1,102 @@
+import { accessToken } from "./auth";
+
+export type Provider = "gemini" | "ollama";
+
+export function documentLocationUnit(filename: string) {
+  const name = filename.toLowerCase();
+  if (name.endsWith(".docx")) return "mục";
+  if (name.endsWith(".pptx")) return "slide";
+  return "trang";
+}
+
+export interface StudyDocument {
+  doc_id: string;
+  filename: string;
+  page_count: number;
+  chunk_count: number;
+}
+
+export interface Answer {
+  answer: string;
+  chat_provider: Provider;
+  coverage_note?: string;
+  claims: { text: string; inline_tag?: string; heading?: string }[];
+  sources: { filename: string; page_number: number; snippet?: string | null }[];
+}
+
+export interface Note {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string | null;
+  file_count: number;
+  deleting: boolean;
+}
+
+export interface NoteUpload {
+  id: string;
+  filename: string;
+  created_at: string;
+  status: "queued" | "indexing" | "ready" | "error";
+  error: string | null;
+  document: StudyDocument | null;
+}
+
+export interface NoteExchange {
+  id: number;
+  question: string;
+  asked_at: string;
+  answered_at: string;
+  answer: Answer;
+}
+
+export interface NoteDetail {
+  note: Note;
+  history: NoteExchange[];
+}
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  const token = await accessToken();
+  if (token) headers.set("Authorization", "Bearer " + token);
+  const response = await fetch(path, { ...init, headers, cache: "no-store" });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(typeof body?.detail === "string" ? body.detail : "Không thể kết nối đến NoteStudy.", response.status);
+  }
+  return response.status === 204 ? undefined as T : response.json();
+}
+
+function json(method: string, body: object): RequestInit {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
+const notePath = (id: string) => "/notes/" + encodeURIComponent(id);
+
+export const listNotes = (signal?: AbortSignal) => request<Note[]>("/notes", { signal });
+export const createNote = (name: string) => request<Note>("/notes", json("POST", { name }));
+export const renameNote = (id: string, name: string) => request<Note>(notePath(id), json("PATCH", { name }));
+export const deleteNote = (id: string) => request<void>(notePath(id), { method: "DELETE" });
+export const getNote = (id: string, signal?: AbortSignal) => request<NoteDetail>(notePath(id), { signal });
+export const clearNoteHistory = (id: string) => request<void>(notePath(id) + "/history", { method: "DELETE" });
+export const listUploads = (id: string, signal?: AbortSignal) => request<NoteUpload[]>(notePath(id) + "/uploads", { signal });
+
+export function uploadDocument(id: string, file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  return request<NoteUpload>(notePath(id) + "/uploads", { method: "POST", body });
+}
+
+export function retryUpload(id: string, uploadId: string) {
+  return request<NoteUpload>(notePath(id) + "/uploads/" + encodeURIComponent(uploadId) + "/retry", { method: "POST" });
+}
+
+export function ask(id: string, question: string, chatProvider: Provider, docId?: string) {
+  return request<NoteExchange>(notePath(id) + "/ask", json("POST", { question, chat_provider: chatProvider, doc_id: docId }));
+}

@@ -1,0 +1,331 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
+import { ApiError, ask, clearNoteHistory, documentLocationUnit, getNote, listUploads, retryUpload, uploadDocument } from "./api";
+import type { Answer, Note, NoteExchange, NoteUpload, Provider } from "./api";
+import { AnswerContent } from "./AnswerContent";
+import { ActionDialog, Brand } from "./NoteManagement";
+import { StudyIcon } from "./StudyIcon";
+
+const suggestions = [
+  { icon: "summary", label: "Tóm tắt tài liệu", prompt: "Tóm tắt những ý chính trong tài liệu." },
+  { icon: "explain", label: "Giải thích khái niệm", prompt: "Tài liệu trình bày những khái niệm chính nào? Hãy giải thích từng khái niệm." },
+  { icon: "quiz", label: "Tạo câu hỏi ôn tập", prompt: "Tạo 5 câu hỏi ôn tập dựa trên nội dung tài liệu." },
+] as const;
+
+const uploadLabels = { queued: "Chờ lập chỉ mục", indexing: "Đang lập chỉ mục", ready: "Hoàn tất", error: "Lỗi" } as const;
+const dateFormat = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
+
+type Message = { id: string; time?: string } & (
+  | { kind: "question"; text: string }
+  | { kind: "answer"; answer: Answer }
+  | { kind: "error"; text: string; canSwitch: boolean }
+);
+type LocalUpload = { id: number; file: File; status: "waiting" | "uploading" | "error"; error?: string };
+
+function exchangeMessages(exchange: NoteExchange): Message[] {
+  return [
+    { kind: "question", id: exchange.id + ":question", text: exchange.question, time: exchange.asked_at },
+    { kind: "answer", id: exchange.id + ":answer", answer: exchange.answer, time: exchange.answered_at },
+  ];
+}
+
+export function NoteWorkspace({ noteId }: { noteId: string }) {
+  const [note, setNote] = useState<Note | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [retryKey, setRetryKey] = useState(0);
+  const [uploads, setUploads] = useState<NoteUpload[]>([]);
+  const [uploadError, setUploadError] = useState("");
+  const [uploadLoading, setUploadLoading] = useState(true);
+  const [localUploads, setLocalUploads] = useState<LocalUpload[]>([]);
+  const [selectedDocId, setSelectedDocId] = useState<string>();
+  const [provider, setProvider] = useState<Provider>("gemini");
+  const [question, setQuestion] = useState("");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [showClear, setShowClear] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const questionInput = useRef<HTMLTextAreaElement>(null);
+  const chatHistory = useRef<HTMLDivElement>(null);
+  const libraryToggle = useRef<HTMLButtonElement>(null);
+  const nextId = useRef(0);
+  const uploadRevision = useRef(0);
+  const asking = useRef(false);
+
+  useEffect(() => {
+    const request = new AbortController();
+    setLoadError("");
+    void getNote(noteId, request.signal).then((result) => {
+      if (!request.signal.aborted) { setNote(result.note); setMessages(result.history.flatMap(exchangeMessages)); }
+    }).catch((error) => {
+      if (!request.signal.aborted) setLoadError(error instanceof ApiError ? error.message : "Không mở được NoteStudy.");
+    });
+    return () => request.abort();
+  }, [noteId, retryKey]);
+
+  async function refreshUploads(signal?: AbortSignal) {
+    const revision = uploadRevision.current;
+    try {
+      const result = await listUploads(noteId, signal);
+      if (!signal?.aborted && revision === uploadRevision.current) { setUploads(result); setUploadError(""); }
+    } catch {
+      if (!signal?.aborted) setUploadError("Không tải được danh sách tài liệu.");
+    } finally {
+      if (!signal?.aborted) setUploadLoading(false);
+    }
+  }
+
+  const processing = uploads.some((upload) => upload.status === "queued" || upload.status === "indexing");
+  useEffect(() => {
+    if (!note) return;
+    const request = new AbortController();
+    let timer: number;
+    async function check() {
+      await refreshUploads(request.signal);
+      if (processing && !request.signal.aborted) timer = window.setTimeout(() => void check(), 3000);  // each check costs ~4 Supabase calls
+    }
+    void check();
+    return () => { request.abort(); window.clearTimeout(timer); };
+  }, [note, processing]);
+
+  useEffect(() => {
+    const compact = matchMedia("(max-width: 900px)");
+    const reset = () => setLibraryOpen(false);
+    compact.addEventListener("change", reset);
+    return () => compact.removeEventListener("change", reset);
+  }, []);
+
+  useEffect(() => {
+    if (!libraryOpen) return;
+    const close = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") { setLibraryOpen(false); libraryToggle.current?.focus(); }
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [libraryOpen]);
+
+  useLayoutEffect(() => {
+    if (chatHistory.current) chatHistory.current.scrollTop = chatHistory.current.scrollHeight;
+  }, [messages]);
+
+  function replaceUpload(upload: NoteUpload) {
+    uploadRevision.current++;
+    setUploads((current) => current.some((item) => item.id === upload.id)
+      ? current.map((item) => item.id === upload.id ? upload : item) : [...current, upload]);
+  }
+
+  async function sendFile(item: LocalUpload) {
+    setLocalUploads((current) => current.map((file) => file.id === item.id ? { ...file, status: "uploading", error: undefined } : file));
+    try {
+      replaceUpload(await uploadDocument(noteId, item.file));
+      setLocalUploads((current) => current.filter((file) => file.id !== item.id));
+    } catch (error) {
+      setLocalUploads((current) => current.map((file) => file.id === item.id
+        ? { ...file, status: "error", error: error instanceof ApiError ? error.message : "Không tải được tệp lên." } : file));
+    }
+  }
+
+  async function addFiles(files: File[]) {
+    const items = files.map((file): LocalUpload => ({ id: nextId.current++, file, status: "waiting" }));
+    setLocalUploads((current) => [...current, ...items]);
+    for (const item of items) await sendFile(item);
+  }
+
+  async function retryFile(uploadId: string) {
+    try {
+      replaceUpload(await retryUpload(noteId, uploadId));
+      setUploadError("");
+    } catch (error) {
+      setUploadError(error instanceof ApiError ? error.message : "Chưa thể thử lại tệp này.");
+    }
+  }
+
+  const documents = uploads.flatMap((upload) => upload.status === "ready" && upload.document ? [upload.document] : []);
+  const selected = documents.find((document) => document.doc_id === selectedDocId);
+
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = question.trim();
+    if (!note || !text || asking.current || showClear) return;
+    const id = "draft:" + nextId.current++;
+    asking.current = true;
+    setBusy(true);
+    setQuestion("");
+    setMessages((items) => [...items, { id, kind: "question", text, time: new Date().toISOString() }]);
+    try {
+      const exchange = await ask(noteId, text, provider, selected?.doc_id);
+      setMessages((items) => [...items.filter((item) => item.id !== id), ...exchangeMessages(exchange)]);
+    } catch (error) {
+      setMessages((items) => [...items, {
+        id: id + ":error", kind: "error",
+        text: error instanceof ApiError ? error.message : "Không thể kết nối đến máy chủ NoteStudy.",
+        canSwitch: provider === "gemini" && error instanceof ApiError && error.status === 503,
+      }]);
+      setQuestion((draft) => draft || text);
+    } finally {
+      asking.current = false;
+      setBusy(false);
+      if (document.activeElement === document.body) questionInput.current?.focus();
+    }
+  }
+
+  function questionKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  function chooseFiles(openLibrary = false) {
+    if (openLibrary && matchMedia("(max-width: 900px)").matches) setLibraryOpen(true);
+    fileInput.current?.click();
+  }
+
+  return (
+    <>
+      <header className="app-header">
+        <div className="workspace-navigation"><Brand /><a href="#" className="back-to-notes">Tất cả NoteStudy</a></div>
+        {note && <button ref={libraryToggle} type="button" className="btn btn-secondary sidebar-toggle"
+          aria-controls="documentPanel" aria-expanded={libraryOpen} onClick={() => setLibraryOpen(!libraryOpen)}>
+          {libraryOpen ? "Quay lại hỏi đáp" : "Thư viện"}
+        </button>}
+      </header>
+      {!note ? (
+        <main className="note-management">
+          <section className="glass-panel note-catalog note-list-state">
+            <h1>{loadError ? "Không mở được NoteStudy" : "Đang mở NoteStudy…"}</h1>
+            {loadError && <><p role="alert">{loadError}</p><button className="btn btn-secondary"
+              onClick={() => setRetryKey((value) => value + 1)}>Thử lại</button></>}
+          </section>
+        </main>
+      ) : (
+        <div className="layout-container">
+          <aside id="documentPanel" className={"sidebar-panel glass-panel" + (libraryOpen ? " is-open" : "")} aria-label="Thư viện tài liệu">
+            <section className="sidebar-section" aria-labelledby="libraryTitle">
+              <h2 id="libraryTitle"><StudyIcon name="library" />Thư viện tài liệu</h2>
+              <div className="upload-box">
+                <input ref={fileInput} type="file" accept=".pdf,.docx,.pptx" multiple hidden onChange={(event) => {
+                  const files = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  void addFiles(files);
+                }} />
+                <button type="button" className="btn btn-secondary" aria-describedby="fileFormats" onClick={() => chooseFiles()}><StudyIcon name="plus" />Thêm tài liệu</button>
+                <p id="fileFormats" className="doc-meta">PDF, DOCX, PPTX</p>
+              </div>
+              {documents.length > 1 && <button type="button" className="btn btn-quiet all-files"
+                aria-pressed={!selected} onClick={() => setSelectedDocId(undefined)}>Hỏi trên tất cả tệp</button>}
+              {uploadError && <div><p className="status-bar error" role="alert">{uploadError}</p>
+                <button className="btn btn-quiet" onClick={() => void refreshUploads()}>Tải lại</button></div>}
+              <div className="doc-list" aria-live="polite" aria-busy={uploadLoading}>
+                {uploadLoading && <p className="doc-meta">Đang tải tài liệu…</p>}
+                {!uploadLoading && !uploadError && uploads.length + localUploads.length === 0 &&
+                  <p className="doc-meta">Chưa có tài liệu trong NoteStudy này.</p>}
+                {uploads.map((upload) => {
+                  const document = upload.document;
+                  if (upload.status === "ready" && document) {
+                    const active = selected?.doc_id === document.doc_id;
+                    return <button key={upload.id} type="button" className={"doc-item" + (active ? " selected" : "")}
+                      aria-pressed={active} onClick={() => setSelectedDocId(active ? undefined : document.doc_id)}>
+                      <span className="doc-name">{document.filename}</span>
+                      <span className="doc-meta">{document.page_count} {documentLocationUnit(document.filename)}, {document.chunk_count} đoạn</span>
+                      <span className="file-state ready">{uploadLabels.ready}</span>
+                    </button>;
+                  }
+                  return <div className="file-job" key={upload.id}>
+                    <strong>{upload.filename}</strong>
+                    <span className={"file-state " + upload.status}>{uploadLabels[upload.status]}</span>
+                    {upload.error && <p className="status-bar error">{upload.error}</p>}
+                    {upload.status === "error" && <button className="btn btn-quiet" onClick={() => void retryFile(upload.id)}>Thử lại</button>}
+                  </div>;
+                })}
+                {localUploads.map((upload) => <div className="file-job" key={"local:" + upload.id}>
+                  <strong>{upload.file.name}</strong>
+                  <span className={"file-state " + upload.status}>
+                    {upload.status === "error" ? "Lỗi tải lên" : upload.status === "waiting" ? "Chờ tải lên" : "Đang tải lên"}
+                  </span>
+                  {upload.error && <p className="status-bar error">{upload.error}</p>}
+                  {upload.status === "error" && <button className="btn btn-quiet" onClick={() => void sendFile(upload)}>Thử lại</button>}
+                </div>)}
+              </div>
+            </section>
+          </aside>
+
+          <main className="main-panel glass-panel">
+            <div className="sheet-header">
+              <div className="reading-column sheet-heading">
+                <h1>{note.name}</h1>
+                <div className="answer-actions">
+                  <p className="scope" aria-live="polite">{selected ? "Phạm vi: " + selected.filename : "Phạm vi: Tất cả tài liệu"}</p>
+                  <button type="button" className="btn btn-quiet" disabled={!messages.length || busy}
+                    onClick={() => setShowClear(true)}>Xóa lịch sử</button>
+                </div>
+              </div>
+            </div>
+
+            <div ref={chatHistory} className="chat-history" role="log" aria-label="Hội thoại" tabIndex={0}>
+              <div className="reading-column">
+                {messages.length === 0 && <div className="chat-empty">
+                  <div className="study-figure" aria-hidden="true">
+                    <span className="figure-page figure-page-back" /><span className="figure-page figure-page-middle" />
+                    <span className="figure-page figure-page-front" /><span className="figure-lens" />
+                  </div>
+                  <h2>Bạn muốn tìm hiểu gì?</h2>
+                  <p>{documents.length ? "Đặt câu hỏi và xem đoạn trích từ tài liệu."
+                    : processing ? "Bạn có thể hỏi về tài liệu sau khi tệp lập chỉ mục xong."
+                    : "Thêm PDF, DOCX hoặc PPTX để hỏi về nội dung tài liệu."}</p>
+                  {documents.length > 0 && <ul className="starter-list">
+                    {suggestions.map(({ icon, label, prompt }) => <li key={icon}>
+                      <button type="button" className="starter" onClick={() => {
+                        setQuestion(prompt); questionInput.current?.focus();
+                      }}><StudyIcon name={icon} />{label}<span aria-hidden="true">↗</span></button>
+                    </li>)}
+                  </ul>}
+                  {documents.length === 0 && !processing && <button type="button" className="btn empty-upload"
+                    onClick={() => chooseFiles(true)}><StudyIcon name="plus" />Thêm tài liệu</button>}
+                </div>}
+                {messages.map((message) => <article key={message.id}
+                  className={"message-card " + (message.kind === "question" ? "user-msg" : message.kind === "error" ? "assistant-msg error-msg" : "assistant-msg")}>
+                  {message.kind === "answer" ? <AnswerContent answer={message.answer} /> : <>
+                    <div className="message-role">{message.kind === "question" ? "Bạn" : "Chưa có câu trả lời"}</div>
+                    <div className="message-text">{message.text}</div>
+                    {message.kind === "error" && message.canSwitch && <button type="button" className="btn btn-quiet" onClick={() => {
+                      setProvider("ollama"); questionInput.current?.focus();
+                    }}>Đổi sang Ollama</button>}
+                  </>}
+                  {message.time && <time className="message-time" dateTime={message.time}>{dateFormat.format(new Date(message.time))}</time>}
+                </article>)}
+              </div>
+            </div>
+
+            <div className="composer-wrap">
+              <form className="chat-input-area" onSubmit={(event) => void send(event)}>
+                <label htmlFor="questionInput" className="sr-only">Câu hỏi</label>
+                <textarea ref={questionInput} id="questionInput" className="chat-textarea" rows={2} maxLength={8000}
+                  placeholder="Đặt câu hỏi về tài liệu…" value={question} onKeyDown={questionKey}
+                  onChange={(event) => setQuestion(event.currentTarget.value)} />
+                <div className="chat-options">
+                  <div className="model-field">
+                    <label htmlFor="chatProvider">Mô hình</label>
+                    <select id="chatProvider" value={provider} disabled={busy}
+                      onChange={(event) => setProvider(event.currentTarget.value === "ollama" ? "ollama" : "gemini")}>
+                      <option value="gemini">Gemini</option><option value="ollama">Ollama (cục bộ)</option>
+                    </select>
+                  </div>
+                  <div className="composer-actions">
+                    <span className="shortcut" aria-hidden="true"><kbd>Enter</kbd> để gửi</span>
+                    <button type="submit" className="btn send-btn" disabled={busy}>Gửi <StudyIcon name="send" /></button>
+                  </div>
+                </div>
+              </form>
+              {busy && <p className="status-bar composer-status" role="status">Đang tìm câu trả lời…</p>}
+            </div>
+          </main>
+        </div>
+      )}
+      {showClear && <ActionDialog title="Xóa lịch sử hỏi đáp?" description="Các câu hỏi và câu trả lời sẽ bị xóa. Tài liệu vẫn được giữ lại."
+        danger submitLabel="Xóa lịch sử" onClose={() => setShowClear(false)} onSubmit={async () => {
+          await clearNoteHistory(noteId); setMessages([]);
+        }} />}
+    </>
+  );
+}

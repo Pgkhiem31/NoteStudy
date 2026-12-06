@@ -1,0 +1,543 @@
+"""LangGraph StateGraph builder for NoteStudy hybrid PDF QA pipeline."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal
+from unicodedata import combining, normalize
+from xml.sax.saxutils import escape, quoteattr
+
+from langgraph.graph import END, START, StateGraph
+
+from config.errors import ExternalServiceError
+from config.logging import get_logger, log_stage_event
+from config.settings import Settings
+from graph.citations import (
+    EvidenceChunk,
+    insufficient_context_message,
+    verify_claims_and_build_citations,
+)
+from graph.document_scope import resolve_document
+from graph.state import (
+    AnswerLanguage,
+    ClaimItem,
+    GraphState,
+    GroundedAnswerPayload,
+    RewriteResult,
+    RouteDecision,
+)
+from ingest.adaptive_chunker import is_heading_only
+from ingest.document_extractor import location_unit
+from prompts.loader import load_prompt
+from retrieval.interfaces import (
+    BM25CorpusReader,
+    EmbeddingProvider,
+    KeywordRetriever,
+    RankFusionStrategy,
+    Reranker,
+    StructuredChatProvider,
+    VectorRetriever,
+)
+from retrieval.models import PersistedBM25Chunk, RerankedChunk, SearchFilters
+
+_OVERVIEW_CHUNK_LIMIT = 96
+_OVERVIEW_BATCH_LIMIT = 8
+_OVERVIEW_BATCH_CHARS = 7_600
+_OVERVIEW_BATCH_CHUNKS = 12
+_OVERVIEW_REDUCE_LIMIT = 10
+# Router, rewrite and direct answers need the gist of a past answer; five summaries of ~7k chars overflow num_ctx.
+_HISTORY_ANSWER_CHARS = 1_500
+_VI_DOCUMENT_SUMMARY = re.compile(
+    r"(?:tóm tắt (?:(?:những |các |toàn bộ )?ý chính (?:trong |của )?)?tài liệu"
+    r"(?: này)?|nêu toàn bộ ý chính)[.!?]*"
+)
+_EN_DOCUMENT_SUMMARY = re.compile(
+    r"(?:summarize|summarise) (?:(?:the main (?:ideas|points)) (?:in|of) )?"
+    r"(?:the|this) (?:document|file)[.!?]*"
+)
+
+
+def _document_summary_language(question: str) -> AnswerLanguage | None:
+    normalized = " ".join(normalize("NFC", question).casefold().split())
+    if _VI_DOCUMENT_SUMMARY.fullmatch(normalized):
+        return "vi"
+    if _EN_DOCUMENT_SUMMARY.fullmatch(normalized):
+        return "en"
+    return None
+
+
+_OVERVIEW_CUES = re.compile(
+    r"tom tat|tong quan|y chinh|chu de chinh|dan y|de cuong|noi dung chinh"
+    r"|summar|overview|outline|main ideas|main topics|key points"
+)
+
+
+def _asks_overview(question: str) -> bool:
+    """True when the question has a whole-document cue; accents are folded so unaccented typing matches."""
+    folded = "".join(c for c in normalize("NFD", question.casefold()) if not combining(c)).replace("đ", "d")
+    return bool(_OVERVIEW_CUES.search(folded))
+
+
+def _answer_prompt(name: str, language: AnswerLanguage) -> str:
+    return load_prompt(name).replace("{{answer_language}}", "English" if language == "en" else "Vietnamese")
+
+
+def _format_history_xml(history: list[dict[str, str]] | None, max_turns: int = 10) -> str:
+    """Format recent conversation history safely inside XML data blocks."""
+    if not history or not max_turns:
+        return "<untrusted_history>\n(Không có lịch sử hội thoại trước đó)\n</untrusted_history>"
+
+    recent = history[-max_turns:]
+    lines = ["<untrusted_history>"]
+    for turn in recent:
+        user = turn.get("role") == "user"
+        role = "Sinh viên" if user else "Trợ lý NoteStudy"
+        content = escape(turn.get("content", "") if user else turn.get("content", "")[:_HISTORY_ANSWER_CHARS])
+        lines.append(f"{role}: {content}")
+    lines.append("</untrusted_history>")
+    return "\n".join(lines)
+
+
+def _format_pdf_context_xml(chunks: Mapping[str, EvidenceChunk]) -> str:
+    """Format PDF chunks as escaped XML with short, request-scoped citation IDs."""
+    if not chunks:
+        return "<untrusted_pdf_context>\n(Không tìm thấy đoạn trích phù hợp)\n</untrusted_pdf_context>"
+
+    lines = ["<untrusted_pdf_context>"]
+    for citation_id, chunk in chunks.items():
+        lines.append(
+            f'<chunk id={quoteattr(citation_id)} file={quoteattr(chunk.filename)} '
+            f'page="{chunk.page_number}" unit={quoteattr(location_unit(chunk.filename))}>\n'
+            f"{escape(chunk.content)}\n"
+            f"</chunk>"
+        )
+    lines.append("</untrusted_pdf_context>")
+    return "\n".join(lines)
+
+
+def build_notestudy_graph(
+    *,
+    settings: Settings,
+    chat_provider: StructuredChatProvider,
+    embedder: EmbeddingProvider,
+    vector_retriever: VectorRetriever,
+    keyword_retriever: KeywordRetriever,
+    fusion_strategy: RankFusionStrategy,
+    reranker: Reranker,
+    corpus_reader: BM25CorpusReader | None = None,
+    router_provider: StructuredChatProvider | None = None,
+) -> Any:
+    """Compile and return the executable LangGraph pipeline."""
+    router_provider = router_provider or chat_provider
+    logger = get_logger("notestudy.graph", settings.log_level)
+
+    async def route_query(state: GraphState) -> dict[str, Any]:
+        """Classify question into 'pdf' or 'direct' route."""
+        filters = state.get("metadata_filter") or SearchFilters()
+        question = state.get("question", "").strip()
+
+        summary_language = _document_summary_language(question)
+        overridden = False
+        if summary_language:
+            decision = RouteDecision(
+                route="pdf", reason="document_summary", retrieval_mode="overview", answer_language=summary_language,
+            )
+        else:
+            history_xml = _format_history_xml(state.get("history"), max_turns=settings.max_history_turns)
+            user_prompt = (
+                f"{history_xml}\n\n"
+                f"<scope_selected>{str(filters.has_active_filters()).lower()}</scope_selected>\n"
+                f"<latest_user_question>\n{escape(question)}\n</latest_user_question>"
+            )
+            decision = await router_provider.complete_structured(
+                system_prompt=load_prompt("router"), user_prompt=user_prompt, schema=RouteDecision,
+            )
+            overridden = decision.retrieval_mode == "overview" and not _asks_overview(question)
+            # Small models label targeted questions as overview; keep overview only with an explicit cue.
+            if overridden:
+                decision = decision.model_copy(
+                    update={"retrieval_mode": "search", "reason": f"{decision.reason}; overview_overridden"}
+                )
+        # Each topic of a multi-topic question gets its own search so one topic cannot crowd out the other.
+        sub_questions = [q.strip() for q in decision.sub_questions if q.strip()][:3] if decision.retrieval_mode == "search" else []
+        log_stage_event(logger, "route_query", route=decision.route, counts={"sub_questions": len(sub_questions)},
+                        extra={"retrieval_mode": decision.retrieval_mode, "overview_overridden": overridden})
+        return {
+            "route": decision.route, "route_reason": decision.reason, "retrieval_mode": decision.retrieval_mode,
+            "answer_language": decision.answer_language, "sub_questions": sub_questions,
+        }
+
+    def choose_route_branch(state: GraphState) -> Literal["rewrite_query", "generate_direct_answer"]:
+        """Conditional branch edge after routing."""
+        if state.get("route") == "direct":
+            return "generate_direct_answer"
+        return "rewrite_query"
+
+    async def rewrite_query(state: GraphState) -> dict[str, Any]:
+        """Contextual query rewriting for follow-up turns."""
+        question = state.get("question", "").strip()
+        history = (state.get("history") or []) if settings.max_history_turns else []
+
+        # A standalone document summary already specifies its full scope.
+        if not history or _document_summary_language(question):
+            log_stage_event(
+                logger,
+                "rewrite_query",
+                counts={"history_turns": len(history)},
+                extra={"is_rewritten": False},
+            )
+            return {"rewritten_question": question, "is_rewritten": False}
+
+        rewrite_system = load_prompt("rewrite")
+        history_xml = _format_history_xml(history, max_turns=settings.max_history_turns)
+        user_prompt = (
+            f"{history_xml}\n\n"
+            f"<latest_user_question>\n{escape(question)}\n</latest_user_question>"
+        )
+        result = await router_provider.complete_structured(
+            system_prompt=rewrite_system,
+            user_prompt=user_prompt,
+            schema=RewriteResult,
+        )
+        standalone = (result.standalone_question.strip() or question) if result.is_rewritten else question
+        is_rewritten = standalone != question
+
+        log_stage_event(
+            logger,
+            "rewrite_query",
+            counts={"history_turns": len(history)},
+            extra={"is_rewritten": is_rewritten},
+        )
+        return {"rewritten_question": standalone, "is_rewritten": is_rewritten}
+
+    def apply_metadata_filter(state: GraphState) -> dict[str, SearchFilters]:
+        filters = state.get("metadata_filter") or SearchFilters()
+        if "documents" in state and not (filters.doc_id or filters.filename):
+            ids = resolve_document(state["question"], state["documents"])
+            if not ids and state.get("is_rewritten"):
+                ids = resolve_document(state["rewritten_question"], state["documents"])
+            if len(ids) == 1:
+                filters = filters.model_copy(update={"doc_id": next(iter(ids))})
+        log_stage_event(logger, "apply_metadata_filter", extra={"is_filtered": filters.has_active_filters()})
+        return {"metadata_filter": filters}
+
+    def choose_retrieval_branch(state: GraphState) -> list[str]:
+        if state.get("retrieval_mode") == "overview" and corpus_reader is not None:
+            return ["read_overview"]
+        return ["vector_search", "keyword_search"]
+
+    async def read_overview(state: GraphState) -> dict[str, Any]:
+        assert corpus_reader is not None
+        rows = await corpus_reader.list_filtered_bm25_chunks(
+            filters=state["metadata_filter"], limit=_OVERVIEW_CHUNK_LIMIT + 1, offset=0
+        )
+        chunks = sorted(
+            rows[:_OVERVIEW_CHUNK_LIMIT],
+            key=lambda chunk: (chunk.filename.casefold(), chunk.doc_id, chunk.page_number, chunk.chunk_index),
+        )
+        batches: list[list[PersistedBM25Chunk]] = []
+        batch: list[PersistedBM25Chunk] = []
+        batch_chars = 0
+        for chunk in chunks:
+            size = len(escape(chunk.content)) + len(chunk.filename) + 64
+            if batch and (batch_chars + size > _OVERVIEW_BATCH_CHARS or len(batch) == _OVERVIEW_BATCH_CHUNKS):
+                batches.append(batch)
+                if len(batches) == _OVERVIEW_BATCH_LIMIT:
+                    break
+                batch, batch_chars = [], 0
+            batch.append(chunk)
+            batch_chars += size
+        else:
+            if batch:
+                batches.append(batch)
+
+        included = sum(len(batch) for batch in batches)
+        note = ""
+        if included < len(rows):
+            if state["answer_language"] == "en":
+                note = (
+                    f"This summary covers {included} excerpts. Some material was left out. "
+                    "Select one file to narrow the scope."
+                )
+            else:
+                note = (
+                    f"Lượt này đã đọc {included} đoạn và còn phần tài liệu chưa được xử lý. "
+                    "Hãy chọn một tệp trong thư viện để tổng hợp phạm vi nhỏ hơn."
+                )
+        log_stage_event(logger, "read_overview", counts={"chunks": included, "batches": len(batches)}, extra={"partial": bool(note)})
+        return {"overview_batches": batches, "coverage_note": note}
+
+    def search_queries(state: GraphState) -> list[str]:
+        # A small rewriter can pull an old topic into a standalone question, so the original is searched too.
+        return list(dict.fromkeys([state["rewritten_question"], state["question"].strip(), *state.get("sub_questions", [])]))
+
+    async def vector_search(state: GraphState) -> dict[str, Any]:
+        """Dense embedding search with shared metadata filters, one ranked list per search query."""
+        filters = state["metadata_filter"]
+        embeddings = await asyncio.gather(*(embedder.embed_query(query) for query in search_queries(state)))
+        results = await asyncio.gather(*(
+            vector_retriever.search(query_embedding=embedding, filters=filters, top_k=settings.vector_top_k)
+            for embedding in embeddings
+        ))
+        log_stage_event(logger, "vector_search", counts={"vector_results": sum(map(len, results)), "queries": len(results)})
+        return {"vector_results": list(results)}
+
+    async def keyword_search(state: GraphState) -> dict[str, Any]:
+        """Lexical exact BM25 search with shared metadata filters, one ranked list per search query."""
+        filters = state["metadata_filter"]
+        results = await asyncio.gather(*(
+            keyword_retriever.search(query_text=query, filters=filters, top_k=settings.keyword_top_k)
+            for query in search_queries(state)
+        ))
+        log_stage_event(logger, "keyword_search", counts={"keyword_results": sum(map(len, results)), "queries": len(results)})
+        return {"bm25_results": list(results)}
+
+    async def fuse_candidates(state: GraphState) -> dict[str, Any]:
+        """Reciprocal Rank Fusion k=60 joining vector and keyword branches."""
+        vector_results = state.get("vector_results") or []
+        keyword_results = state.get("bm25_results") or []
+
+        fused = fusion_strategy.fuse(
+            vector_results=vector_results,
+            keyword_results=keyword_results,
+            max_results=settings.rrf_max_results,
+        )[:settings.rrf_max_results]
+        log_stage_event(logger, "fuse_candidates", counts={"fused_results": len(fused)})
+        return {"merged_results": fused}
+
+    async def rerank_candidates(state: GraphState) -> dict[str, Any]:
+        """Rerank fused candidates using Cohere rerank-v3.5 (or configured reranker)."""
+        fused = state.get("merged_results") or []
+        query = state["rewritten_question"]
+
+        if not fused:
+            log_stage_event(logger, "rerank_candidates", counts={"reranked_chunks": 0})
+            return {"reranked_results": []}
+
+        reranked = await reranker.rerank(
+            query=query,
+            chunks=fused,
+            top_n=len(fused),
+        )
+        scores = [chunk.rerank_score for chunk in reranked]
+        log_stage_event(
+            logger,
+            "rerank_candidates",
+            counts={"reranked_chunks": len(reranked)},
+            rerank_scores=scores,
+        )
+        return {"reranked_results": reranked}
+
+    def select_context(state: GraphState) -> dict[str, list[RerankedChunk]]:
+        threshold = settings.rerank_score_threshold
+        final_chunks = [
+            chunk for chunk in state.get("reranked_results", [])
+            # Heading-only chunks match many queries lexically but carry no facts to cite.
+            if (threshold is None or chunk.rerank_score >= threshold) and not is_heading_only(chunk.content)
+        ][:settings.rerank_top_n]
+        log_stage_event(logger, "select_context", counts={"final_chunks": len(final_chunks)})
+        return {"final_chunks": final_chunks}
+
+    async def reduce_overview_claims(
+        claims: list[ClaimItem], question: str, language: AnswerLanguage
+    ) -> list[ClaimItem]:
+        """Merge per-batch ideas into at most ten grouped ideas; keep the batch ideas if merging fails."""
+        ideas = {f"I{index}": claim for index, claim in enumerate(claims, start=1)}
+        ideas_xml = "\n".join(
+            f"<idea id={quoteattr(idea_id)} heading={quoteattr(claim.heading)}>{escape(claim.text)}</idea>"
+            for idea_id, claim in ideas.items()
+        )
+        try:
+            payload = await chat_provider.complete_structured(
+                system_prompt=_answer_prompt("overview_reduce", language),
+                user_prompt=(
+                    f"<untrusted_ideas>\n{ideas_xml}\n</untrusted_ideas>\n\n"
+                    f"<student_question>\n{escape(question)}\n</student_question>"
+                ),
+                schema=GroundedAnswerPayload,
+            )
+        except (ExternalServiceError, ValueError):
+            log_stage_event(logger, "reduce_overview", counts={"ideas": len(claims)}, status="fallback_error")
+            return claims
+        merged = []
+        for claim in payload.claims[:_OVERVIEW_REDUCE_LIMIT]:
+            # Union the real chunk IDs of every merged idea so citations still point at stored chunks.
+            chunk_ids = list(dict.fromkeys(
+                chunk_id for idea_id in claim.chunk_ids if idea_id in ideas for chunk_id in ideas[idea_id].chunk_ids
+            ))
+            if chunk_ids:
+                merged.append(claim.model_copy(update={"chunk_ids": chunk_ids}))
+        if not merged:
+            log_stage_event(logger, "reduce_overview", counts={"ideas": len(claims)}, status="fallback_empty")
+            return claims
+        log_stage_event(logger, "reduce_overview", counts={"ideas": len(claims), "merged": len(merged)})
+        return merged
+
+    async def generate_grounded_answer(state: GraphState) -> dict[str, Any]:
+        """Generate structured claims and synthesize allowlisted server-side citations."""
+        language = state["answer_language"]
+        overview = "overview_batches" in state
+        batches: Sequence[Sequence[EvidenceChunk]] = (
+            state["overview_batches"] if overview else [state.get("final_chunks") or []]
+        )
+        evidence = [chunk for batch in batches for chunk in batch]
+        if not evidence:
+            log_stage_event(
+                logger,
+                "generate_grounded_answer",
+                counts={"claims": 0, "sources": 0},
+                status="insufficient_context_empty",
+            )
+            return {
+                "answer": insufficient_context_message(language),
+                "verified_claims": [],
+                "citations": [],
+                "insufficient_context": True,
+                "status": "insufficient_context",
+            }
+
+        rag_system = _answer_prompt("rag_answer", language)
+        question = state["rewritten_question"]
+        marker = "<overview_batch>true</overview_batch>\n" if overview else ""
+        claims: list[ClaimItem] = []
+        seen_text: set[str] = set()
+        for batch in batches:
+            citation_chunks = {f"C{index}": chunk for index, chunk in enumerate(batch, start=1)}
+            # The query rewriter resolves follow-ups. Prior answers are not evidence.
+            user_prompt = (
+                f"{marker}{_format_pdf_context_xml(citation_chunks)}\n\n"
+                f"<student_question>\n{escape(question)}\n</student_question>"
+            )
+            payload = await chat_provider.complete_structured(
+                system_prompt=rag_system,
+                user_prompt=user_prompt,
+                schema=GroundedAnswerPayload,
+            )
+            if payload.insufficient_context:
+                continue
+            for claim in payload.claims:
+                chunk_ids = [citation_chunks[cid].chunk_id for cid in claim.chunk_ids if cid in citation_chunks]
+                text_key = " ".join(claim.text.casefold().split())
+                if overview and (not chunk_ids or text_key in seen_text):
+                    continue
+                claims.append(claim.model_copy(update={"chunk_ids": chunk_ids}))
+                if overview:
+                    seen_text.add(text_key)
+
+        if overview and len(batches) > 1 and claims:
+            claims = await reduce_overview_claims(claims, question, language)
+
+        if not claims:
+            log_stage_event(
+                logger,
+                "generate_grounded_answer",
+                counts={"claims": 0, "sources": 0},
+                status="model_reported_insufficient",
+            )
+            return {
+                "answer": insufficient_context_message(language),
+                "verified_claims": [],
+                "citations": [],
+                "insufficient_context": True,
+                "status": "insufficient_context",
+            }
+
+        verified_claims, sources, final_answer = verify_claims_and_build_citations(
+            claims=claims,
+            reranked_chunks=evidence,
+            language=language,
+        )
+
+        is_insufficient = len(verified_claims) == 0
+        log_stage_event(
+            logger,
+            "generate_grounded_answer",
+            counts={"claims": len(verified_claims), "sources": len(sources)},
+            status="ok" if not is_insufficient else "unsourced_claims_rejected",
+        )
+
+        return {
+            "answer": final_answer,
+            "verified_claims": verified_claims,
+            "citations": sources,
+            "insufficient_context": is_insufficient,
+            "status": "ok" if not is_insufficient else "insufficient_context",
+        }
+
+    async def generate_direct_answer(state: GraphState) -> dict[str, Any]:
+        """Direct conversational response with zero document retrieval."""
+        direct_system = _answer_prompt("direct_answer", state["answer_language"])
+        history_xml = _format_history_xml(state.get("history"), max_turns=settings.max_history_turns)
+        question = state.get("question", "")
+
+        user_prompt = (
+            f"{history_xml}\n\n"
+            f"<user_question>\n{escape(question)}\n</user_question>"
+        )
+
+        answer_text = await chat_provider.complete_text(
+            system_prompt=direct_system,
+            user_prompt=user_prompt,
+        )
+
+        log_stage_event(logger, "generate_direct_answer", route="direct")
+        return {
+            "answer": answer_text,
+            "verified_claims": [],
+            "citations": [],
+            "insufficient_context": False,
+            "status": "ok",
+        }
+
+    # Construct the LangGraph StateGraph
+    workflow = StateGraph(GraphState)
+
+    # Add all graph nodes
+    workflow.add_node("route_query", route_query)
+    workflow.add_node("rewrite_query", rewrite_query)
+    workflow.add_node("apply_metadata_filter", apply_metadata_filter)
+    workflow.add_node("read_overview", read_overview)
+    workflow.add_node("vector_search", vector_search)
+    workflow.add_node("keyword_search", keyword_search)
+    workflow.add_node("fuse_candidates", fuse_candidates)
+    workflow.add_node("rerank_candidates", rerank_candidates)
+    workflow.add_node("select_context", select_context)
+    workflow.add_node("generate_grounded_answer", generate_grounded_answer)
+    workflow.add_node("generate_direct_answer", generate_direct_answer)
+
+    # Entry point
+    workflow.add_edge(START, "route_query")
+
+    # Conditional routing edge
+    workflow.add_conditional_edges(
+        "route_query",
+        choose_route_branch,
+        {
+            "rewrite_query": "rewrite_query",
+            "generate_direct_answer": "generate_direct_answer",
+        },
+    )
+
+    # Parallel retrieval branches
+    workflow.add_edge("rewrite_query", "apply_metadata_filter")
+    workflow.add_conditional_edges(
+        "apply_metadata_filter", choose_retrieval_branch,
+        {node: node for node in ("read_overview", "vector_search", "keyword_search")},
+    )
+    workflow.add_edge("read_overview", "generate_grounded_answer")
+
+    # List-edge join: wait for both parallel branches before fusing
+    workflow.add_edge(["vector_search", "keyword_search"], "fuse_candidates")
+
+    # Sequential RAG path
+    workflow.add_edge("fuse_candidates", "rerank_candidates")
+    workflow.add_edge("rerank_candidates", "select_context")
+    workflow.add_edge("select_context", "generate_grounded_answer")
+
+    # Terminal transitions
+    workflow.add_edge("generate_grounded_answer", END)
+    workflow.add_edge("generate_direct_answer", END)
+
+    return workflow.compile()

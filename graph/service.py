@@ -1,0 +1,92 @@
+"""High-level runner service for NoteStudy LangGraph execution."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+from config.logging import request_id
+from config.settings import Settings
+from graph.builder import build_notestudy_graph
+from graph.state import GraphState
+from ingest.models import DocumentMetadata
+from retrieval.interfaces import (
+    BM25CorpusReader,
+    EmbeddingProvider,
+    KeywordRetriever,
+    RankFusionStrategy,
+    Reranker,
+    StructuredChatProvider,
+    VectorRetriever,
+)
+from retrieval.models import SearchFilters
+
+
+class GraphService:
+    """Orchestrates query execution through the compiled LangGraph pipeline."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        chat_provider: StructuredChatProvider,
+        embedder: EmbeddingProvider,
+        vector_retriever: VectorRetriever,
+        keyword_retriever: KeywordRetriever,
+        fusion_strategy: RankFusionStrategy,
+        reranker: Reranker,
+        corpus_reader: BM25CorpusReader | None = None,
+        router_provider: StructuredChatProvider | None = None,
+    ) -> None:
+        self.settings = settings
+        self.app = build_notestudy_graph(
+            settings=settings,
+            chat_provider=chat_provider,
+            embedder=embedder,
+            vector_retriever=vector_retriever,
+            keyword_retriever=keyword_retriever,
+            fusion_strategy=fusion_strategy,
+            reranker=reranker,
+            corpus_reader=corpus_reader,
+            router_provider=router_provider,
+        )
+
+    async def run(
+        self,
+        *,
+        question: str,
+        history: list[dict[str, str]] | None = None,
+        filters: SearchFilters | None = None,
+        documents: list[DocumentMetadata] | None = None,
+    ) -> dict[str, Any]:
+        """Execute a student query and return structured answers, claims, and verified citations."""
+        initial_state: GraphState = {
+            "question": question,
+            "history": history or [],
+            "metadata_filter": filters or SearchFilters(),
+        }
+        if documents is not None:
+            initial_state["documents"] = documents
+
+        rid = uuid4().hex[:12]
+        token = request_id.set(rid)
+        try:
+            final_state = await self.app.ainvoke(initial_state)
+        finally:
+            request_id.reset(token)
+
+        return {
+            "request_id": rid,
+            "question": question,
+            "route": final_state.get("route", "pdf"),
+            "route_reason": final_state.get("route_reason", ""),
+            "retrieval_mode": final_state.get("retrieval_mode", "search"),
+            "standalone_question": final_state.get("rewritten_question") or question,
+            "is_rewritten": bool(final_state.get("is_rewritten", False)),
+            "answer": final_state.get("answer", ""),
+            "insufficient_context": bool(final_state.get("insufficient_context", False)),
+            "claims": final_state.get("verified_claims", []),
+            "sources": final_state.get("citations", []),
+            "coverage_note": final_state.get("coverage_note", ""),
+            "status": final_state.get("status", "ok"),
+        }

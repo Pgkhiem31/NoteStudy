@@ -1,0 +1,59 @@
+# Supabase cho NoteStudy
+
+## Cài schema
+
+Chạy toàn bộ [`sql/004_account_notestudy.sql`](sql/004_account_notestudy.sql) trong **Supabase → SQL Editor** với quyền quản trị dự án. Script chạy được trên một dự án Supabase mới và tách riêng bảng tài khoản khỏi ba script dành cho bản cục bộ. Script tạo bucket riêng tư `notestudy-documents` và bật RLS cho các bảng của ứng dụng. Nếu dự án có bảng `public.profiles` từ ứng dụng khác, dùng dự án riêng hoặc đối chiếu schema bảng đó trước khi chạy.
+
+```mermaid
+erDiagram
+    AUTH_USERS ||--o| PROFILES : "user_id"
+    AUTH_USERS ||--o{ NS_NOTES : "user_id"
+    NS_NOTES ||--o{ NS_FILES : "user_id, note_id"
+    NS_FILES ||--o{ NS_CHUNKS : "user_id, note_id, file_id"
+    NS_NOTES ||--o{ NS_EXCHANGES : "user_id, note_id"
+    NS_FILES ||--|| STORAGE_OBJECT : "user_id/note_id/doc_id"
+```
+
+| Bảng | Nội dung |
+| --- | --- |
+| `auth.users`, `public.profiles` | Supabase quản lý tài khoản. Trigger tạo hồ sơ với tên hiển thị, ảnh đại diện và ngày tạo. |
+| `public.ns_notes` | Tên Note, chủ sở hữu, ngày tạo và lần cập nhật gần nhất. Thay đổi tệp và hội thoại cập nhật mốc này. |
+| `public.ns_files` | Tên tệp gốc, trạng thái lập chỉ mục, mã tệp và metadata phục vụ trích dẫn. |
+| `public.ns_chunks` | Đoạn văn, vị trí nguồn, vector 1536 chiều và dữ liệu từ khóa cho BM25. Tìm vector dùng cosine chính xác trong phạm vi Note. |
+| `public.ns_exchanges` | Câu hỏi, câu trả lời, nguồn, nhà cung cấp và mốc thời gian. |
+| Bucket `notestudy-documents` | Tệp gốc theo đường dẫn `<user_id>/<note_id>/<doc_id>`. |
+
+Quyền dựa trên `auth.uid()`. Khóa ngoại ghép ràng buộc tài liệu, chỉ mục và hội thoại với đúng chủ sở hữu của Note. Khi xóa Note, API đánh dấu Note đang xóa, xóa tệp vật lý qua Storage API rồi xóa bản ghi Note để Postgres xóa dây chuyền dữ liệu liên quan. Có thể thử lại thao tác nếu Storage gặp lỗi. [Supabase Storage](https://supabase.com/docs/guides/storage/management/delete-objects)
+
+## Cấu hình email và Google OAuth
+
+1. Vào **Authentication → URL Configuration**. Đặt **Site URL** là URL của ứng dụng. Thêm đúng URL gốc vào danh sách chuyển hướng, gồm `http://127.0.0.1:5173/` cho Vite hoặc `http://127.0.0.1:8000/` khi FastAPI phục vụ bản dựng. Thêm URL HTTPS của ứng dụng khi triển khai. [Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls)
+2. Bật **Email** trong cấu hình nhà cung cấp của Supabase Auth. Giữ xác nhận email nếu cần xác minh địa chỉ. Cấu hình SMTP riêng nếu gửi email đăng ký cho người dùng ngoài dự án. Người dùng có thể sử dụng Gmail hoặc địa chỉ email hợp lệ khác. Với PKCE, mở liên kết xác nhận trong cùng trình duyệt đã bắt đầu đăng ký. [Password-based Auth](https://supabase.com/docs/guides/auth/passwords)
+3. Trong **Google Auth Platform**, khai báo ứng dụng và đối tượng sử dụng, thêm người thử nếu ứng dụng đang ở chế độ Testing. Tạo OAuth client loại **Web application**. Thêm origin của NoteStudy vào **Authorized JavaScript origins**. Sao chép **Callback URL** hiển thị tại trang cấu hình Google provider của Supabase, thường là `https://<project-ref>.supabase.co/auth/v1/callback`, vào **Authorized redirect URIs**. Dùng `http://localhost:5173/` và thêm URL đó vào allow list của Supabase nếu Google Cloud yêu cầu origin localhost khi phát triển. [Google OAuth trên Supabase](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
+4. Bật **Google** trong Supabase và lưu **Client ID**, **Client Secret** từ Google. Secret chỉ nằm trong cấu hình Supabase. Nếu Google yêu cầu hoàn tất thiết lập và phát hành consent screen trước khi cho phép người dùng bên ngoài, thực hiện bước đó trong Google Auth Platform. [Google OAuth trên Supabase](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
+
+## Kết nối ứng dụng
+
+Điền backend `.env` và giữ cấu hình Gemini/Ollama hiện dùng cho hỏi đáp và embedding.
+
+```dotenv
+SUPABASE_URL=https://<project-ref>.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+NOTESTUDY_LOCAL_MODE=false
+```
+
+Frontend React tải URL và publishable key từ `GET /auth/config`, dùng `@supabase/supabase-js` với PKCE để đăng ký, đăng nhập và khôi phục phiên. Mọi yêu cầu `/notes` gửi access token. FastAPI xác thực token qua Supabase Auth rồi dùng chính token đó cho PostgREST, chỉ mục và Storage. Chế độ tài khoản chỉ cần publishable key (hoặc khóa `anon` cũ). Danh sách phương thức xã hội nằm trong `frontend/src/AuthDialog.tsx`; để thêm GitHub hoặc Facebook, cấu hình provider trong Supabase Auth rồi thêm một mục vào danh sách.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+# Ở terminal khác
+cd frontend
+npm ci
+npm run dev
+```
+
+Mở ứng dụng, tạo hai tài khoản thử và kiểm tra từng tài khoản có danh sách Note riêng. Tải một tài liệu, hỏi đáp rồi đăng nhập bằng tài khoản thứ hai để xác nhận đường dẫn Note của tài khoản đầu trả HTTP 404. Có thể chạy thêm [`tests/account_rls.sql`](tests/account_rls.sql) trên cơ sở dữ liệu thử nghiệm có schema mới.
+
+## Dữ liệu từ bản cục bộ
+
+Dữ liệu SQLite, chỉ mục cũ và ba script SQL cũ vẫn dành cho bản một người dùng. Để truy cập bản đó trên máy tin cậy, đặt `NOTESTUDY_LOCAL_MODE=true` và chạy backend trên loopback. Chế độ tài khoản dùng các bảng mới và bắt đầu với danh sách Note riêng trống. Tài liệu cũ cần được tải lại bằng tài khoản sở hữu để tạo chỉ mục riêng. Lịch sử cũ vẫn đọc được trong chế độ cục bộ.

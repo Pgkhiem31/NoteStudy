@@ -1,0 +1,427 @@
+# Tiến độ xử lý prompt của NoteStudy
+
+Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp tục qua nhiều lượt hoặc nhiều phiên. Sau khi reset usage, tìm mục theo mã hoặc tiêu đề, đối chiếu với workspace rồi tiếp tục từ **Bước tiếp theo**.
+
+## Prompt đang theo dõi
+
+### P-20261206-06 — Đưa NoteStudy lên GitHub
+
+- **Trạng thái và cập nhật lần cuối** — Đang thực hiện · 2026-12-06 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Đẩy mã nguồn hiện tại lên `Pgkhiem31/NoteStudy`, đối chiếu commit trên GitHub với commit cục bộ.
+- **Đã làm** — Xác nhận repo GitHub công khai và trống, khởi tạo Git cục bộ với nhánh `main`, bổ sung quy tắc bỏ qua cấu hình, dữ liệu và tệp sinh ra cục bộ.
+- **Kiểm tra** — `npm run build` đạt.
+- **Bước tiếp theo** — Chốt kết quả `pytest`, kiểm tra danh sách tệp đưa vào commit, đẩy và đối chiếu nhánh `main`.
+
+### P-20261206-05 — Reranker cục bộ bge-reranker-v2-m3
+
+- **Trạng thái và cập nhật lần cuối** — Xong, chưa bật mặc định · 2026-12-06 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Cài torch (CUDA, RTX 5060 8 GB) + sentence-transformers, thêm `LocalReranker` (BAAI/bge-reranker-v2-m3) chọn bằng cấu hình, đo lại câu hỏi P2P/LAN bằng `run_diag.py` so với RRF hiện tại; `pytest -q` đạt.
+- **Đã làm** — `.venv`: torch 2.11.0+cu128 (GPU chạy), sentence-transformers 6.3.0. `retrieval/reranker.py` `LocalReranker` (CrossEncoder, max_length 1024, chạy trong thread, khóa 1 batch); `config/settings.py` `local_rerank_model`; `api/main.py` thứ tự Cohere → local → NoOp; `.env.example`, README; test `test_local_reranker_orders_by_cross_encoder_score`. `run_diag.py` dùng `LOCAL_RERANK_MODEL` và ghi `rerank_order`, `rerank_seconds`.
+- **Kiểm tra** — `pytest -q` 64 passed. Đo câu P2P/LAN, top 8 (`runs_cmp.jsonl`), rerank 0,4–0,6 s/câu, VRAM tổng ~5 GB cùng qwen3:4b:
+  - Ollama + chỉ mục hiện tại: RRF nêu 10 giây 2/3, online/away 3/3, HELLO 2/3; bge 0/3 cả ba (đoạn có trong ngữ cảnh, model không nêu; 4 ý, lặp WASSUP).
+  - Ollama + chỉ mục v2: RRF HELLO 0/3; bge HELLO 3/3, còn lại như nhau.
+  - Gemini: bge thêm online/away 2/2 trên chỉ mục hiện tại; v2 như nhau.
+  - RLock và ba luồng UDP: 0 ở mọi cấu hình; p5:c3 không vào ứng viên, p5:c2 lên hạng 12 (trước 17). bge xếp đoạn mục lục p2:c3 hạng 3 (bộ lọc tiêu đề vẫn loại).
+- **Bước tiếp theo** — Chưa bật mặc định vì kết quả lẫn lộn; nếu bật thì sau khi tải lại PDF (chỉ mục v2). Cần đo thêm câu hỏi khác.
+
+### P-20261206-04 — Sửa 18 mục của báo cáo rà soát
+
+- **Trạng thái và cập nhật lần cuối** — Xong (trừ mục 2, 13, 14) · 2026-12-06 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Sửa tuần tự mục 1 → 18 trong báo cáo P-20261206-03; sau mỗi mục `pytest -q` phải đạt; mục ảnh hưởng chất lượng trả lời đo lại bằng `run_diag.py` (thư mục diag của P-20261206-02; `chunks_v2.json` = PDF chia lại bằng mã mới).
+- **Workspace và tệp liên quan** — Xem danh sách tệp ở P-20261206-03.
+- **Đã làm**
+  - Mục 1: `ingest/adaptive_chunker.py` gom tiêu đề liền nhau (cờ `has_body`), thêm `is_heading_only`; `select_context` bỏ chunk chỉ có tiêu đề; phiên bản chia đoạn `adaptive-v2`. Test mục lục + test lọc trong `test_routing`. Đo: 53 → 30 chunk; chỉ mục cũ + lọc + top 8: ý 10 giây 3/3 (trước 0/3).
+  - Mục 2: bị chặn — công cụ không cho sửa `.env`. Người dùng cần đổi `RERANK_TOP_N=5` thành `8` (hoặc xóa dòng).
+  - Mục 3: tìm kiếm bằng cả câu viết lại và câu gốc (`search_queries` trong `graph/builder.py`); RRF nhận nhiều danh sách (`retrieval/fusion.py`, `retrieval/interfaces.py`, bỏ `query_embedding` khỏi state). Đo "UDP có vai trò gì" + lịch sử: p6c2 trở lại ngữ cảnh 2/2.
+  - Mục 4: `retrieval/ollama_client.py` dùng `model.startswith("qwen3")`; test trong `test_gemini_clients.py`. Đo qwen3.5:4b: 57–66 s → 4–9 s.
+  - Mục 5: `api/app.py` `generate_answer` trả `AskResponse.model_validate({**res, ...})`; test overview trong `test_notes.py`.
+  - Mục 6: `config/logging.py` thêm `request_id` (ContextVar) vào mọi dòng log; `GraphService.run` đặt mã và trả `request_id`; `AskResponse.request_id`.
+  - Mục 7: `NoteService.ask_locks` cho hỏi đáp và xóa lịch sử; `delete` giữ cả hai khóa; test hỏi trong lúc lập chỉ mục.
+  - Mục 8: `_format_history_xml` cắt câu trả lời cũ còn 1.500 ký tự (`_HISTORY_ANSWER_CHARS`).
+  - Mục 9: `RouteDecision.sub_questions` (tối đa 3, chỉ ở search), `prompts/router.md`, `search_queries` tìm từng câu con. Đo top 8: ý 10 giây Ollama 5/6, Gemini 2/2.
+  - Mục 10: `api/main.py` dùng `CohereReranker` khi có `COHERE_API_KEY` (hiện chưa có → NoOp); `.env.example`, README; test MockTransport.
+  - Mục 11: Gemini `temperature: 0` cho JSON; đo 4/4/4 ý, 10 giây 3/3.
+  - Mục 12: xóa `ExactBM25Retriever` khỏi `retrieval/bm25.py` và `retrieval/__init__.py`.
+  - Mục 13: BỎ QUA. Đoạn RLock p5c3 kề p5c2 (hạng 17, ngoài top 8) nên mở rộng đoạn kề không kéo vào; lấy đoạn kề từ DB cần RPC + migration Supabase → chờ người dùng quyết.
+  - Mục 14: BỎ QUA. OCR cần chọn công cụ (Tesseract/Gemini vision). PDF thử có 8 ảnh; ảnh trang 6 chứa định dạng HELLO.
+  - Mục 15: `NoteWorkspace.tsx` hỏi trạng thái tải lên mỗi 3 s (trước 1,2 s); `npm run build` đạt.
+  - Mục 16: `account_routes.py` nhịp tim 300 s cập nhật `ns_files` trong lúc lập chỉ mục (trigger `ns_touch_file` đặt `updated_at`); test.
+  - Mục 17: README mô tả tìm nhiều truy vấn, bỏ đoạn tiêu đề, `RERANK_TOP_N` mặc định 8.
+  - Mục 18: xóa 6 dòng DEBUG-TEMP trong `graph/builder.py`.
+- **Kiểm tra** — `pytest -q` 63 passed. Đo cuối (top 8, 2 lượt mỗi provider): Ollama 6 ý, trích dẫn 10 giây/online-away/HELLO 2/2; Gemini 4 ý, 10 giây 2/2 trong câu trả lời.
+- **Trạng thái** — Xong, trừ mục 2 (người dùng sửa `.env`), 13, 14.
+- **Bước tiếp theo** — Người dùng đặt `RERANK_TOP_N=8` trong `.env`; tải lại PDF cũ để có chunking adaptive-v2; quyết định mục 13/14.
+
+### P-20261206-03 — Rà soát toàn bộ luồng xử lý (ponytail-audit)
+
+- **Trạng thái và cập nhật lần cuối** — Chờ · 2026-12-06 (UTC+7). Báo cáo đã gửi; chờ người dùng chọn mục cần sửa.
+- **Yêu cầu và tiêu chí bàn giao** — Quét các luồng ingest, truy xuất, graph hỏi đáp, API tài khoản/cục bộ, frontend; báo cáo những gì cần sửa và phát triển, xếp theo mức độ. Chỉ báo cáo, không sửa mã.
+- **Workspace và tệp liên quan** — `ingest/adaptive_chunker.py:107-112`, `graph/builder.py` (rewrite_query, select_context, _format_history_xml), `api/app.py:243-255`, `api/note_service.py:71-91`, `retrieval/ollama_client.py:49`, `retrieval/gemini_clients.py:125`, `config/logging.py`, `api/main.py:28`, `retrieval/bm25.py:71-122`, `api/account_routes.py:144-155`.
+- **Đã làm** — Báo cáo 18 mục (3 phải sửa, 8 nên sửa, 7 nên có). Kiểm chứng thêm: câu "UDP có vai trò gì" nay đi route pdf 6/6 (lỗi route direct cũ đã hết); có lịch sử thì rewrite thêm "trong hệ thống Peer-to-Peer" 3/3 và mất chunk p6c2; 2/5 chỗ ngữ cảnh là chunk mục lục.
+- **Đang làm dở** — Không có.
+- **Kiểm tra** — Replay bằng `run_diag.py` (thư mục diag của P-20261206-02); `pytest -q` 55 passed.
+- **Vướng mắc** — Chờ người dùng chọn mục (đánh số trong báo cáo).
+- **Bước tiếp theo** — Sửa theo số người dùng chọn; mỗi mục kèm test và đo lại bằng `run_diag.py`.
+
+### P-20261206-02 — Chẩn đoán thiếu ý trong câu trả lời (Report Socket)
+
+- **Trạng thái và cập nhật lần cuối** — Chờ · 2026-12-06 (UTC+7). Chẩn đoán xong; chờ người dùng duyệt đề xuất.
+- **Yêu cầu và tiêu chí bàn giao** — Chẩn đoán vì sao câu "Kiến trúc Peer-to-Peer và cơ chế phát hiện thiết bị qua mạng LAN hoạt động thế nào?" thiếu ý (10 giây, online/away, gói HELLO, RLock/3 luồng UDP). Kiểm chứng H1–H7 bằng log/dữ liệu; log tạm đánh dấu `# DEBUG-TEMP`; không sửa logic nghiệp vụ, không đọc `.env`; chỉ đề xuất sửa. Báo cáo 7 phần theo yêu cầu.
+- **Workspace và tệp liên quan** — `H:/NoteStudy`; `graph/builder.py`, `graph/state.py`, `prompts/router.md`, `prompts/rag_answer.md`, `retrieval/`, `ingest/adaptive_chunker.py`, `config/settings.py`.
+- **Đã làm**
+  - Đọc mã. Cấu hình hiệu lực (chỉ tham số không bí mật): `rerank_top_n=5` (`.env` ghi đè mặc định 8), `keyword_top_k=20`, `vector_top_k=20`, `rrf_max_results=20`, threshold None, `chunk_size=800/overlap=120`, chế độ tài khoản (`AccountIndex` ép BM25 `python`).
+  - Thêm log `# DEBUG-TEMP` ở `graph/builder.py` (`select_context`, `generate_grounded_answer`).
+  - Script chẩn đoán (ngoài repo): `H:/NoteStudy_diag/` (`dump_chunks.py`, `dump_exchanges.py`, `run_diag.py`) — dựng lại graph thật trên 53 chunk của tệp `Report Socket .pdf` (note `92017fc2-…`).
+  - Phát hiện: log `keyword_results=10, claims=3, sources=2` và dãy RRF `0.0325…0.0156` là của câu "UUID là gì?" (exchange #13), không phải câu test. Câu test: keyword=20, top 5 = p3c1, p3c2, p4c2, p7c2, p2c3 (chunk mục lục); ý 10 giây ở p7c3 hạng 9, p6c2 hạng 11, p5c2 hạng 17; RLock (p5c3) ngoài 20 ứng viên. Trang 2 (mục lục) bị chia thành 20 chunk tiêu đề.
+  - Thử nghiệm (21 lượt, kết quả `runs.jsonl` trong thư mục diag): ý 10 giây xuất hiện 0/5 ollama top5, 0/3 gemini top5, 0/3 ollama top8, 3/3 ollama top10, 0/3 ollama top5 có lịch sử, 0/3 qwen3.5:4b top5. Ollama temperature 0 → 5/5 lượt giống hệt, khớp exchange #12. Bigram BM25 làm chunk mục lục lên cao hơn. Tách riêng câu "phát hiện thiết bị" đưa p7c3 lên hạng 6.
+  - Báo cáo 7 phần đã gửi người dùng. Chưa sửa logic nghiệp vụ.
+- **Đang làm dở** — Không có.
+- **Kiểm tra** — Replay khớp chính xác điểm RRF trong log (câu UUID) và câu trả lời exchange #12; `.venv/Scripts/python -m pytest -q` → 55 passed (sau khi thêm DEBUG-TEMP).
+- **Vướng mắc** — Chờ người dùng chọn đề xuất sửa. Log DEBUG-TEMP còn ở `graph/builder.py:334-338, 420`.
+- **Bước tiếp theo** — Người dùng duyệt đề xuất; áp dụng từng đề xuất, chạy lại `run_diag.py` (3 lượt/cấu hình) để đo; xóa DEBUG-TEMP.
+
+### P-20261206-01 — Sửa định tuyến và luồng tóm tắt
+
+- **Trạng thái và cập nhật lần cuối** — Chờ · 2026-12-06 (UTC+7). Prompt 0–6 đã làm; chờ người dùng quyết định các mục trong Vướng mắc.
+- **Yêu cầu và tiêu chí bàn giao** — Thực hiện lần lượt prompt 0 → 6 trong `FIX_PROMPTS.md`; sau mỗi prompt `pytest -q` phải đạt. Không sửa `.env` thật, không tải mô hình Ollama.
+- **Workspace và tệp liên quan** — `H:/NoteStudy`; `graph/builder.py`, `prompts/router.md`, `prompts/rag_answer.md`, `config/settings.py`, `.env.example`, `README.md`, `tests/test_routing.py`.
+- **Đã làm**
+  - Prompt 0 (đo hiện trạng, không sửa mã). Kết luận:
+    - Xác nhận: `graph/builder.py:132` nhận `RouteDecision` từ LLM và dùng nguyên `retrieval_mode`, không có lớp kiểm tra (chỉ có lối tắt regex fullmatch ở `builder.py:45-63`).
+    - Xác nhận: luồng overview gọi LLM theo từng lô (`builder.py:341`), chỉ lọc câu trùng y hệt sau casefold (`builder.py:340,358`), không có bước gộp.
+    - Xác nhận: quy tắc 8 `prompts/rag_answer.md:13` chỉ nói "Do not introduce a conclusion about material outside this batch", không cấm rõ câu "tài liệu không mô tả X", không nói trả rỗng khi lô không liên quan.
+    - Xác nhận một phần: `RERANK_TOP_N` mặc định 5 (`config/settings.py:54`, kèm `le=5`). Reranker không phụ thuộc khóa Cohere: `api/main.py:30` luôn dùng `NoOpReranker`.
+    - `num_ctx` không được đặt ở đâu trong mã (`retrieval/ollama_client.py` không gửi `options.num_ctx`), nên dùng mặc định của máy chủ Ollama.
+  - Prompt 1: `graph/builder.py` thêm `_asks_overview` (bỏ dấu, tìm dấu hiệu tóm tắt/tổng quan/ý chính/chủ đề chính/dàn ý/đề cương/nội dung chính/summary/overview/outline/main ideas/main topics/key points). LLM trả overview mà câu không có dấu hiệu → ép về `search`, reason thêm `overview_overridden`, log `extra.overview_overridden`. `prompts/router.md`: câu nêu chủ đề cụ thể luôn `search`, thêm 2 phản ví dụ. Test `test_llm_overview_mode_requires_summary_cue` (5 trường hợp).
+  - Prompt 2: viết lại quy tắc 8 `prompts/rag_answer.md`: lô chỉ là một phần tài liệu, chỉ rút ý liên quan câu hỏi, cấm nhận xét điều tài liệu thiếu/không mô tả, lô không liên quan trả `insufficient_context: true`, `claims: []` (schema `GroundedAnswerPayload` đã có). `builder.py` vốn đã bỏ lô `insufficient_context` (`continue`) và lô rỗng nên không sửa. Test `test_overview_skips_batches_without_claims`.
+  - Prompt 3: `RERANK_TOP_N` mặc định 8 (`config/settings.py`, giới hạn nâng từ `le=5` lên `le=20`), `.env.example` và bảng README cập nhật. `.env` thật không sửa: nên đặt `RERANK_TOP_N=8`. Ngân sách context: mã không đặt `num_ctx` (Ollama dùng mặc định máy chủ, giả định 4096). 8 đoạn × 800 ký tự + thẻ XML ≈ 7.200 ký tự ≈ 2.400 token tiếng Việt, cộng prompt hệ thống ≈ 700 token và JSON đầu ra ≈ 800 token → ≈ 3.900/4.096: vừa sát giới hạn, ngang một lô overview hiện có (7.600 ký tự). Đề xuất đặt `options.num_ctx=8192` cho Ollama — chờ người dùng quyết định, chưa sửa.
+  - Prompt 4: `graph/builder.py` thêm `reduce_overview_claims`: khi overview có >1 lô, gửi các ý (mã `I1..In`) cho LLM gộp bằng `prompts/overview_reduce.md` (tải qua `_answer_prompt`, giữ `answer_language`), tái dùng schema `GroundedAnswerPayload`; tối đa 10 ý; mỗi ý gộp nhận hợp các chunk_id thật của ý gốc, mã lạ bị bỏ. Lỗi `ExternalServiceError`/`ValueError` hoặc kết quả rỗng → giữ kết quả ghép cũ và log `reduce_overview` status `fallback_*`. Test: `test_overview_merges_batch_ideas_with_real_chunk_citations` (1 lô bỏ qua gộp, 3 lô gộp, nguồn đúng chunk thật); test overview cũ giả lập lỗi gộp để kiểm fallback.
+  - Prompt 5: thêm `OLLAMA_ROUTER_MODEL` (`config/settings.py`, mặc định trống = `OLLAMA_CHAT_MODEL`; `.env.example`, README). `build_notestudy_graph`/`GraphService` nhận `router_provider` tùy chọn cho route và rewrite; `api/main.py` tạo `OllamaChatClient` riêng cho router, Gemini dùng chung client. Thinking Qwen3: `retrieval/ollama_client.py` đã gửi `think: false` và cắt phần trước `</think>` → không cần sửa (chỉ nhận diện tên bắt đầu `qwen3:`; `qwen3.5` sẽ không được tắt thinking). Không tải mô hình. Lệnh đề xuất: `ollama pull qwen3:8b` (Q4_K_M ≈ 5,2 GB, cần ~6–8 GB VRAM). Test `test_router_provider_handles_routing_and_rewrite_only`.
+  - Prompt 6: `tests/eval/questions.yaml` (25 câu: fact, multi_chunk, two_topics, out_of_scope, summary, follow_up; `expected` để trống cho người dùng điền). `scripts/run_eval.py` gọi `POST /ask` tuần tự cho gemini và ollama, lưu id, route, retrieval_mode, số trích dẫn, số ý, câu trả lời ra JSON; không chấm điểm tự động, không nằm trong pytest. Thêm `retrieval_mode` vào `AskResponse` (`api/models.py`) và kết quả `GraphService.run`. Cách chạy: khởi động máy chủ ở chế độ cục bộ (`NOTESTUDY_LOCAL_MODE=true`), rồi `.venv/Scripts/python scripts/run_eval.py --providers gemini ollama --out eval-truoc.json`; lặp lại sau thay đổi với tên tệp khác và so sánh. Script dùng `pyyaml` (có trong `.venv` qua phụ thuộc gián tiếp, chưa khai báo trong requirements).
+- **Đang làm dở** — Không có.
+- **Kiểm tra** — Prompt 0: `.venv/Scripts/python -m pytest -q` → 46 passed (Python hệ thống thiếu `pydantic_settings`, phải dùng `.venv`).; Prompt 1: 51 passed; Prompt 2: 52 passed; Prompt 3: 52 passed; Prompt 4: 54 passed; Prompt 5: 55 passed; Prompt 6: 55 passed
+- **Vướng mắc** — Đã áp dụng (1): thêm `OLLAMA_NUM_CTX` (mặc định 8192) và gửi `options.num_ctx` trong mọi lời gọi Ollama; đã áp dụng (4): thêm `pyyaml>=6.0` vào `requirements.txt` và nhóm `dev` của `pyproject.toml`. 55 pytest đạt. Còn chờ: (2) kéo `qwen3:8b` và đặt `OLLAMA_ROUTER_MODEL`; (3) người dùng tự đặt `RERANK_TOP_N=8` trong `.env` thật.
+- **Bước tiếp theo** — Người dùng trả lời các câu hỏi trong Vướng mắc; sau đó chạy `scripts/run_eval.py` trên tài liệu thật để so sánh trước/sau.
+
+## Cách cập nhật
+
+1. Khi bắt đầu một yêu cầu cần theo dõi, sao chép mẫu bên dưới vào mục **Prompt đang theo dõi**. Chọn một mã duy nhất và giữ nguyên mã khi người dùng bổ sung yêu cầu cho cùng công việc. Khi thêm mục đầu tiên, xóa dòng thông báo trống.
+2. Lưu file sau mỗi mốc có ý nghĩa, chẳng hạn khi sửa xong một phần, có kết quả kiểm tra hoặc gặp vướng mắc. Nếu sắp dừng hoặc gần hết usage, ghi lại ngay phần đang dang dở và bước tiếp theo cụ thể. Mỗi lần cập nhật chỉ sửa mục của prompt mình đang xử lý.
+3. Khi tiếp tục, đọc yêu cầu và các điều chỉnh mới nhất của người dùng. Kiểm tra tệp, branch/worktree nếu có, và kết quả đã ghi để xác định phần nào thực sự cần làm lại hoặc kiểm tra lại. Nếu có nhiều mục đang mở và ngữ cảnh chưa xác định được mục cần tiếp tục, hỏi người dùng mã prompt.
+4. Dùng trạng thái `Chưa bắt đầu`, `Đang làm`, `Chờ` hoặc `Hoàn tất`. Với mục `Chờ`, ghi rõ điều kiện để tiếp tục. Chỉ đánh dấu `Hoàn tất` khi đã đáp ứng tiêu chí bàn giao và ghi lại kết quả kiểm tra. Nếu chưa chạy kiểm tra, ghi rõ lý do. Khi hoàn tất, chuyển mục sang **Đã hoàn tất**.
+5. Ghi tóm tắt yêu cầu và trỏ đến tệp liên quan. Bỏ qua khóa API, token, nội dung `.env` và dữ liệu nhạy cảm khi ghi chú.
+
+## Mẫu cho mỗi prompt
+
+```markdown
+### P-YYYYMMDD-01 — Tiêu đề ngắn
+
+- **Trạng thái và cập nhật lần cuối** — Đang làm · YYYY-MM-DD HH:mm (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Mục tiêu, kết quả cần giao và các điều chỉnh mới nhất của người dùng.
+- **Workspace và tệp liên quan** — Đường dẫn workspace/worktree, branch nếu có, tệp hoặc dòng cần mở.
+- **Đã làm** — Thay đổi đã lưu và quyết định cần nhớ. Ghi rõ tác vụ bên ngoài đã thực hiện nếu có.
+- **Đang làm dở** — Phần còn dang dở, bao gồm thay đổi chưa lưu nếu có.
+- **Kiểm tra** — Lệnh hoặc thao tác đã chạy, kết quả thực tế và phần còn cần xác minh.
+- **Vướng mắc** — Điều kiện đang chờ hoặc ghi “Không có”.
+- **Bước tiếp theo** — Việc đầu tiên cần làm và cách xác nhận kết quả. Nếu hoàn tất, ghi “Không còn”.
+```
+
+## Đã hoàn tất
+
+### P-20261205-08 — Tổng hợp kỹ thuật chia chunk và truy xuất
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-05 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Tổng hợp các kỹ thuật đang dùng, có dẫn chiếu mã nguồn và nêu rõ các nhánh chạy thực tế.
+- **Workspace và tệp liên quan** — `ingest/`, `graph/`, `retrieval/`, `api/main.py`, `api/account_store.py`, `sql/`.
+- **Đã làm** — Tổng hợp chia đoạn thích ứng cho PDF, DOCX và PPTX, luồng vector + BM25 + RRF, nhánh đọc theo lô để tổng hợp và cấu hình `NoOpReranker`. Đối chiếu cách tính điểm giữa chế độ tài khoản và cục bộ.
+- **Kiểm tra** — Đối chiếu mã khởi động, cấu hình và RPC SQL. Hai lượt chạy pytest ngoại tuyến không trả kết quả trước khi được dừng. Không gọi dịch vụ thật.
+- **Bước tiếp theo** — Không còn trong phạm vi tổng hợp.
+
+### P-20261205-07 — Sửa lỗi kết nối Gemini
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-05 01:40 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Khôi phục hỏi đáp qua Gemini và kiểm tra bằng yêu cầu thật.
+- **Đã làm** — Sửa mã mô hình chat cục bộ thành `gemini-3.1-flash-lite`. Gemini trả 404 cho mã bị gõ thừa ký tự và 200 cho mã đã sửa. Bổ sung thông báo HTTP 404 chỉ rõ mô hình và biến cấu hình trong `retrieval/gemini_clients.py`. Đã khởi động lại FastAPI.
+- **Kiểm tra** — 46 pytest đạt. Câu hỏi mẫu qua FastAPI và Gemini thật trả HTTP 200 và có nội dung. Sau khi khởi động lại, OpenAPI và `/auth/config` qua Vite đều trả HTTP 200.
+- **Giới hạn kiểm tra** — Lượt thử Gemini dùng câu hỏi trực tiếp, chưa thử lại câu hỏi có tài liệu trong tài khoản.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261205-06 — Đồng bộ landing page với giao diện Notes
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-05 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Dùng cùng kiểu thiết kế với Notes cho landing page và các thành phần hiển thị trên trang.
+- **Đã làm** — Thay bảng màu xanh lá và Georgia bằng token Notes, nền xanh–đào, Lora và IBM Plex Sans. Dùng lại panel kính, bong bóng chat, nút, ô nhập và hộp thoại Notes. Chỉnh nhãn tệp trên màn hình hẹp và trả focus về nút mở khi thoát hộp thoại tài khoản.
+- **Kiểm tra** — TypeScript và Vite build đạt. So ảnh trước/sau ở 1440, 768 và 390 px, thêm 375 px ở bản sau. Design Taste không có lỗi chặn, còn hai nhắc nhở về cỡ chữ của bản xem trước và mép chữ trên mobile. Chrome headless kiểm tra không tràn ngang ở 320 px, điều hướng tính năng, hộp thoại đăng ký/đăng nhập và phím Escape, danh sách Note, tạo và mở Note bằng dữ liệu giả. Phong cách kính và bản xem trước sản phẩm dùng theo giao diện Notes.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261205-05 — Khôi phục tạo NoteStudy và kiểm tra Supabase
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-05 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Xác nhận chức năng tạo Note đã phục hồi và kiểm tra cấu hình database trên Supabase bằng máy người dùng.
+- **Đã làm** — Kiểm tra trực tiếp nhánh `main`. Schema của `sql/004_account_notestudy.sql` đã có trên Supabase. Phiên kiểm tra chỉ chạy truy vấn đọc.
+- **Kiểm tra** — 12 kiểm tra SQL đạt, gồm 5 bảng có RLS và chính sách chủ sở hữu, quyền khách, bucket riêng tư, policy Storage, vector 1536 chiều, 3 RPC, trigger, khóa ngoại và dữ liệu đã lưu. Truy vấn chỉ đọc xác nhận chủ Note đọc và tìm được chunk bằng vector còn định danh khác không đọc được Note hoặc chunk. Log thấy tạo Note HTTP 201, mở Note và hỏi đáp HTTP 200. Mở lại Note trong Chrome vẫn thấy phản hồi Ollama và nguồn. FastAPI và Vite chặn khách HTTP 401.
+- **Giới hạn kiểm tra** — Đăng ký email bật, Google OAuth chưa bật. Chưa thử tải đồng thời hoặc khôi phục từ bản sao lưu.
+- **Bước tiếp theo** — Không còn cho yêu cầu kiểm tra hiện tại.
+
+### P-20261205-04 — Mở đăng ký Supabase trong bản cục bộ
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-05 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Khắc phục trạng thái chờ cấu hình Supabase trong hộp thoại tạo tài khoản.
+- **Đã làm** — Chuyển khóa công khai sẵn có sang `SUPABASE_PUBLISHABLE_KEY`, giữ khóa backend riêng và nạp lại FastAPI.
+- **Kiểm tra** — `/auth/config` trả cấu hình công khai qua FastAPI (8000) lẫn Vite (5173). Supabase xác nhận đăng ký email đang bật, Google chưa bật và `ns_notes` chưa tồn tại. Không tạo tài khoản thử.
+- **Bàn giao** — Tải lại trình duyệt để frontend nhận cấu hình. Thiết lập Google và schema tài khoản được hướng dẫn trong `SUPABASE.md`.
+
+### P-20261205-03 — Landing page và dữ liệu Supabase theo tài khoản
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-05 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Landing công khai và khi đăng nhập, Google và email, danh sách Note riêng, schema Supabase RLS và Storage, ERD và hướng dẫn cấu hình.
+- **Workspace và tệp liên quan** — `frontend/src/Landing.tsx`, `frontend/src/AuthDialog.tsx`, `api/account_routes.py`, `api/account_store.py`, `sql/004_account_notestudy.sql`, `SUPABASE.md`.
+- **Đã làm** — Tích hợp Supabase Auth và Google PKCE. Landing hiển thị cùng phần giới thiệu ở hai trạng thái, thêm danh sách Note riêng khi đăng nhập. Workspace giữ tải tệp, tìm kiếm, tổng hợp, hỏi đáp, nguồn và lịch sử. Dữ liệu cũ truy cập qua chế độ cục bộ.
+- **Kiểm tra** — 45 pytest và bản dựng Vite đạt. SQL chạy hai lần trên PostgreSQL nhúng với pgvector, kiểm tra hồ sơ tự tạo, RLS hai tài khoản, Storage, tìm vector và xóa dây chuyền. Edge kiểm tra ở 1440, 768 và 390 px, đăng ký, đăng nhập, Google PKCE, mở/tạo/xóa Note và đăng xuất với dịch vụ mô phỏng. Hallmark và Design Taste không còn lỗi chặn. Vite trả HTTP 200 cho landing và HTTP 401 cho khách gọi `/notes`.
+- **Bàn giao** — Bản cục bộ đang chạy ở chế độ tài khoản. Môi trường thiếu publishable key. Schema Supabase hosted và OAuth thật cần được kích hoạt theo `SUPABASE.md`.
+
+### P-20261205-02 — Chọn ngôn ngữ đầu ra theo câu hỏi
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-05 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Trả lời tiếng Anh cho câu hỏi hoàn toàn bằng tiếng Anh và chọn tiếng Việt hoặc tiếng Anh theo ngữ cảnh yêu cầu mới nhất.
+- **Đã làm** — Dùng ngôn ngữ của yêu cầu mới nhất cho câu trả lời, trích dẫn và thông báo thiếu dữ kiện. Ưu tiên yêu cầu rõ ràng về ngôn ngữ đầu ra. Câu tóm tắt tiếng Anh tương đương dùng luồng đọc tài liệu. Giữ ngôn ngữ câu hỏi khi viết lại truy vấn tìm kiếm.
+- **Kiểm tra** — 43 pytest đạt. Ollama `qwen3:4b` trả lời đúng ngôn ngữ ở cả luồng trực tiếp và tóm tắt tài liệu mẫu, kể cả khi lịch sử dùng ngôn ngữ khác. FastAPI đã nạp bản sửa và OpenAPI trả HTTP 200. Gemini được kiểm tra qua bộ mô phỏng.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261205-01 — Tóm tắt tài liệu bằng Ollama cục bộ
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-05 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Sửa lời nhắc tóm tắt trong ảnh để Ollama trả lời bằng tiếng Việt dựa trên tài liệu, có nguồn trích dẫn.
+- **Workspace và tệp liên quan** — `graph/builder.py`, `prompts/rag_answer.md`, `tests/test_routing.py`.
+- **Đã làm** — Xác nhận lượt 23:58 ngày 04/12 dùng Ollama, bị định tuyến `direct` và không có trích dẫn. Chuyển lời nhắc tóm tắt độc lập vào luồng đọc tài liệu, giữ câu hỏi khi có lịch sử và yêu cầu mô hình viết tiếng Việt kể cả khi nguồn dùng tiếng Anh.
+- **Kiểm tra** — 38 pytest đạt. Ollama `qwen3:4b` tóm tắt hai nguồn mẫu tiếng Anh bằng tiếng Việt, trích đúng tên tệp và trang của cả hai, với 0 lượt gọi embedding. FastAPI đã khởi động lại, OpenAPI trả HTTP 200. Chưa chạy lại trên tài liệu thật trong ảnh.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261204-11 — Khôi phục lượt lập chỉ mục bị giới hạn Gemini
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-04 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Chẩn đoán lỗi trong ảnh và thử lại tệp được người dùng cho phép.
+- **Workspace và tệp liên quan** — `retrieval/gemini_clients.py`, `retrieval/retry.py`, `tests/test_gemini_clients.py`.
+- **Đã làm** — Xác nhận HTTP 429 khi tạo embedding. Bổ sung chờ theo phản hồi Gemini và thông báo hạn mức. Khởi động lại FastAPI và thử lại đúng tệp sau khi người dùng đồng ý.
+- **Kiểm tra** — 37 pytest và build Vite đạt. Sau hai lần chờ, `document (3).pdf` chuyển từ đang lập chỉ mục sang hoàn tất, 17 trang và 99 đoạn.
+- **Vướng mắc** — Không có cho tệp đã kiểm tra.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261204-11 — Giới hạn hỏi đáp theo tệp được nhắc đến
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-04 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Khi hỏi về một tệp trong NoteStudy có nhiều tệp, chỉ truy xuất và trích dẫn tệp đó.
+- **Workspace và tệp liên quan** — `api/app.py`, `graph/document_scope.py`, `graph/builder.py`, `prompts/rewrite.md`, `tests/test_notes.py`.
+- **Đã làm** — API cung cấp danh sách tài liệu đã lập chỉ mục của note. Tên tệp hoặc tiêu đề khớp duy nhất thiết lập `doc_id` trước khi tìm kiếm và tổng hợp. Câu nối tiếp có thể kế thừa tên từ câu hỏi đã viết lại. Tệp đã chọn trong thư viện được ưu tiên.
+- **Kiểm tra** — 36 pytest đạt. Ca tích hợp với ba tệp và dịch vụ mô phỏng xác nhận tên gần giống, tên không dấu, tìm kiếm, tổng hợp, câu nối tiếp, câu hỏi chung và tên tệp không tìm thấy. Sau khi khởi động lại FastAPI, `/openapi.json` và `/notes` qua Vite trả HTTP 200.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261204-10 — Hỗ trợ tải DOCX và PPTX
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-04 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Nhận DOCX và PPTX cùng PDF, tự lập chỉ mục và hỏi đáp với trích dẫn đúng theo định dạng.
+- **Workspace và tệp liên quan** — `ingest/document_extractor.py`, `ingest/service.py`, API tải tệp, giao diện NoteStudy, `tests/test_office_ingest.py` và `README.md`.
+- **Đã làm** — Khôi phục phụ thuộc trong môi trường cục bộ và khởi động lại FastAPI. Cập nhật hướng dẫn tải tệp và đọc trích dẫn theo trang PDF, mục Word và số slide PowerPoint.
+- **Kiểm tra** — 35 pytest và bản dựng TypeScript/Vite đạt. Ca tích hợp tải và lập chỉ mục DOCX/PPTX, giữ đúng số slide sau slide trống và xác nhận câu trả lời dẫn nguồn mục Word và slide PowerPoint với nhà cung cấp mô phỏng. FastAPI trên cổng 8000 công bố hỗ trợ Office, Vite chuyển `/notes` thành công với HTTP 200.
+- **Vướng mắc** — Windows Application Control chặn `lxml` 6.2.x. Môi trường `.venv` cục bộ chạy được với `lxml` 5.4.0. Chưa chạy hỏi đáp tài liệu Office với nhà cung cấp thật.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261204-09 — Khôi phục tóm tắt PDF bằng Ollama
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-04 15:40 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Câu hỏi tổng hợp trong ảnh trả câu trả lời có nguồn cho PDF đã lập chỉ mục.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, `graph/state.py`, `tests/test_routing.py`.
+- **Đã làm** — Xác định Ollama sinh ý với danh sách nguồn rỗng dù đã đọc 48 đoạn. Bắt buộc mỗi ý trả về có ít nhất một mã nguồn, giữ kiểm tra mã thuộc đoạn đã truy xuất. Khởi động lại FastAPI.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — 32 pytest đạt. Dùng Ollama trên chính PDF trong ảnh với lịch sử có câu trả lời thiếu thông tin, nhận 23 ý có nguồn trên trang 1–9 sau khi đọc 48 đoạn. Lượt thử chạy trực tiếp luồng hỏi đáp và không ghi lịch sử. Vite gọi `/notes` qua backend mới thành công.
+- **Vướng mắc** — Không xác minh được Gemini thật vì cấu hình hiện tại thiếu khóa Gemini. Ca Gemini mô phỏng đạt trong bộ kiểm thử.
+- **Bước tiếp theo** — Không còn trong phạm vi sửa Ollama.
+
+### P-20261204-08 — Quản lý nhiều NoteStudy
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất.
+- **Yêu cầu và tiêu chí bàn giao** — Quản lý nhiều note, lập chỉ mục tự động theo tệp, hỏi đáp trên nhiều PDF, bỏ khoảng trang, lưu và xóa lịch sử riêng.
+- **Workspace và tệp liên quan** — API FastAPI, SQLite tại `.notestudy/notes.sqlite3`, chỉ mục Supabase, giao diện React/Vite, kiểm thử và README.
+- **Đã làm** — Thêm quản lý note và workspace riêng, chuyển hai PDF cũ vào note “Tài liệu hiện có” bằng nhãn phạm vi. Lưu PDF tải mới và hàng đợi, tiếp tục sau khởi động lại, lưu câu hỏi, câu trả lời, mốc giờ và nguồn. Xóa note xóa file, lịch sử và chỉ mục qua nhãn riêng. Xóa lịch sử giữ PDF.
+- **Kiểm tra** — 30 pytest và build Vite đạt. Kiểm tra desktop 1440 px và điện thoại 390 px. Gemini thật trích dẫn cả hai PDF giả lập cùng note. Xác minh cả hai note thử đã xóa trên API và Supabase, hai PDF cũ vẫn còn.
+- **Vướng mắc** — Đã ẩn khóa khỏi biểu diễn chẩn đoán và tắt nạp `.env` trong fixture sau khi một lần chạy pytest làm hiện khóa Gemini.
+- **Bước tiếp theo** — Không còn trong phạm vi triển khai.
+
+### P-20261204-07 — Bao phủ ý chính trong câu hỏi tổng hợp PDF
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất.
+- **Yêu cầu và tiêu chí bàn giao** — Câu hỏi yêu cầu toàn bộ ý chính bao phủ các phần của PDF và có nguồn từng ý.
+- **Workspace và tệp liên quan** — `graph/builder.py`, `prompts/router.md`, `prompts/rag_answer.md`, `tests/test_routing.py`, giao diện và API NoteStudy.
+- **Đã làm** — Tách câu hỏi tổng hợp khỏi truy xuất tối đa năm đoạn. Đọc các đoạn theo tài liệu và khoảng trang bằng RPC có sẵn, sắp xếp theo trang, tổng hợp theo lô và xác thực nguồn. Giới hạn một lượt tám lô và 96 đoạn, báo rõ khi còn phần chưa xử lý. Khởi động lại FastAPI.
+- **Kiểm tra** — 29 pytest và build Vite đạt. Gemini trả đủ bảy ý từ bảy trang giả lập. RPC thật trả rỗng đúng kỳ vọng với phạm vi ngoài tài liệu. API mới đã khởi động và thư viện qua Vite trả hai tài liệu.
+- **Vướng mắc** — Không có.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261204-06 — Bố cục câu trả lời trong NoteStudy
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất.
+- **Yêu cầu và tiêu chí bàn giao** — Câu trả lời có tiêu đề, phân mục và khoảng cách dễ đọc, giữ trích dẫn cạnh từng ý.
+- **Workspace và tệp liên quan** — `frontend/src/App.tsx`, `frontend/src/styles.css`, `prompts/direct_answer.md`, `prompts/rag_answer.md`, `graph/state.py`, `graph/citations.py`.
+- **Đã làm** — Nhóm các ý PDF theo tiêu đề tùy chọn sau khi xác thực nguồn. Hiển thị đoạn, danh sách và tiêu đề Markdown cho câu trả lời trực tiếp. Giữ mục nguồn có thể mở rộng.
+- **Kiểm tra** — 25 pytest, TypeScript và build Vite đạt. Kiểm tra ở 1440 và 390 px với phản hồi phân mục, phản hồi ngắn, dữ liệu cũ, nguồn mở rộng và nội dung Markdown không tin cậy. Sau khi khởi động lại FastAPI, thư viện qua Vite trả một tài liệu và câu hỏi trực tiếp Gemini trả hai tiêu đề.
+- **Vướng mắc** — Không có.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261204-05 — Khôi phục kết nối NoteStudy
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-04 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Xử lý lỗi thư viện, tải PDF và hỏi đáp trong giao diện đang chạy.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, môi trường `.venv`, Vite 5173, FastAPI 8000.
+- **Đã làm** — Tìm ra backend chưa chạy vì Windows chặn thư viện nhị phân của `uuid-utils 0.20.0`. Cài bản PyPI tương thích 0.19.0 vào `.venv` hiện có. Khôi phục FastAPI và Ollama trên localhost.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — 25 test offline đạt. Qua Vite, danh sách tài liệu trả 200 và có một tài liệu, yêu cầu tải thiếu tệp trả 400 đúng kỳ vọng, câu chào qua Gemini và Ollama đều trả 200.
+- **Vướng mắc** — Không có với môi trường cục bộ hiện tại.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261204-04 — Thiết kế lại NoteStudy theo phong cách glassmorphism
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất.
+- **Yêu cầu và tiêu chí bàn giao** — Thiết kế lại NoteStudy theo glassmorphism, xây dựng bằng React, TypeScript và Vite.
+- **Workspace và tệp liên quan** — `frontend/src`, `frontend/vite.config.ts`, `api/app.py`, `pyproject.toml`, `README.md`.
+- **Đã làm** — Hai mặt kính trên nền xanh băng và hồng đào, bảng thư viện riêng trên điện thoại, minh họa tài liệu lấy cảm hứng Hairline. Dùng các mẫu hội thoại và trích dẫn Astryx để tham chiếu bố cục, Hallmark và Design Taste để kiểm tra. Vite phát triển qua proxy cùng nguồn gốc và xuất bản build cho FastAPI.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — TypeScript và build Vite đạt. Trình duyệt qua dev và preview với API giả lập kiểm tra tải PDF, lọc trang, thử lại thư viện, gợi ý, Gemini 503, nháp, Ollama, lịch sử và trích dẫn mở rộng. FastAPI phục vụ HTML và hai tài nguyên có mã băm, tài nguyên thiếu trả 404.
+- **Đánh giá bố cục** — Đã xem desktop 1440, tablet 768 và điện thoại 390 px. Design Taste giảm khoảng trống được đo trong hội thoại desktop từ 260 xuống 124 px, còn 0 lỗi. Hai cảnh báo còn lại đến từ việc giới hạn độ rộng đọc và dành chỗ cho hội thoại khi chưa có tin nhắn. Hallmark rà mã nguồn có 0 lỗi và cảnh báo về kính mờ theo yêu cầu.
+- **Vướng mắc** — Windows Application Control chặn DLL `uuid_utils` khi thu thập pytest backend. Hallmark chạy kiểm tra nguồn, phần render riêng yêu cầu Puppeteer; đã kiểm tra ảnh bằng trình duyệt Edge của Design Taste.
+- **Bước tiếp theo** — Không còn trong phạm vi giao diện.
+
+### P-20261204-03 — Cài Astryx, Hallmark và Hairline
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất.
+- **Yêu cầu và tiêu chí bàn giao** — Cài công cụ từ ba repo GitHub đã chỉ định.
+- **Workspace và tệp liên quan** — `H:\NoteStudy\.agents\skills`, marketplace Astryx và cấu hình Codex cấp người dùng.
+- **Đã làm** — Cài và bật plugin `astryx@astryx` 0.1.0, cài CLI Astryx 0.7.18 cấp người dùng, cài các skill `hallmark`, `hairline-create` và `hairline-adopt` cấp dự án.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — Codex báo plugin đã cài và bật. Lệnh `astryx search button --limit 1` trả về `Button`. Đã xác nhận tên trong cả ba tệp `SKILL.md` của dự án.
+- **Vướng mắc** — Không có.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261204-01 — Chuyển mã giao diện vào frontend
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-04 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Gom toàn bộ mã giao diện hiện tại vào `frontend` ở gốc dự án, phục vụ tại `/`.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, `frontend/index.html`, `api/app.py`, `pyproject.toml`, `README.md`.
+- **Đã làm** — Di chuyển tệp chứa HTML, CSS và JavaScript. Cập nhật đường dẫn phục vụ, khai báo tệp trong gói Python và bổ sung vị trí mã trong README.
+- **Đang làm dở** — Không còn trong phạm vi di chuyển.
+- **Kiểm tra** — Kiểm tra riêng hàm phục vụ giao diện qua Starlette: HTTP 200, `text/html`, SHA-256 trùng tệp gốc. Kiểm tra cấu hình đóng gói trỏ đúng tệp.
+- **Vướng mắc** — Chưa chạy toàn bộ pytest hoặc dựng wheel. `.venv` trỏ tới Python 3.10 đã thiếu và các phụ thuộc nhị phân hiện có không tương thích Python 3.13.
+- **Bước tiếp theo** — Không còn trong phạm vi di chuyển.
+
+### P-20261204-02 — Skeleton hệ thống NoteStudy
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-04 12:37 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Phác thảo cây thư mục, thành phần, luồng xử lý và API theo mã nguồn hiện tại.
+- **Workspace và tệp liên quan** — H:\NoteStudy, các thư mục api, graph, ingest, retrieval và sql.
+- **Đã làm** — Đối chiếu điểm khởi chạy, giao diện, API, luồng ingest, luồng hỏi đáp và schema Supabase.
+- **Đang làm dở** — Không còn trong phạm vi mô tả kiến trúc.
+- **Kiểm tra** — Đã xác nhận cấu trúc qua mã nguồn. pytest dừng khi import uuid_utils do Windows Application Control chặn DLL, kể cả khi tắt tự nạp plugin.
+- **Vướng mắc** — Môi trường chặn bộ kiểm thử.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261203-04 — Thiết kế lại giao diện NoteStudy
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-03 23:53 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Thiết kế lại UI/UX bằng Taste Skill và kiểm tra các thao tác thư viện, bộ lọc, hỏi đáp và xem trích dẫn.
+- **Workspace và tệp liên quan** — `H:\NoteStudy\api\static\index.html`.
+- **Đã làm** — Dùng Framed sheet (seed 495645001), nền xanh xám, mặt giấy trắng và IBM Plex Sans. Câu hỏi định hướng là “Tôi có thể hỏi gì từ tài liệu này và kiểm chứng ở trang nào?”. Thư viện mở riêng trên thiết bị nhỏ, phạm vi hiện cạnh tiêu đề, ô hỏi luôn ở cuối màn hình, gợi ý điền được vào ô hỏi và cụm trích dẫn mở rộng theo trang. Khi Gemini trả 503, bản nháp được giữ và có nút đổi sang Ollama.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — Lint Taste Skill và kiểm tra cú pháp JavaScript đạt. Đã xem ảnh trước và sau ở 1440, 768 và 390 px. Inspector cuối có 0 lỗi và 1 cảnh báo khoảng trống 177 px dành cho hội thoại chưa có tin nhắn; cảnh báo 259 px trước chỉnh đã giảm. Kiểm tra trình duyệt đạt với mở thư viện, tải lại danh sách, tải PDF giả lập, lọc trang, lưu nháp và đổi model khi lỗi. Backend thật ở cổng 8000 trả lời qua Ollama với PDF đã lập chỉ mục, trích dẫn trang 3 và mở được đoạn nguồn.
+- **Vướng mắc** — Không có.
+- **Bước tiếp theo** — Không còn trong phạm vi thiết kế.
+
+### P-20261203-03 — Kiểm tra gián đoạn Gemini
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-03 23:33 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Xác định lỗi Gemini trong NoteStudy và kiểm tra đường hỏi đáp qua Ollama.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, `api/main.py`, `retrieval/gemini_clients.py`.
+- **Đã làm** — Gọi `/ask` trên backend đang chạy ở cổng 8000 bằng câu chào và câu hỏi tài liệu mẫu. Giữ cấu hình ứng dụng.
+- **Đang làm dở** — Không còn trong phạm vi chẩn đoán.
+- **Kiểm tra** — Chat Gemini trả HTTP 503 sau khi thử lại, ngay với câu chào. Ollama trả HTTP 200 cho câu chào và cho câu hỏi PDF, có trích dẫn. Lượt PDF dùng thành công Gemini Embedding.
+- **Vướng mắc** — Chat Gemini đang gián đoạn. Chưa xác định nguyên nhân ở phía nhà cung cấp.
+- **Bước tiếp theo** — Không còn trong phạm vi chẩn đoán.
+
+### P-20261203-02 — Thử Qwen3.5 4B trên Ollama
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-03 23:15 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Chạy thử Qwen3.5 4B trên máy, đo tốc độ và kiểm tra tác vụ hỏi đáp PDF tiếng Việt của NoteStudy.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, `H:\Ollama`, `retrieval/ollama_client.py`, `prompts/rewrite.md`.
+- **Đã làm** — Khởi chạy Ollama 0.40.19 với context 4.096 token và tải `qwen3.5:4b` bản Q4_K_M (3,3 GB). Chạy đối chiếu với Qwen3 4B bằng prompt của NoteStudy và đoạn trích giả lập. Cấu hình ứng dụng chưa được chỉnh.
+- **Đang làm dở** — Không còn trong phạm vi thử model.
+- **Kiểm tra** — Ba cấu hình đều đạt 6/6 ca qua API Ollama. Qwen3.5 4B nằm hoàn toàn trên RTX 5060, khoảng 2,9 GiB bộ nhớ model theo Ollama. Viết lại câu hỏi nối tiếp mất 12,67 giây với suy luận mặc định, 0,47 giây với `think=false` và 0,51 giây với Qwen3 4B. Sinh câu trả lời trích dẫn lần lượt mất 10,24, 1,01 và 0,83 giây khi model đã nạp. Chưa chạy luồng `/ask` với PDF thật.
+- **Vướng mắc** — Không có.
+- **Bước tiếp theo** — Không còn trong phạm vi thử model.
+
+### P-20261203-01 — Cài skill Ponytail cho Codex
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-12-03 22:55 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Cài skill Ponytail từ GitHub và cập nhật `AGENTS.md` của NoteStudy để Codex biết khi nào nên dùng.
+- **Workspace và tệp liên quan** — `H:\NoteStudy\AGENTS.md`, `C:\Users\Khiem\.codex\skills\ponytail\SKILL.md`.
+- **Đã làm** — Cài skill chính từ `DietrichGebert/ponytail` vào thư mục skill cá nhân. Bổ sung hướng dẫn dùng `$ponytail` khi làm việc với mã trong NoteStudy.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — Trình cài đặt trả mã 0, tệp đã cài có khai báo `name: ponytail` và `AGENTS.md` có mục hướng dẫn mới.
+- **Vướng mắc** — Không có.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261130-05 — Giữ chi tiết kỹ thuật trong câu trả lời PDF
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-11-30 21:29 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Sửa trường hợp có nguồn trang 7 nhưng câu trả lời bỏ sót cơ chế xác nhận trong PDF.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, `graph/builder.py`, `prompts/rag_answer.md`, `tests/test_e2e.py`.
+- **Đã làm** — Giữ lịch sử cho bước định tuyến và viết lại câu hỏi. Bước trả lời PDF dùng câu hỏi độc lập và đoạn trích hiện tại. Bổ sung hướng dẫn nêu hành động thực tế, hệ thống thực hiện và tín hiệu xác nhận khi nguồn mô tả. Khởi động lại backend trên cổng 8001.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — 25 test offline và lint đạt. Hai lượt gọi API với Ollama, có và không có câu trả lời cũ trong lịch sử, đều trả HTTP 200 và nêu bên nhận lưu vào SQLite rồi trả `chat_ack` với cùng `message_id`, dẫn nguồn trang 7.
+- **Vướng mắc** — Không có.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261130-04 — Tra PDF cho câu hỏi về trạng thái tin nhắn
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-11-30 21:25 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Sửa trường hợp Ollama trả lời thiếu chi tiết và nguồn trong ảnh. Câu hỏi về trạng thái của ứng dụng cần tra PDF, câu chào vẫn được trả lời trực tiếp.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, `prompts/router.md`.
+- **Đã làm** — Tái hiện trường hợp Ollama chọn `direct` dù đã giới hạn phạm vi tài liệu. Làm rõ quy tắc tra PDF với trạng thái, hành vi, quy trình riêng của hệ thống và khởi động lại NoteStudy trên cổng 8001.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — 25 test offline đạt. Năm tình huống phân luồng trên Ollama thật đạt, gồm câu hỏi trong ảnh với và không có phạm vi, câu chào, câu tính toán, câu hỏi về quy trình. API NoteStudy trả 200, nhánh `pdf`, có chi tiết lưu SQLite và trích dẫn trang 7 của PDF mẫu đã lập chỉ mục.
+- **Vướng mắc** — Không có.
+- **Bước tiếp theo** — Không còn.
+
+### P-20261130-03 — Chọn mô hình trong giao diện hỏi đáp
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-11-30 21:17 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Cho phép chọn Gemini hoặc Ollama ngay trong giao diện hỏi đáp.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, `api/static/index.html`, `retrieval/ollama_client.py`, `tests/test_e2e.py`, `README.md`.
+- **Đã làm** — Codex hoàn thiện bộ chọn sau khi Antigravity trả lỗi 503. Gemini là mặc định khi tải trang. Giao diện giữ lịch sử riêng và hiện tên nhà cung cấp trên mỗi câu trả lời. Sửa xử lý phản hồi Qwen3 có phần suy luận đi kèm. Đã khởi động lại NoteStudy.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — 25 test offline, lint và kiểm tra JavaScript đạt. Đã xem bố cục trên trình duyệt, chọn Ollama và nhận câu trả lời tiếng Việt. Gemini nhận yêu cầu nhưng dịch vụ báo tạm gián đoạn sau nhiều lần thử. Xác nhận giao diện mở lại bộ chọn và chuyển về Ollama thành công.
+- **Vướng mắc** — Gemini gián đoạn ở lượt thử trực tiếp. Việc gửi đúng lựa chọn Gemini đã được kiểm tra bằng phản hồi mô phỏng.
+- **Bước tiếp theo** — Không còn trong phạm vi bộ chọn frontend.
+
+### P-20261130-02 — Chọn Gemini hoặc Ollama cho hỏi đáp
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-11-30 21:05 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Chọn Gemini hoặc Ollama cho từng yêu cầu hỏi đáp qua backend, dùng Gemini mặc định, dùng chung chỉ mục hiện có và tải Ollama về ổ H.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, `api/app.py`, `api/main.py`, `retrieval/ollama_client.py`, `graph/builder.py`, `prompts`, `README.md`.
+- **Đã làm** — Antigravity viết adapter, Codex rà soát xử lý lỗi và loại nội dung chat khỏi log lỗi. Bổ sung `chat_provider` cho `POST /ask`, mã trích dẫn ngắn ánh xạ về chunk thật và ví dụ viết lại câu hỏi nối tiếp. Tăng thời gian chờ Ollama mặc định lên 240 giây sau khi lần nạp GPU đầu tiên vượt ngưỡng cũ. Xác minh SHA-256 của gói Ollama v0.40.19, giải nén ở `H:\Ollama` và tải `qwen3:4b` vào `H:\Ollama\models`. Ollama chạy ở 127.0.0.1:11434 với tính năng cloud tắt.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — 25 test offline và lint đạt. Bản cuối chạy ở cổng 8001, web và cả hai nhà cung cấp trả HTTP 200 với câu chào mẫu. Ollama thật viết lại được câu hỏi nối tiếp và trích dẫn đúng trang 2 từ PDF tổng hợp dùng kho giả lập. Danh sách Supabase còn một tài liệu.
+- **Vướng mắc** — Không có. Lựa chọn nhà cung cấp ở backend và trang thử API. Giao diện chat dùng mặc định Gemini.
+- **Bước tiếp theo** — Không còn trong phạm vi backend và cài Ollama.
+
+### P-20261130-01 — Chia đoạn PDF thích ứng tự động
+
+- **Trạng thái và cập nhật lần cuối** — Hoàn tất · 2026-11-30 20:18 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Tự chọn giữa cắt cố định, đệ quy, theo cấu trúc và ngữ nghĩa khi tải PDF. Giữ trang nguồn và không thêm thao tác chọn kỹ thuật.
+- **Workspace và tệp liên quan** — `H:\NoteStudy`, `ingest/adaptive_chunker.py`, `ingest/service.py`, `sql/003_adaptive_chunking.sql`, `tests/test_adaptive_chunker.py`.
+- **Đã làm** — Nối bộ chia của Antigravity vào ingest, sửa phân vùng bảng nhiều dòng và giới hạn ngữ nghĩa không làm mất văn bản. Áp dụng migration 003 lên Supabase và khởi động lại web ở cổng 8001. Tải lại PDF cũ để cập nhật chỉ mục theo cùng mã tài liệu.
+- **Đang làm dở** — Không còn.
+- **Kiểm tra** — 25 test offline và lint đạt. PostgreSQL nhúng xác nhận quyền RPC, nâng cấp, ghi nguyên tử, chống trùng, rollback và hai nhánh truy xuất. PDF mẫu xử lý cục bộ giữ cả năm bước truyền tệp trong một đoạn ở trang 8. Web và danh sách tài liệu trả HTTP 200. RPC phiên bản chỉ mục đọc được tài liệu có sẵn.
+- **Vướng mắc** — Không có. PDF mẫu chỉ được kiểm tra cục bộ, bản ghi Supabase có sẵn được giữ ở phiên bản trước cho đến khi tải lại.
+- **Bước tiếp theo** — Không còn.
+
+## Prompt để tiếp tục trong phiên khác
+
+> Đọc `BLUEPRINT.md` và tiếp tục mục `<mã hoặc tiêu đề prompt>`. Đối chiếu mốc đã lưu với workspace hiện tại, làm từ **Bước tiếp theo** và cập nhật file sau mốc tiếp theo.
