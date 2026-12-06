@@ -516,3 +516,21 @@ async def test_english_query_is_fused_only_for_english_material(test_settings, m
     )
     await service.run(question="Có những trạng thái nào?")
     assert ("english-only" in spy.ids) is english_fused
+
+
+@pytest.mark.asyncio
+async def test_keyword_search_answers_when_the_embedding_service_fails(test_settings):
+    class QuotaExhausted(MockEmbeddingProvider):
+        async def embed_query(self, text):
+            raise ExternalServiceError("Gemini đã hết hạn mức hằng ngày.", log_message="Gemini daily quota exhausted")
+
+    chunk = RetrievedChunk(chunk_id="doc1:p3:c0", doc_id="doc1", filename="tailieu.pdf", page_number=3, chunk_index=0,
+                           content="Mỗi máy phát gói HELLO tới cổng UDP 9999.", score=1.0, source="keyword")
+    service = GraphService(
+        settings=test_settings, chat_provider=MockStructuredChatProvider(), embedder=QuotaExhausted(),
+        vector_retriever=MockVectorRetriever([chunk]), keyword_retriever=MockKeywordRetriever([chunk]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(),
+    )
+    result = await service.run(question="Gói HELLO gửi tới cổng nào?")
+    assert [source.page_number for source in result["sources"]] == [3]
+    assert result["claims"]

@@ -300,7 +300,13 @@ def build_notestudy_graph(
     async def vector_search(state: GraphState) -> dict[str, Any]:
         """Dense embedding search with shared metadata filters, one ranked list per search query."""
         filters = state["metadata_filter"]
-        embeddings = await asyncio.gather(*(embedder.embed_query(query) for query in search_queries(state)))
+        queries = search_queries(state)
+        try:
+            embeddings = await asyncio.gather(*(embedder.embed_query(query) for query in queries))
+        except ExternalServiceError as error:
+            # Keyword search still answers when the embedding service is down or out of quota.
+            logger.warning("vector_search_skipped reason=%s", error.log_message)
+            return {"vector_results": [[] for _ in queries]}
         results = await asyncio.gather(*(
             vector_retriever.search(query_embedding=embedding, filters=filters, top_k=settings.vector_top_k)
             for embedding in embeddings
