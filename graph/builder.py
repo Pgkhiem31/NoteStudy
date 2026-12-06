@@ -80,6 +80,19 @@ def _asks_overview(question: str) -> bool:
     return bool(_OVERVIEW_CUES.search(folded))
 
 
+def _is_vietnamese_text(text: str) -> bool:
+    """Accented Vietnamese letters are well over 8% of the letters in Vietnamese and near 0% in English."""
+    letters = [c for c in normalize("NFC", text.casefold()) if c.isalpha()]
+    accented = sum(1 for c in letters if c == "đ" or normalize("NFD", c) != c)
+    return bool(letters) and accented / len(letters) >= 0.08
+
+
+def _written_in_vietnamese(question: str) -> bool:
+    """True for accented Vietnamese that does not ask for an English reply; quoted English names stay a minority."""
+    folded = "".join(c for c in normalize("NFD", question.casefold()) if not combining(c)).replace("đ", "d")
+    return "tieng anh" not in folded and "english" not in folded and _is_vietnamese_text(question)
+
+
 def _answer_prompt(name: str, language: AnswerLanguage) -> str:
     return load_prompt(name).replace("{{answer_language}}", "English" if language == "en" else "Vietnamese")
 
@@ -146,9 +159,12 @@ def build_notestudy_graph(
             )
         else:
             history_xml = _format_history_xml(state.get("history"), max_turns=settings.max_history_turns)
+            # A notebook with documents is itself the selected material; without this, questions about the
+            # documented system ("Are messages encrypted?") were answered directly from general knowledge.
+            scope_selected = filters.has_active_filters() or bool(state.get("documents"))
             user_prompt = (
                 f"{history_xml}\n\n"
-                f"<scope_selected>{str(filters.has_active_filters()).lower()}</scope_selected>\n"
+                f"<scope_selected>{str(scope_selected).lower()}</scope_selected>\n"
                 f"<latest_user_question>\n{escape(question)}\n</latest_user_question>"
             )
             decision = await router_provider.complete_structured(
@@ -160,13 +176,20 @@ def build_notestudy_graph(
                 decision = decision.model_copy(
                     update={"retrieval_mode": "search", "reason": f"{decision.reason}; overview_overridden"}
                 )
+            # Small routers pick English when a Vietnamese question quotes English names, e.g. "Shatz (2026)".
+            if decision.answer_language == "en" and _written_in_vietnamese(question):
+                decision = decision.model_copy(update={"answer_language": "vi"})
         # Each topic of a multi-topic question gets its own search so one topic cannot crowd out the other.
-        sub_questions = [q.strip() for q in decision.sub_questions if q.strip()][:3] if decision.retrieval_mode == "search" else []
-        log_stage_event(logger, "route_query", route=decision.route, counts={"sub_questions": len(sub_questions)},
+        extra_queries, english_query = [], ""
+        if decision.retrieval_mode == "search":
+            extra_queries = [q.strip() for q in decision.sub_questions if q.strip()][:3]
+            english_query = decision.english_query.strip()
+        log_stage_event(logger, "route_query", route=decision.route,
+                        counts={"extra_queries": len(extra_queries), "english_query": int(bool(english_query))},
                         extra={"retrieval_mode": decision.retrieval_mode, "overview_overridden": overridden})
         return {
             "route": decision.route, "route_reason": decision.reason, "retrieval_mode": decision.retrieval_mode,
-            "answer_language": decision.answer_language, "sub_questions": sub_questions,
+            "answer_language": decision.answer_language, "extra_queries": extra_queries, "english_query": english_query,
         }
 
     def choose_route_branch(state: GraphState) -> Literal["rewrite_query", "generate_direct_answer"]:
@@ -271,7 +294,8 @@ def build_notestudy_graph(
 
     def search_queries(state: GraphState) -> list[str]:
         # A small rewriter can pull an old topic into a standalone question, so the original is searched too.
-        return list(dict.fromkeys([state["rewritten_question"], state["question"].strip(), *state.get("sub_questions", [])]))
+        return list(dict.fromkeys([state["rewritten_question"], state["question"].strip(), *state.get("extra_queries", []),
+                                   *([state["english_query"]] if state.get("english_query") else [])]))
 
     async def vector_search(state: GraphState) -> dict[str, Any]:
         """Dense embedding search with shared metadata filters, one ranked list per search query."""
@@ -298,6 +322,15 @@ def build_notestudy_graph(
         """Reciprocal Rank Fusion k=60 joining vector and keyword branches."""
         vector_results = state.get("vector_results") or []
         keyword_results = state.get("bm25_results") or []
+        queries = search_queries(state)
+        english = state.get("english_query")
+        if english in queries and len(vector_results) == len(keyword_results) == len(queries):
+            # The English rendering finds English material; on Vietnamese material it only crowds out good matches.
+            index = queries.index(english)
+            first_hits = [chunk.content for chunk in (vector_results[0][:5] + keyword_results[0][:5])]
+            if first_hits and sum(map(_is_vietnamese_text, first_hits)) * 2 > len(first_hits):
+                vector_results = vector_results[:index] + vector_results[index + 1:]
+                keyword_results = keyword_results[:index] + keyword_results[index + 1:]
 
         fused = fusion_strategy.fuse(
             vector_results=vector_results,
@@ -410,11 +443,19 @@ def build_notestudy_graph(
                 f"{marker}{_format_pdf_context_xml(citation_chunks)}\n\n"
                 f"<student_question>\n{escape(question)}\n</student_question>"
             )
-            payload = await chat_provider.complete_structured(
-                system_prompt=rag_system,
-                user_prompt=user_prompt,
-                schema=GroundedAnswerPayload,
-            )
+            try:
+                payload = await chat_provider.complete_structured(
+                    system_prompt=rag_system,
+                    user_prompt=user_prompt,
+                    schema=GroundedAnswerPayload,
+                )
+            except (ExternalServiceError, ValueError):
+                if not overview:
+                    raise
+                # One slow or malformed batch should not discard the ideas of the other batches.
+                log_stage_event(logger, "generate_grounded_answer", counts={"batch_chunks": len(batch)},
+                                status="overview_batch_failed")
+                continue
             if payload.insufficient_context:
                 continue
             for claim in payload.claims:

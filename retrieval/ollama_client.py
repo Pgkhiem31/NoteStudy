@@ -61,6 +61,8 @@ class OllamaChatClient:
         if format_schema is not None:
             payload["format"] = format_schema
             payload["options"]["temperature"] = 0
+            # Bounds a run-away repetition loop; the longest real answer is under 2,000 tokens.
+            payload["options"]["num_predict"] = 3072
 
         try:
             if self._http is None:

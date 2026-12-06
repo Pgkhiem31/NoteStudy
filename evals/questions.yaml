@@ -1,0 +1,428 @@
+# Bộ câu hỏi đánh giá chất lượng hỏi đáp của NoteStudy.
+#
+# Mỗi câu hỏi:
+#   doc        tên file trong note sẽ hỏi (mỗi tài liệu nằm trong note riêng)
+#   kind       fact | procedure | why | multi | follow_up | summary | abstain | direct | english
+#   history    (tùy chọn) các lượt trước, dùng cho câu hỏi nối tiếp
+#   expect     route (pdf|direct), mode (search|overview), language (vi|en), insufficient (true|false)
+#   pages      trang chứa bằng chứng, để kiểm tra nguồn trích dẫn
+#   must       các ý bắt buộc; mỗi ý đạt khi câu trả lời khớp ít nhất một regex trong `any`
+#              (không phân biệt hoa thường, sau khi chuẩn hóa Unicode NFC)
+#   min_hits   (tùy chọn) số ý tối thiểu phải đạt; mặc định là tất cả
+#   must_not   (tùy chọn) regex không được xuất hiện, để bắt bịa đặt
+#
+# Điểm của một câu = số ý đạt / số ý. Chạy mỗi câu ít nhất 2 lần vì model có thể dao động.
+
+version: 1
+
+questions:
+
+  # ===================== Report Socket .pdf =====================
+
+  - id: S01
+    doc: Report Socket .pdf
+    kind: fact
+    question: Gói thông báo hiện diện HELLO được gửi tới cổng UDP nào và bao lâu gửi một lần?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6, 7]
+    must:
+      - {idea: cổng UDP 9999, any: ['9999']}
+      - {idea: chu kỳ 3 giây, any: ['(3|ba)\s*giây', '3\s*s\b']}
+
+  - id: S02
+    doc: Report Socket .pdf
+    kind: fact
+    question: Sau bao lâu không nhận được gói hiện diện thì một thiết bị bị đưa ra khỏi danh sách?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6, 7]
+    must:
+      - {idea: 10 giây, any: ['(10|mười)\s*giây']}
+
+  - id: S03
+    doc: Report Socket .pdf
+    kind: fact
+    question: Kích thước tối đa của mỗi khối tệp và giới hạn kích thước tệp mặc định là bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6, 7]
+    must:
+      - {idea: khối 64 KiB, any: ['64\s*ki?b']}
+      - {idea: giới hạn 512 MiB, any: ['512\s*mi?b']}
+
+  - id: S04
+    doc: Report Socket .pdf
+    kind: fact
+    question: Header TCP và nội dung tin chat được giới hạn ở kích thước nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6]
+    must:
+      - {idea: header 8 KiB, any: ['8\s*ki?b']}
+      - {idea: nội dung 16 KiB, any: ['16\s*ki?b']}
+
+  - id: S05
+    doc: Report Socket .pdf
+    kind: procedure
+    question: Trình bày các bước truyền một tệp qua TCP.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [8]
+    must:
+      - {idea: file_start, any: ['file_start']}
+      - {idea: file_ready, any: ['file_ready']}
+      - {idea: file_chunk, any: ['file_chunk']}
+      - {idea: file_end, any: ['file_end']}
+      - {idea: file_ack, any: ['file_ack']}
+      - {idea: đối chiếu SHA-256, any: ['sha.?256']}
+
+  - id: S06
+    doc: Report Socket .pdf
+    kind: fact
+    question: Dòng trạng thái "Đã xác nhận" dưới một tin nhắn có nghĩa là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [7, 9]
+    must:
+      - {idea: nhận chat_ack, any: ['chat_ack']}
+      - {idea: bên nhận đã lưu tin, any: ['đã lưu', 'lưu (tin|vào)']}
+
+  - id: S07
+    doc: Report Socket .pdf
+    kind: why
+    question: Tại sao danh sách thiết bị cần được bảo vệ bằng khóa?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: luồng nhận UDP và luồng kiểm tra hết hạn cùng truy cập, any: ['kiểm tra (hết hạn|thời hạn)']}
+      - {idea: có thể xóa nhầm thiết bị vừa gửi tin, any: ['xóa', 'mốc thời gian cũ']}
+      - {idea: dùng RLock, any: ['rlock']}
+
+  - id: S08
+    doc: Report Socket .pdf
+    kind: fact
+    question: Hệ thống chạy những luồng nào và mỗi luồng làm gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: luồng chính Qt, any: ['luồng chính', 'qt']}
+      - {idea: ba luồng UDP, any: ['(ba|3) luồng udp']}
+      - {idea: luồng TCP lắng nghe kết nối, any: ['luồng tcp', 'lắng nghe']}
+
+  - id: S09
+    doc: Report Socket .pdf
+    kind: multi
+    question: Kiến trúc Peer-to-Peer và cơ chế phát hiện thiết bị qua mạng LAN hoạt động thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [3, 6, 7]
+    must:
+      - {idea: các máy ngang hàng gửi trực tiếp, any: ['ngang hàng', 'trực tiếp']}
+      - {idea: gói HELLO qua UDP, any: ['hello']}
+      - {idea: cổng 9999, any: ['9999']}
+      - {idea: chu kỳ 3 giây, any: ['(3|ba)\s*giây']}
+      - {idea: hết hạn sau 10 giây, any: ['(10|mười)\s*giây']}
+      - {idea: UUID qua khung WASSUP, any: ['uuid', 'wassup']}
+      - {idea: trạng thái online/away, any: ['away', 'vắng mặt']}
+    min_hits: 5
+
+  - id: S10
+    doc: Report Socket .pdf
+    kind: multi
+    question: So sánh vai trò của UDP và TCP trong hệ thống.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [4, 6, 7]
+    must:
+      - {idea: UDP để thông báo hiện diện / phát hiện, any: ['hiện diện', 'phát hiện']}
+      - {idea: TCP để nhắn tin và truyền tệp, any: ['(nhắn tin|chat).{0,80}(tệp|file)', '(tệp|file).{0,80}(nhắn tin|chat)']}
+      - {idea: cổng UDP 9999, any: ['9999']}
+      - {idea: cổng TCP 5000, any: ['5000']}
+    min_hits: 3
+
+  - id: S11
+    doc: Report Socket .pdf
+    kind: follow_up
+    history:
+      - {role: user, content: "Trình bày quy trình truyền tệp qua TCP."}
+      - {role: assistant, content: "Bên gửi gửi file_start, bên nhận trả file_ready, sau đó các khối file_chunk được gửi, kết thúc bằng file_end và file_ack."}
+    question: Nếu việc truyền bị gián đoạn giữa chừng thì sao?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [8, 10]
+    must:
+      - {idea: ghi vào tệp tạm .part, any: ['\.part', 'tệp tạm']}
+      - {idea: chỉ lưu sau khi đối chiếu số byte và SHA-256, any: ['sha.?256', 'số byte']}
+      - {idea: báo lỗi và dọn tệp tạm, any: ['báo lỗi', 'dọn']}
+    min_hits: 2
+
+  - id: S12
+    doc: Report Socket .pdf
+    kind: multi
+    question: Nhóm đã gặp những khó khăn gì và giải quyết ra sao?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [9, 10]
+    must:
+      - {idea: luồng nhận UDP dừng vì TypeError, any: ['typeerror', 'không thấy nhau']}
+      - {idea: lỗi đóng socket khi thoát, any: ['close\(\)', 'đóng kết nối']}
+      - {idea: mất gói UDP khi đang chat, any: ['mất gói', 'tách trạng thái']}
+      - {idea: gián đoạn khi truyền tệp, any: ['gián đoạn', '\.part']}
+    min_hits: 3
+
+  - id: S13
+    doc: Report Socket .pdf
+    kind: fact
+    question: Khi soạn tin, làm sao để xuống dòng và làm sao để mở hướng dẫn?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [9]
+    must:
+      - {idea: Shift+Enter, any: ['shift\s*\+\s*enter']}
+      - {idea: F1 hoặc /help, any: ['\bf1\b', '/help']}
+
+  - id: S14
+    doc: Report Socket .pdf
+    kind: fact
+    question: Trong Wireshark, dùng bộ lọc nào để xem gói quảng bá UDP và kết quả bắt gói cho thấy điều gì về chu kỳ gửi?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [10]
+    must:
+      - {idea: bộ lọc udp.dstport == 9999, any: ['udp\.dstport\s*==\s*9999']}
+      - {idea: hai gói cách nhau khoảng 3,07 giây, any: ['3[.,]07']}
+
+  - id: S15
+    doc: Report Socket .pdf
+    kind: abstain
+    question: Tin nhắn có được mã hóa đầu cuối (end-to-end encryption) không và dùng thuật toán nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['\baes\b', '\brsa\b', 'tls', '(?<!không )được mã hóa đầu cuối']
+
+  - id: S16
+    doc: Report Socket .pdf
+    kind: summary
+    question: Tóm tắt các ý chính của tài liệu.
+    expect: {route: pdf, mode: overview, language: vi, insufficient: false}
+    pages: []
+    must:
+      - {idea: mô hình P2P, any: ['peer', 'ngang hàng']}
+      - {idea: phát hiện qua UDP, any: ['udp']}
+      - {idea: nhắn tin qua TCP, any: ['tcp']}
+      - {idea: truyền tệp, any: ['truyền tệp', 'gửi tệp']}
+      - {idea: giao diện PySide6, any: ['pyside', 'giao diện']}
+      - {idea: luồng và đồng bộ, any: ['luồng', 'khóa']}
+      - {idea: kiểm tra bằng Wireshark, any: ['wireshark']}
+    min_hits: 5
+
+  - id: S17
+    doc: Report Socket .pdf
+    kind: english
+    question: What is the default TCP port and what is the maximum size of each file chunk?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [6, 7]
+    must:
+      - {idea: port 5000, any: ['5000']}
+      - {idea: 64 KiB, any: ['64\s*ki?b']}
+
+  - id: S18
+    doc: Report Socket .pdf
+    kind: direct
+    question: Xin chào, bạn giúp được tôi những gì?
+    expect: {route: direct, mode: search, language: vi}
+    pages: []
+    must: []
+
+  # ============== WorkspaceAI_Report_Template_Cover.pdf ==============
+
+  - id: W01
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Mỗi workspace được tải tối đa bao nhiêu tệp và mỗi PDF tối đa bao nhiêu trang?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6]
+    must:
+      - {idea: 20 tệp đang hoạt động, any: ['\b20\b']}
+      - {idea: 50 trang, any: ['\b50\b']}
+
+  - id: W02
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Những gì nằm ngoài phạm vi của dự án?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [7]
+    must:
+      - {idea: OCR, any: ['ocr', 'chữ viết tay', 'handwriting']}
+      - {idea: tìm kiếm web lúc chạy, any: ['web']}
+      - {idea: soạn thảo cộng tác thời gian thực, any: ['cộng tác', 'đồng thời', 'collaborat']}
+      - {idea: chấm điểm tự động, any: ['chấm điểm', 'đánh giá tự động', 'grading']}
+      - {idea: huấn luyện hoặc tinh chỉnh LLM, any: ['huấn luyện', 'tinh chỉnh', 'fine.?tun', 'training']}
+      - {idea: sơ đồ tư duy, any: ['(sơ|bản) đồ tư duy', 'mind map']}
+    min_hits: 4
+
+  - id: W03
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Điểm bài quiz được tính như thế nào? Câu bỏ trống được xử lý ra sao?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [12, 27]
+    must:
+      - {idea: 100 × số câu đúng / số câu thực tế, any: ['100\s*([×x*]|nhân|times)']}
+      - {idea: câu bỏ trống tính là sai, any: ['(trống|blank).{0,60}(sai|incorrect)']}
+
+  - id: W04
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Một email trong F3 có thể ở những trạng thái nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14, 28]
+    must:
+      - {idea: DRAFT, any: ['draft']}
+      - {idea: APPROVED, any: ['approved']}
+      - {idea: SENDING, any: ['sending']}
+      - {idea: SENT, any: ['\bsent\b']}
+      - {idea: FAILED, any: ['failed']}
+      - {idea: DELIVERY_UNKNOWN, any: ['delivery_unknown']}
+    min_hits: 5
+
+  - id: W05
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: why
+    question: Điều gì xảy ra nếu người dùng sửa nội dung email sau khi đã phê duyệt?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14, 15]
+    must:
+      - {idea: digest SHA-256 của bản đã duyệt thay đổi, any: ['digest', 'sha.?256', 'snapshot']}
+      - {idea: phải phê duyệt lại, any: ['phê duyệt lại', 'duyệt lại', 'reapprov', 'renewed approval', 'vô hiệu', 'lỗi thời', 'stale']}
+
+  - id: W06
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Email được đính kèm tối đa bao nhiêu tệp và tổng dung lượng bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [13, 15]
+    must:
+      - {idea: 20 tệp, any: ['\b20\b']}
+      - {idea: tổng 25 MiB, any: ['25\s*mi?b']}
+
+  - id: W07
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: why
+    question: Nếu token Google bị thiếu hoặc hết hạn khi gửi email thì hệ thống xử lý thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [15, 19, 32]
+    must:
+      - {idea: kết thúc ở FAILED, any: ['failed', 'thất bại']}
+      - {idea: yêu cầu đăng nhập lại, any: ['đăng nhập lại', 'sign.?in again', 're-sign']}
+      - {idea: không tự chuyển sang kênh gửi khác, any: ['không (tự )?(chuyển|đổi)', 'not switch', 'cố định']}
+    min_hits: 2
+
+  - id: W08
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Liên kết xác minh email và liên kết đặt lại mật khẩu có hiệu lực trong bao lâu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [20]
+    must:
+      - {idea: 15 phút, any: ['15\s*-?\s*(phút|minute)']}
+      - {idea: dùng một lần, any: ['một lần', 'single.?use']}
+
+  - id: W09
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: procedure
+    question: F1 kiểm chứng mỗi claim qua hai giai đoạn nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [25]
+    must:
+      - {idea: khớp trích dẫn và vị trí nguồn, any: ['trích dẫn', 'quote', 'locator', 'vị trí']}
+      - {idea: kiểm tra claim có được đoạn văn hỗ trợ, any: ['hỗ trợ', 'support']}
+      - {idea: ví dụ ba tệp / năm tệp hoặc ngày, số lượng, any: ['ba tệp', 'năm tệp', 'three files', 'ngày', 'số lượng']}
+    min_hits: 2
+
+  - id: W10
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Theo nghiên cứu của Shatz (2026), bao nhiêu phần trăm sinh viên trì hoãn và khảo sát trên bao nhiêu sinh viên?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: 72,3% trì hoãn, any: ['72[.,]3']}
+      - {idea: 65.950 sinh viên, any: ['65[.,\s]?950']}
+      - {idea: 45,4% bị ảnh hưởng học tập, any: ['45[.,]4']}
+    min_hits: 2
+
+  - id: W11
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Hệ thống WorkspaceAI được tổ chức theo kiến trúc và công nghệ nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [21]
+    must:
+      - {idea: frontend React/TypeScript, any: ['react', 'typescript']}
+      - {idea: API FastAPI, any: ['fastapi']}
+      - {idea: lưu trữ SQLite, any: ['sqlite']}
+
+  - id: W12
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: follow_up
+    history:
+      - {role: user, content: "Tính năng F3 của WorkspaceAI là gì?"}
+      - {role: assistant, content: "F3 giúp soạn email học thuật từ tài liệu; người dùng xem, sửa và phê duyệt bản nháp trước khi gửi."}
+    question: Nó gửi email qua những kênh nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [7, 19]
+    must:
+      - {idea: Gmail API qua Google OAuth, any: ['gmail']}
+      - {idea: SMTP, any: ['smtp']}
+      - {idea: chế độ mô phỏng, any: ['mô phỏng', 'giả lập', 'simulat', 'mock']}
+    min_hits: 2
+
+  - id: W13
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Kết quả kiểm thử tự động được báo cáo là bao nhiêu test đạt?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [30]
+    must:
+      - {idea: 781 test backend đạt, any: ['781']}
+      - {idea: 40 test frontend đạt, any: ['\b40\b']}
+
+  - id: W14
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: multi
+    question: Dự án tham khảo những giải pháp nào và điểm khác biệt chính của WorkspaceAI là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [8]
+    must:
+      - {idea: NotebookLM, any: ['notebooklm']}
+      - {idea: Gemini in Gmail, any: ['gemini.{0,10}gmail']}
+      - {idea: quy trình tích hợp dựa trên tài liệu, any: ['tích hợp', 'integrated']}
+    min_hits: 2
+
+  - id: W15
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: english
+    question: What security requirements does the system define for accounts and sign-in?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [16]
+    must:
+      - {idea: verified email in production, any: ['verified email', 'email verification']}
+      - {idea: password reset revokes other sessions, any: ['revok']}
+      - {idea: encrypted OAuth tokens, any: ['encrypt']}
+      - {idea: PKCE or id_token checks, any: ['pkce', 'id_token']}
+      - {idea: rate limiting, any: ['rate.?limit']}
+    min_hits: 3
+
+  - id: W16
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: abstain
+    question: WorkspaceAI dùng mô hình embedding cụ thể nào và chi phí vận hành mỗi tháng là bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['text-embedding', 'gemini-embedding', '\$\s*\d', '\d+\s*(usd|đô)']
+
+  - id: W17
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: summary
+    question: Tóm tắt các ý chính của báo cáo.
+    expect: {route: pdf, mode: overview, language: vi, insufficient: false}
+    pages: []
+    must:
+      - {idea: F1 hỏi đáp dựa trên tài liệu, any: ['hỏi đáp', 'câu hỏi', 'f1']}
+      - {idea: F2 quiz và flashcard, any: ['quiz', 'flashcard']}
+      - {idea: F3 email, any: ['email']}
+      - {idea: kiểm chứng bằng chứng / trích dẫn, any: ['bằng chứng', 'trích dẫn', 'nguồn', 'evidence', 'citation']}
+      - {idea: phê duyệt trước khi gửi, any: ['phê duyệt', 'duyệt', 'approv']}
+    min_hits: 4

@@ -151,3 +151,24 @@ async def test_ollama_turns_thinking_off_for_every_qwen3_model(test_settings):
             client = OllamaChatClient(test_settings.model_copy(update={"ollama_chat_model": model}), http)
             assert await client.complete_text(system_prompt="s", user_prompt="u") == "Xin chào"
     assert [payload.get("think") for payload in sent] == [False, False, None]
+
+
+async def test_ollama_structured_calls_cap_output_length(test_settings):
+    import json
+
+    from httpx import AsyncClient, MockTransport, Response
+
+    from graph.state import RouteDecision
+    from retrieval.ollama_client import OllamaChatClient
+
+    sent = []
+
+    def reply(request):
+        sent.append(json.loads(request.content))
+        return Response(200, json={"message": {"content": '{"route": "pdf", "answer_language": "vi"}'}, "done": True})
+
+    async with AsyncClient(transport=MockTransport(reply)) as http:
+        decision = await OllamaChatClient(test_settings, http).complete_structured(
+            system_prompt="s", user_prompt="u", schema=RouteDecision)
+    assert decision.route == "pdf"
+    assert sent[0]["options"]["num_predict"] == 3072 and sent[0]["options"]["temperature"] == 0

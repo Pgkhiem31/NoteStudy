@@ -4,12 +4,49 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261206-07 — Sửa các lỗi chất lượng từ bộ đánh giá
+
+- **Trạng thái và cập nhật lần cuối** — Xong · 2026-12-06 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Người dùng giao tự lên kế hoạch, sửa theo thứ tự đề xuất, tránh xung đột giữa các lần sửa. Thứ tự: (a) chờ đo bge xong (không sửa `prompts/` khi đang đo vì prompt đọc lại mỗi lần gọi) → kết luận bge; (b) lỗi 5 (khẳng định không có căn cứ, S15 Ollama); (c) lỗi 2 (câu hỏi Việt không tìm đoạn Anh, W04); (d) lỗi 3 (trả lời sai ngôn ngữ, W10); (e) lỗi 4 (bỏ sót ý: W08, W13, S10, S14); (f) lỗi 6 (tóm tắt Ollama quá 240 s, W17); (g) đo lại cả bộ, so với `baseline`; (h) commit (không push).
+- **Quy tắc tránh xung đột** — Mỗi lần chỉ sửa một lỗi; đo câu liên quan + câu đã đạt cùng loại trước khi sang lỗi sau; không chạy hai lần đo cùng lúc khi một lần đang dùng để so sánh.
+- **Đã làm**
+  - (a) bge cả bộ (`H:/NoteStudy_diag/eval_bge_rescored.jsonl`): Gemini 64/70 (= baseline; W08 +, S10 −), Ollama 47/69 (baseline 52; S05, W16, W05 −), chậm hơn 0,6–1,5 s, W04 vẫn trượt → KHÔNG bật bge.
+  - (b) Lỗi 5: `prompts/rag_answer.md` quy tắc 8 mới "Silence is not evidence" + ví dụ mã hóa đầu cuối (bản không có ví dụ: Ollama vẫn bịa 2/2). Đo `eval_fix5c.jsonl` (10 câu × 2 lượt): Gemini 20/20; Ollama 16/20, S15 + W16 từ chối đúng 4/4; W05, W13 trượt vì bỏ sót ý/ngôn ngữ như baseline (lỗi 3, 4).
+  - (c) chuẩn bị: `RouteDecision.english_query`, state `extra_queries` (câu con + bản tiếng Anh, mỗi truy vấn tìm riêng); test cập nhật; `pytest -q` 70 passed. Nguyên nhân W04: đoạn p14:c8 (DRAFT, APPROVED…) không vào top 12 với câu hỏi Việt, hạng 5 với câu Anh.
+  - Phát hiện mới (lỗi 7): bộ chia đoạn coi văn bản căn đều (nhiều khoảng trắng) là bảng → chèn " | " giữa các từ (nhiều đoạn WorkspaceAI). Cần sửa `_COLUMNS`/`_is_table_row` và tải lại tài liệu.
+  - (c) Lỗi 2: `prompts/router.md` thêm `english_query`. Router Ollama tạo bản Anh đúng. Thứ hạng: W04 đoạn p14:c8 từ ngoài top 12 → hạng 7 (trong top 8); S05 đoạn bước truyền tệp hạng 4 → 2. Ollama vẫn trượt W04 (chọn trạng thái kết quả gửi ở trang 19, câu hỏi có hai cách hiểu) và S05 (đủ 5 bước nhưng không ghi tên frame — lỗi 4). Gemini chưa đo được: hết hạn mức ngày của Google (429 daily) trong `eval_fix2.jsonl`.
+  - (d) Lỗi 3: `generate_grounded_answer` nhắc ngôn ngữ sau câu hỏi (W13 hết trả lời tiếng Anh); `route_query` ép `vi` khi câu hỏi có dấu tiếng Việt và không xin tiếng Anh (`_written_in_vietnamese`, W10 do router chọn `en` vì "Shatz (2026)"); test 4 trường hợp; `pytest -q` 74 passed. Đo Ollama `eval_fix3b.jsonl`: W10 2/2, W15/S17 tiếng Anh 4/4, S18 2/2.
+- **Vướng mắc (đã qua)** — Hạn mức ngày Gemini hết lúc ~14:40 do các lần đo, làm mới lúc 15:00.
+  - (e) Lỗi 4: `prompts/rag_answer.md` quy tắc 7 "Answer every part… copy numbers exactly…". Đo Ollama `eval_fix4.jsonl`: S14 đạt (giữ 3,07); S05, S10, W08, W13 vẫn thiếu ý — giới hạn model 4B; câu đã đạt không tụt.
+  - (f) Lỗi 6: nguyên nhân Ollama không giới hạn `num_predict` (một lần gọi lặp chữ >240 s; lần thường mỗi gọi ≤14 s, cả câu ~80 s). `ollama_client.py` `num_predict=3072` cho lời gọi JSON; `generate_grounded_answer` bỏ qua lô tóm tắt lỗi thay vì hỏng cả câu. Test `test_ollama_structured_calls_cap_output_length`, `test_overview_keeps_other_batches_when_one_batch_fails` (thất bại khi bỏ sửa); `pytest -q` 76 passed. Đo W17, S16 × 3: 6/6, trung vị 78 s (S16 baseline ~40 s — câu trả lời dài hơn do quy tắc 7).
+  - (g) Đo cả bộ lần 1 (`eval_after_rescored.jsonl`, cùng mẫu chấm với `eval_baseline_rescored.jsonl`): Gemini 66/70 (baseline 64), Ollama 55/70 (baseline 52) nhưng có câu tụt. Mở rộng mẫu W02, W05 (câu trả lời đúng diễn đạt khác).
+  - Gỡ tụt: (1) lời nhắc ngôn ngữ cuối prompt làm Ollama bịa S15 và tóm tắt lệch W17 — thử bỏ: S15 3/3, W17 3/3 → đã gỡ; lỗi 3 chỉ còn sửa ở router (`_written_in_vietnamese`). (2) Quy tắc 7 chỉ áp dụng ngoài tóm tắt. (3) `english_query` đẩy p7:c4, p6:c3 khỏi top 8 của S10 (tài liệu Việt) → chỉ gộp kết quả truy vấn tiếng Anh khi đa số đoạn tìm được bằng câu gốc không phải tiếng Việt (`_is_vietnamese_text` trong `fuse_candidates`); test `test_english_query_is_fused_only_for_english_material` (thất bại khi bỏ điều kiện); `pytest -q` 78 passed. Gemini S10 2/2 lại đạt; W04 còn trượt — Gemini dịch "statuses" không khớp "states", đoạn p14:c8 nhiễu " | " (lỗi 7).
+- **Kết quả cuối** (so cùng lượt với `eval_baseline_rescored.jsonl`):
+  - Ollama 2 lượt (`H:/NoteStudy_diag/eval_final.jsonl`): 63/70 (baseline 52), ý 90% (82%); không câu nào tụt. Đạt thêm: S10, S14, S15, S17, W05, W10, W17. Còn trượt: W04 (lỗi 7), W08, W13 (bỏ sót ý, W13 lẫn tiếng Anh), S10 lượt 2.
+  - Gemini 1 lượt (`eval_final_gemini.jsonl`): 33/35 (baseline cùng lượt 32). Đạt thêm S15, W08. Tụt S12 (đo lại 0/2): đoạn p10:c0 vẫn hạng 7 trong ngữ cảnh nhưng Gemini chọn kể vấn đề đồng bộ trang 5 — chưa sửa. W04 còn trượt.
+- **Trạng thái** — Xong (a)–(g); (h) commit.
+- **Còn lại** — Lỗi 7 (nhiễu " | " khi chia đoạn văn bản căn đều; cần sửa chunker + tải lại tài liệu) — có thể giúp W04, W13; S12 Gemini; bỏ sót ý của model 4B (W08, W13, S05 tên frame); Ollama tóm tắt ~80 s.
+
 ### P-20261206-06 — Đưa NoteStudy lên GitHub
 
 - **Trạng thái và cập nhật lần cuối** — Xong · 2026-12-06 (UTC+7).
 - **Yêu cầu và tiêu chí bàn giao** — Đẩy mã nguồn hiện tại lên `Pgkhiem31/NoteStudy`, đối chiếu commit trên GitHub với commit cục bộ.
 - **Đã làm** — Khởi tạo Git cục bộ với nhánh `main`, cấu hình `origin` và đẩy commit đầu tiên `593c764`. Giữ `.env`, dữ liệu ứng dụng và tệp công cụ cục bộ ngoài repo.
 - **Kiểm tra** — Commit dự án trên `origin/main` khớp với `HEAD` sau khi đẩy. `npm run build` đạt, `pytest -q` đạt 64 bài. `git diff --cached --check` báo bốn dòng trống cuối tệp đã có sẵn trong mã nguồn.
+
+### P-20261206-06 — Bộ câu hỏi đánh giá chất lượng hỏi đáp
+
+- **Trạng thái và cập nhật lần cuối** — Xong · 2026-12-06 (UTC+7).
+- **Yêu cầu và tiêu chí bàn giao** — Soạn bộ câu hỏi kiểm thử cho `Report Socket .pdf` và `WorkspaceAI_Report_Template_Cover.pdf`: mỗi câu có ý bắt buộc (regex), trang nguồn, kỳ vọng route/overview/từ chối; mọi ý bắt buộc phải khớp văn bản tài liệu. Người dùng duyệt trước khi dùng để đo.
+- **Đã làm** — Xuất văn bản hai tài liệu từ Supabase: `H:/NoteStudy_diag/chunks.txt`, `chunks_workspace.txt` (`dump_chunks.py <out> [note_id]`). Viết `evals/questions.yaml`: 35 câu (S01–S18 Report Socket, W01–W17 WorkspaceAI), 104 ý bắt buộc; loại: fact 17, procedure 2, why 3, multi 4, follow_up 2, abstain 2, summary 2, english 2, direct 1. Không đưa tên thành viên nhóm vào câu hỏi.
+- **Kiểm tra** — `H:/NoteStudy_diag/check_questions.py`: mọi ý khớp văn bản tài liệu và đúng trang ghi trong `pages`; `must_not` không xuất hiện trong tài liệu; 0 lỗi.
+- **Duyệt** — Người dùng đã duyệt bộ câu hỏi (2026-12-06).
+- **Bộ chạy** — `evals/run_eval.py` (`python -m evals.run_eval --dump <note.json>... --provider ollama --provider gemini --runs 2 --out <jsonl> --label X [--only S01,W03]`): graph thật trên dump chunk (BM25 python như AccountIndex), chấm route, mode, ngôn ngữ, ý bắt buộc, bịa đặt, từ chối, trang trích dẫn. Test `tests/test_eval_scoring.py`; `pytest -q` 68 passed. Chạy thử 3 câu Gemini: 2/3 đạt (W08 thiếu "dùng một lần", lỗi thật).
+- **Mốc `baseline`** (chỉ mục hiện tại adaptive-v1, top 8, NoOp reranker; `H:/NoteStudy_diag/eval_baseline_rescored.jsonl`): Gemini 64/70 lượt đạt, ý 92%; Ollama 52/69, ý 81%, 1 lỗi hết thời gian (W17 tóm tắt 155 đoạn, 268 s). Đã nới mẫu cho 4 câu trả lời đúng bị chấm sai (W03, W05 "vô hiệu", S15 must_not "không được mã hóa"), chấm lại bằng `H:/NoteStudy_diag/rescore.py`.
+- **Lỗi thật xếp theo mức độ** — (1) Router đưa câu hỏi về tài liệu sang `direct` rồi bịa: S15 Gemini (AES/TLS), S17 Ollama (câu tiếng Anh). (2) Không tìm được đoạn tiếng Anh từ câu hỏi tiếng Việt: W04 trạng thái email (cả hai model). (3) Ollama trả lời tiếng Anh cho câu hỏi tiếng Việt khi nguồn tiếng Anh (W10). (4) Bỏ sót ý dù có ngữ cảnh: W08, W13, S10, S14. (5) S15 Ollama khẳng định điều tài liệu không nói. (6) Tóm tắt tài liệu lớn bằng Ollama có lúc quá 240 s.
+- **Sửa lỗi (1)** — `graph/builder.py` `route_query`: `<scope_selected>` là true khi note có tài liệu (`state["documents"]`), không chỉ khi lọc một file; test `test_router_treats_notebook_documents_as_selected_scope`; `pytest -q` 70 passed. Đo S15, S17, S18, W16 × 3 lượt (`H:/NoteStudy_diag/eval_fix1.jsonl`): Gemini 12/12 (S15 từ chối đúng, không còn AES/TLS); Ollama 9/12 — S17 tra tài liệu, trả 5000 và 64 KiB; S18 vẫn `direct`. Còn S15 Ollama: route đúng `pdf` nhưng khẳng định "không được mã hóa đầu cuối" (lỗi 5, bước kiểm chứng).
+- **Đang chạy** — Đo cả bộ với bge (`H:/NoteStudy_diag/eval_bge.jsonl`), bắt đầu trước khi sửa lỗi (1) nên so với `baseline`.
+- **Bước tiếp theo** — Đo lại cả bộ sau sửa lỗi (1) để chắc không câu nào tệ đi; chọn lỗi tiếp theo.
 
 ### P-20261206-05 — Reranker cục bộ bge-reranker-v2-m3
 

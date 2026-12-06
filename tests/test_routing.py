@@ -378,13 +378,15 @@ def test_history_keeps_questions_and_shortens_long_answers():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("question", "mode", "expected"), [
-    ("Kiến trúc và phát hiện?", "search", ["Kiến trúc và phát hiện?", "Kiến trúc là gì?", "Phát hiện thế nào?"]),
+    ("Kiến trúc và phát hiện?", "search",
+     ["Kiến trúc và phát hiện?", "Kiến trúc là gì?", "Phát hiện thế nào?", "Architecture and discovery?"]),
     ("Tóm tắt kiến trúc và phát hiện", "overview", ["Tóm tắt kiến trúc và phát hiện"]),
 ])
-async def test_each_router_sub_question_gets_its_own_search(test_settings, question, mode, expected):
+async def test_each_router_sub_question_and_english_query_gets_its_own_search(test_settings, question, mode, expected):
     chat = MockStructuredChatProvider()
     chat.route_response = RouteDecision(route="pdf", answer_language="vi", retrieval_mode=mode,
-                                        sub_questions=["Kiến trúc là gì?", " ", "Phát hiện thế nào?"])
+                                        sub_questions=["Kiến trúc là gì?", " ", "Phát hiện thế nào?"],
+                                        english_query=" Architecture and discovery? ")
     chunk = RetrievedChunk(chunk_id="c1", doc_id="doc1", filename="tailieu.pdf", page_number=1, chunk_index=0,
                            content="Nội dung.", score=0.9, source="vector")
     keyword = MockKeywordRetriever([chunk])
@@ -404,3 +406,113 @@ async def test_each_router_sub_question_gets_its_own_search(test_settings, quest
     await service.run(question=question)
     # An overview keeps no sub-questions; without a corpus reader it falls back to one plain search here.
     assert queries == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("with_documents", "expected"), [(True, "true"), (False, "false")])
+async def test_router_treats_notebook_documents_as_selected_scope(test_settings, with_documents, expected):
+    from ingest.models import DocumentMetadata
+
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="direct", answer_language="vi")
+    prompts = []
+    route = chat.complete_structured
+
+    async def record(**kwargs):
+        if kwargs["schema"] is RouteDecision:
+            prompts.append(kwargs["user_prompt"])
+        return await route(**kwargs)
+
+    chat.complete_structured = record
+    service = GraphService(
+        settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(),
+    )
+    documents = [DocumentMetadata(doc_id="d1", filename="tailieu.pdf", title="Tài liệu", page_count=1,
+                                  chunk_count=1, uploaded_at="2026-12-06T00:00:00Z")] if with_documents else None
+    await service.run(question="Tin nhắn có được mã hóa không?", documents=documents)
+    assert f"<scope_selected>{expected}</scope_selected>" in prompts[0]
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Theo nghiên cứu của Shatz (2026), bao nhiêu phần trăm sinh viên trì hoãn?", True),
+    ("Trả lời bằng tiếng Anh: Shatz (2026) khảo sát bao nhiêu sinh viên?", False),
+    ("What is the default TCP port?", False),
+    ("Explain the WASSUP frame in Report Socket.pdf", False),
+])
+def test_vietnamese_questions_keep_a_vietnamese_answer(question, expected):
+    from graph.builder import _written_in_vietnamese
+
+    assert _written_in_vietnamese(question) is expected
+
+
+@pytest.mark.asyncio
+async def test_overview_keeps_other_batches_when_one_batch_fails(test_settings):
+    from config.errors import ExternalServiceError
+    from graph.state import GroundedAnswerPayload
+    from retrieval.models import PersistedBM25Chunk
+
+    rows = [PersistedBM25Chunk(chunk_id=f"c{i}", doc_id="doc1", filename="tailieu.pdf", page_number=i + 1,
+                               chunk_index=0, content=f"Ý {i}. " + "x" * 5_000, term_freqs={"y": 1}, doc_len=1)
+            for i in range(2)]
+
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+            return rows[offset:offset + limit]
+
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language="vi", retrieval_mode="overview")
+    batch_calls = []
+    complete = chat.complete_structured
+
+    async def flaky(**kwargs):
+        if kwargs["schema"] is not GroundedAnswerPayload:
+            return await complete(**kwargs)
+        if "<untrusted_ideas>" in kwargs["user_prompt"]:  # the merge step after several batches
+            return GroundedAnswerPayload(claims=[ClaimItem(text="Ý từ lô hai.", chunk_ids=["I1"])])
+        batch_calls.append(1)
+        if len(batch_calls) == 1:
+            raise ExternalServiceError("timeout")
+        return GroundedAnswerPayload(claims=[ClaimItem(text="Ý từ lô hai.", chunk_ids=["C1"])])
+
+    chat.complete_structured = flaky
+    service = GraphService(
+        settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus(),
+    )
+    res = await service.run(question="Tóm tắt tài liệu")
+    assert len(batch_calls) == 2
+    assert [claim.text for claim in res["claims"]] == ["Ý từ lô hai."]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("material", "english_fused"), [
+    ("Mỗi máy phát gói HELLO tới cổng UDP 9999 sau mỗi ba giây.", False),
+    ("Each email moves through DRAFT, APPROVED, SENDING and SENT states.", True),
+])
+async def test_english_query_is_fused_only_for_english_material(test_settings, material, english_fused):
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language="vi", english_query="Which states exist?")
+    main = RetrievedChunk(chunk_id="main", doc_id="doc1", filename="tailieu.pdf", page_number=1, chunk_index=0,
+                          content=material, score=0.9, source="keyword")
+    english_only = main.model_copy(update={"chunk_id": "english-only", "content": "Only the English query finds this."})
+
+    class Keyword:
+        async def search(self, *, query_text, filters, top_k):
+            return [english_only] if query_text == "Which states exist?" else [main]
+
+    class Spy(ReciprocalRankFusion):
+        def fuse(self, *, vector_results, keyword_results, max_results=20):
+            self.ids = {chunk.chunk_id for results in keyword_results for chunk in results}
+            return super().fuse(vector_results=vector_results, keyword_results=keyword_results, max_results=max_results)
+
+    spy = Spy()
+    service = GraphService(
+        settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([main]), keyword_retriever=Keyword(),
+        fusion_strategy=spy, reranker=MockReranker(),
+    )
+    await service.run(question="Có những trạng thái nào?")
+    assert ("english-only" in spy.ids) is english_fused

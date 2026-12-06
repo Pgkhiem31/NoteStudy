@@ -13,7 +13,7 @@ NoteStudy hỗ trợ đọc và hỏi đáp tài liệu PDF, Word (.docx) và Po
 - **Mô hình ngôn ngữ**:
   - `gemini-3.8-flash`: Định tuyến, viết lại câu hỏi, trả lời trực tiếp và tạo câu trả lời có trích dẫn.
   - `gemini-embedding-001`: Vector 1536 chiều, tối ưu riêng cho văn bản tài liệu và truy vấn.
-  - Câu hỏi tra cứu tìm bằng câu hỏi gốc, câu đã viết lại và từng ý con khi câu hỏi có nhiều chủ đề, gộp kết quả bằng RRF, bỏ các đoạn chỉ có tiêu đề (như mục lục) rồi dùng tối đa `RERANK_TOP_N` đoạn (mặc định 8). Câu hỏi tổng hợp ý chính đọc các đoạn đã lập chỉ mục trong NoteStudy theo từng lô. Nếu một lượt chỉ xử lý được một phần, câu trả lời sẽ ghi rõ giới hạn.
+  - Câu hỏi tra cứu tìm bằng câu hỏi gốc, câu đã viết lại, từng ý con khi câu hỏi có nhiều chủ đề và bản dịch tiếng Anh của câu hỏi (để khớp tài liệu tiếng Anh), gộp kết quả bằng RRF, bỏ các đoạn chỉ có tiêu đề (như mục lục) rồi dùng tối đa `RERANK_TOP_N` đoạn (mặc định 8). Câu hỏi tổng hợp ý chính đọc các đoạn đã lập chỉ mục trong NoteStudy theo từng lô. Nếu một lượt chỉ xử lý được một phần, câu trả lời sẽ ghi rõ giới hạn.
 - **Cơ sở dữ liệu & Tìm kiếm**: Supabase PostgreSQL + `pgvector` HNSW cosine + Persisted BM25 term tables (chấm điểm chính xác theo công thức Okapi BM25).
 - **Giao diện web**: Tải tài liệu, đặt câu hỏi nối tiếp, chọn phạm vi theo tệp, xem trích dẫn ngay cạnh câu trả lời.
 
@@ -95,6 +95,16 @@ Bộ kiểm thử bao gồm:
 - `tests/test_e2e.py`: Tải PDF tiếng Việt có trang trống, xác nhận chống trùng, hỏi nối tiếp với bộ lọc và đối chiếu trang trong trích dẫn.
 - `tests/test_supabase_contract.py`: Kiểm thử bộ lọc RPC, khóa backend mới và cũ, cùng việc thử lại khi gặp lỗi tạm thời.
 - `tests/test_notes.py`: Kiểm thử lập chỉ mục nhiều PDF, cô lập dữ liệu giữa các NoteStudy, khôi phục lượt tải, mở lại và xóa lịch sử.
+
+### Đánh giá chất lượng hỏi đáp (cần mô hình thật)
+
+`evals/questions.yaml` chứa bộ câu hỏi có ý bắt buộc, trang nguồn và kỳ vọng (tra tài liệu hay trả lời trực tiếp, tóm tắt, ngôn ngữ, từ chối khi thiếu bằng chứng). `evals/run_eval.py` chạy graph thật trên bản xuất các đoạn của một note (JSON gồm hàng `ns_files` và `ns_chunks` có embedding) rồi chấm từng câu:
+
+```bash
+.venv\Scripts\python.exe -m evals.run_eval --dump note_a.json --dump note_b.json --provider ollama --provider gemini --runs 2 --out results.jsonl --label thu-nghiem
+```
+
+Mỗi lần chạy đủ bộ gọi Gemini vài trăm lần; với khóa miễn phí, hai đến ba lần chạy có thể hết hạn mức trong ngày và ảnh hưởng ứng dụng đang dùng cùng khóa.
 
 ---
 

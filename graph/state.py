@@ -20,6 +20,7 @@ class RouteDecision(BaseModel):
     reason: str = Field(default="classified")
     retrieval_mode: Literal["search", "overview"] = "search"
     sub_questions: list[str] = Field(default_factory=list)
+    english_query: str = ""
 
 
 class RewriteResult(BaseModel):
@@ -79,7 +80,8 @@ class GraphState(TypedDict, total=False):
     retrieval_mode: Literal["search", "overview"]
     answer_language: AnswerLanguage
     rewritten_question: str
-    sub_questions: list[str]
+    extra_queries: list[str]  # sub-questions, each searched separately
+    english_query: str  # fused only when the material found is English
     is_rewritten: bool
 
     # Retrieval & Fusion
