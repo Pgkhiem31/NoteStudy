@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from typing import Any
@@ -16,6 +17,10 @@ from ingest.models import DocumentMetadata
 from retrieval.supabase_store import SupabaseStore
 
 BUCKET = "notestudy-documents"
+# A slow uplink needs minutes for a large file; a dropped upload is safe to resend because it overwrites (x-upsert).
+_UPLOAD_TIMEOUT_SECONDS = 120.0
+_UPLOAD_ATTEMPTS = 3
+_UPLOAD_RETRY_DELAY_SECONDS = 2.0
 
 
 def publishable_key(settings: Settings) -> str | None:
@@ -58,8 +63,18 @@ class AccountStore:
                 headers={"apikey": self.key, "Authorization": "Bearer " + self.token, **(headers or {})},
                 **kwargs,
             )
-        except httpx.RequestError:
-            raise ExternalServiceError("Không thể kết nối đến Supabase.", log_message="Account Supabase unavailable",
+        except httpx.TimeoutException as exc:
+            raise ExternalServiceError("Supabase phản hồi quá chậm, có thể do mạng đang yếu. Vui lòng thử lại sau.",
+                                       log_message=f"Account Supabase timed out ({type(exc).__name__})",
+                                       status_code=504) from None
+        except httpx.ConnectError:
+            raise ExternalServiceError("Không thể kết nối đến Supabase. Hãy kiểm tra kết nối mạng rồi thử lại.",
+                                       log_message="Account Supabase unreachable (ConnectError)",
+                                       status_code=503) from None
+        except httpx.RequestError as exc:
+            raise ExternalServiceError("Kết nối đến Supabase bị ngắt giữa chừng, có thể do mạng không ổn định. "
+                                       "Vui lòng thử lại.",
+                                       log_message=f"Account Supabase connection dropped ({type(exc).__name__})",
                                        status_code=503) from None
         if response.status_code == 401 or (path == "/auth/v1/user" and response.status_code in (400, 403, 404)):
             raise HTTPException(401, "Phiên đăng nhập đã hết hạn hoặc không hợp lệ.")
@@ -97,8 +112,17 @@ class AccountStore:
 
     async def save_file(self, note_id: str, doc_id: str, content: bytes) -> None:
         key = self.object_path(note_id, doc_id)
-        await self.request("POST", f"/storage/v1/object/{BUCKET}/{key}", content=content,
-                           headers={"Content-Type": "application/octet-stream", "x-upsert": "true"})
+        for attempt in range(1, _UPLOAD_ATTEMPTS + 1):
+            try:
+                await self.request("POST", f"/storage/v1/object/{BUCKET}/{key}", content=content,
+                                   headers={"Content-Type": "application/octet-stream", "x-upsert": "true"},
+                                   timeout=_UPLOAD_TIMEOUT_SECONDS)
+                return
+            except ExternalServiceError as error:
+                # 503/504 are network failures; an HTTP error answer from Supabase (502) is not retried.
+                if error.status_code not in (503, 504) or attempt == _UPLOAD_ATTEMPTS:
+                    raise
+            await asyncio.sleep(_UPLOAD_RETRY_DELAY_SECONDS * attempt)
 
     async def read_file(self, note_id: str, doc_id: str) -> bytes:
         key = self.object_path(note_id, doc_id)

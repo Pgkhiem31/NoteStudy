@@ -179,3 +179,60 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
             answer = await client.post(f"/notes/{NOTE}/ask", json={"question": "Nội dung Bài học.pdf là gì?"})
             assert answer.status_code == 200
             assert {source["filename"] for source in answer.json()["answer"]["sources"]} == {"Bài học.pdf"}
+
+
+async def test_supabase_network_failures_get_distinct_messages(test_settings):
+    import pytest
+    from api.account_store import AccountStore
+    from config.errors import ExternalServiceError
+
+    settings = test_settings.model_copy(update={"supabase_url": "https://example.supabase.co",
+                                                "supabase_publishable_key": "sb_publishable_test"})
+    for failure, status, words in [
+        (httpx.WriteTimeout("slow"), 504, "quá chậm"),
+        (httpx.ConnectError("down"), 503, "Không thể kết nối"),
+        (httpx.RemoteProtocolError("dropped"), 503, "ngắt giữa chừng"),
+    ]:
+        def fail(request, failure=failure):
+            raise failure
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fail)) as client:
+            with pytest.raises(ExternalServiceError) as caught:
+                await AccountStore(settings, client, "token").rows("ns_notes")
+        assert caught.value.status_code == status and words in caught.value.user_message
+
+
+
+async def test_file_upload_is_resent_after_a_dropped_connection(test_settings, monkeypatch):
+    from api import account_store
+    from config.errors import ExternalServiceError
+
+    monkeypatch.setattr(account_store, "_UPLOAD_RETRY_DELAY_SECONDS", 0)
+    settings = test_settings.model_copy(update={"supabase_url": "https://example.supabase.co",
+                                                "supabase_publishable_key": "sb_publishable_test"})
+
+    async def upload(*answers):
+        """Answer each try in turn; return the write timeout of every try and the error raised, if any."""
+        timeouts = []
+
+        def respond(request):
+            timeouts.append(request.extensions["timeout"]["write"])
+            answer = answers[len(timeouts) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return httpx.Response(answer, json={})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond), timeout=25) as client:
+            store = account_store.AccountStore(settings, client, "token")
+            store.user_id = "user"
+            try:
+                await store.save_file("note", "doc", b"%PDF")
+            except ExternalServiceError as error:
+                return timeouts, error
+        return timeouts, None
+
+    timeouts, error = await upload(httpx.RemoteProtocolError("dropped"), httpx.WriteTimeout("slow"), 200)
+    assert error is None and timeouts == [120.0] * 3
+    timeouts, error = await upload(*[httpx.ConnectError("down")] * 3)
+    assert len(timeouts) == 3 and error.status_code == 503
+    timeouts, error = await upload(500)  # an error answer from Supabase is not resent
+    assert len(timeouts) == 1 and error.status_code == 502
