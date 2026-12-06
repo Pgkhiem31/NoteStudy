@@ -6,11 +6,10 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ### P-20261206-06 — Đưa NoteStudy lên GitHub
 
-- **Trạng thái và cập nhật lần cuối** — Đang thực hiện · 2026-12-06 (UTC+7).
+- **Trạng thái và cập nhật lần cuối** — Xong · 2026-12-06 (UTC+7).
 - **Yêu cầu và tiêu chí bàn giao** — Đẩy mã nguồn hiện tại lên `Pgkhiem31/NoteStudy`, đối chiếu commit trên GitHub với commit cục bộ.
-- **Đã làm** — Xác nhận repo GitHub công khai và trống, khởi tạo Git cục bộ với nhánh `main`, bổ sung quy tắc bỏ qua cấu hình, dữ liệu và tệp sinh ra cục bộ.
-- **Kiểm tra** — `npm run build` đạt.
-- **Bước tiếp theo** — Chốt kết quả `pytest`, kiểm tra danh sách tệp đưa vào commit, đẩy và đối chiếu nhánh `main`.
+- **Đã làm** — Khởi tạo Git cục bộ với nhánh `main`, cấu hình `origin` và đẩy commit đầu tiên `593c764`. Giữ `.env`, dữ liệu ứng dụng và tệp công cụ cục bộ ngoài repo.
+- **Kiểm tra** — Commit dự án trên `origin/main` khớp với `HEAD` sau khi đẩy. `npm run build` đạt, `pytest -q` đạt 64 bài. `git diff --cached --check` báo bốn dòng trống cuối tệp đã có sẵn trong mã nguồn.
 
 ### P-20261206-05 — Reranker cục bộ bge-reranker-v2-m3
 
