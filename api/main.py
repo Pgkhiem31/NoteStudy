@@ -6,19 +6,13 @@ import uvicorn
 
 from api.account_routes import build_account_router
 from api.app import create_app
-from api.note_service import NoteService
 from config.settings import get_settings
 from graph.service import GraphService
-from ingest.service import IngestService
 from retrieval.fusion import ReciprocalRankFusion
 from retrieval.gemini_clients import GeminiChatClient, GeminiEmbeddingClient
 from retrieval.ollama_client import OllamaChatClient
 from retrieval.reranker import CohereReranker, LocalReranker, NoOpReranker
-from retrieval.supabase_store import (
-    SupabaseBM25Retriever,
-    SupabaseStore,
-    SupabaseVectorRetriever,
-)
+from retrieval.supabase_store import SupabaseBM25Retriever, SupabaseStore, SupabaseVectorRetriever
 
 settings = get_settings()
 
@@ -57,22 +51,7 @@ router_providers = {
     )),
 }
 
-if settings.notestudy_local_mode:
-    store = SupabaseStore(settings=settings)
-    ingest_service = IngestService(settings=settings, repository=store, embedder=embed_client)
-    app = create_app(
-        settings=settings,
-        ingest_service=ingest_service,
-        graph_service=build_graph_service("gemini", store),
-        ollama_graph_service=build_graph_service("ollama", store),
-        repository=store,
-        notes=NoteService(settings, store, ingest_service),
-    )
-else:
-    account_router = build_account_router(
-        settings, embed_client, build_graph_service,
-    )
-    app = create_app(settings=settings, account_router=account_router)
+app = create_app(settings=settings, account_router=build_account_router(settings, embed_client, build_graph_service))
 
 if __name__ == "__main__":
     uvicorn.run(

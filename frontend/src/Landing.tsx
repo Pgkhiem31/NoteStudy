@@ -10,7 +10,6 @@ import { ButtonLabel } from "./Loading";
 interface LandingProps {
   signedIn: boolean;
   ready: boolean;
-  local: boolean;
   error: string;
   signingOut: boolean;
   signOut: () => void;
@@ -106,11 +105,10 @@ const questions = [
   ["Xóa một NoteStudy thì mất những gì?", "Tài liệu, chỉ mục tìm kiếm và lịch sử hỏi đáp của NoteStudy đó."],
 ];
 
-export function Landing({ signedIn, ready, local, error, signingOut, signOut }: LandingProps) {
+export function Landing({ signedIn, ready, error, signingOut, signOut }: LandingProps) {
   const [dialog, setDialog] = useState<AuthMode>();
-  const canOpenNotes = signedIn || local;
 
-  const mainAction = (className: string) => canOpenNotes
+  const mainAction = (className: string) => signedIn
     ? <a className={className} href="#notes-panel">Mở sổ tay</a>
     : <button className={className} onClick={() => setDialog("sign-up")} disabled={!ready}>
       <ButtonLabel pending={!ready ? "Đang khởi tạo phiên" : undefined}>Bắt đầu học</ButtonLabel>
@@ -130,7 +128,7 @@ export function Landing({ signedIn, ready, local, error, signingOut, signOut }: 
             {signedIn ? <button className="btn btn-quiet" onClick={signOut} disabled={signingOut}>
                 <ButtonLabel pending={signingOut ? "Đang đăng xuất" : undefined}>Đăng xuất</ButtonLabel>
               </button>
-              : !local && <button className="btn btn-quiet" onClick={() => setDialog("sign-in")} disabled={!ready}>Đăng nhập</button>}
+              : <button className="btn btn-quiet" onClick={() => setDialog("sign-in")} disabled={!ready}>Đăng nhập</button>}
             {mainAction("btn site-nav__main")}
           </div>
         </div>
@@ -154,7 +152,7 @@ export function Landing({ signedIn, ready, local, error, signingOut, signOut }: 
           </div>
         </section>
 
-        {canOpenNotes && <div className="wrap section section--notes"><NoteManagement /></div>}
+        {signedIn && <div className="wrap section section--notes"><NoteManagement /></div>}
 
         <section id="features" className="section" aria-labelledby="featuresTitle">
           <div className="wrap">
@@ -199,7 +197,7 @@ export function Landing({ signedIn, ready, local, error, signingOut, signOut }: 
           </div>
         </div>
       </footer>
-      {dialog && !canOpenNotes && <AuthDialog initialMode={dialog} close={() => setDialog(undefined)} />}
+      {dialog && !signedIn && <AuthDialog initialMode={dialog} close={() => setDialog(undefined)} />}
     </div>
   );
 }

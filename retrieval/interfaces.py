@@ -17,6 +17,7 @@ from retrieval.models import (
 TModel = TypeVar("TModel", bound=BaseModel)
 
 
+
 @runtime_checkable
 class EmbeddingProvider(Protocol):
     """Async embedding provider interface."""
@@ -56,9 +57,6 @@ class DocumentRepository(Protocol):
 
     async def get_document(self, doc_id: str) -> DocumentMetadata | None:
         """Fetch document metadata by SHA-256 doc_id."""
-
-    async def list_documents(self) -> list[DocumentMetadata]:
-        """Return all indexed documents ordered newest first."""
 
     async def upsert_document_with_chunks(
         self,

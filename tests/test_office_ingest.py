@@ -1,22 +1,21 @@
-"""Exercise Office extraction and indexing through the normal notebook upload route."""
+"""Exercise Office extraction, indexing and section/slide citations."""
 
 from io import BytesIO
 
-import httpx
 import pytest
 from docx import Document
 from pptx import Presentation
 from pptx.util import Inches
 
-from api.app import create_app
-from api.note_service import NoteService
+from api.account_routes import note_tag
 from config.errors import ValidationError
 from graph.service import GraphService
 from ingest.document_extractor import extract_document
 from ingest.service import IngestService
 from retrieval.fusion import ReciprocalRankFusion
-from tests.conftest import MockEmbeddingProvider, MockReranker
-from tests.test_notes import NotebookChat, NotebookIndex, ScopedSearch
+from retrieval.models import SearchFilters
+from tests.conftest import InMemoryDocumentRepository, MockEmbeddingProvider, MockReranker
+from tests.test_notes import NotebookChat, ScopedSearch
 
 
 def _bytes(document):
@@ -77,33 +76,27 @@ def test_office_rejects_wrong_formats_and_oversized_expansion(monkeypatch):
     assert failure.value.status_code == 413
 
 
-async def test_notebook_indexes_office_files_and_cites_their_locations(test_settings, tmp_path):
-    settings = test_settings.model_copy(update={"notes_db_path": tmp_path / "office.sqlite3", "rerank_top_n": 5})
-    index = NotebookIndex()
+async def test_office_files_are_indexed_and_cited_by_section_and_slide(test_settings):
+    settings = test_settings.model_copy(update={"rerank_top_n": 5})
+    index = InMemoryDocumentRepository()
     embedder = MockEmbeddingProvider()
     ingest = IngestService(settings=settings, repository=index, embedder=embedder)
-    notes = NoteService(settings, index, ingest)
     search = ScopedSearch(index)
     graph = GraphService(
         settings=settings, chat_provider=NotebookChat(), embedder=embedder, vector_retriever=search,
         keyword_retriever=search, fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(),
     )
-    app = create_app(settings=settings, graph_service=graph, ingest_service=ingest, repository=index, notes=notes)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        note = (await client.post("/notes", json={"name": "Thí nghiệm"})).raise_for_status().json()
-        endpoint = f"/notes/{note['id']}"
-        word = _bytes(_word())
-        for filename, content in [("Báo cáo.DOCX", word), ("Bài giảng.pptx", _bytes(_slides()))]:
-            queued = await client.post(endpoint + "/uploads", files={"file": (filename, content)})
-            assert queued.status_code == 202 and queued.json()["status"] == "queued"
+    tag = note_tag("note")
+    word = _bytes(_word())
+    documents = [
+        (await ingest.ingest_document(content=content, filename=filename, tags=[tag], note_id="note")).document
+        for filename, content in [("Báo cáo.DOCX", word), ("Bài giảng.pptx", _bytes(_slides()))]
+    ]
+    # An incorrect extension fails without replacing the indexed file with the same bytes.
+    with pytest.raises(ValidationError):
+        await ingest.ingest_document(content=word, filename="Đổi sai đuôi.pptx", tags=[tag], note_id="note")
+    assert {document.filename for document in index.documents.values()} == {"Báo cáo.DOCX", "Bài giảng.pptx"}
 
-        # An incorrect extension must not replace the successful job for the same bytes.
-        bad = await client.post(endpoint + "/uploads", files={"file": ("Đổi sai đuôi.pptx", word)})
-        assert bad.status_code == 202
-        files = (await client.get(endpoint + "/uploads")).raise_for_status().json()
-        assert {item["filename"]: item["status"] for item in files} == {
-            "Báo cáo.DOCX": "ready", "Bài giảng.pptx": "ready", "Đổi sai đuôi.pptx": "error",
-        }
-        answer = (await client.post(endpoint + "/ask", json={"question": "Kết quả là gì?"})).raise_for_status().json()["answer"]
-        assert "[Báo cáo.DOCX, mục 2]" in answer["answer"]
-        assert "[Bài giảng.pptx, slide 3]" in answer["answer"]
+    answer = await graph.run(question="Kết quả là gì?", documents=documents, filters=SearchFilters(tags=[tag]))
+    assert "[Báo cáo.DOCX, mục 2]" in answer["answer"]
+    assert "[Bài giảng.pptx, slide 3]" in answer["answer"]

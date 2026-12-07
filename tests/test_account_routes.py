@@ -63,7 +63,7 @@ async def test_private_note_routes_use_verified_supabase_session(test_settings):
         app = create_app(settings=settings, account_router=router)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             assert (await client.get("/auth/config")).json() == {
-                "mode": "supabase", "url": "https://supabase.test", "key": "sb_publishable_test",
+                "url": "https://supabase.test", "key": "sb_publishable_test",
             }
             assert (await client.get("/notes")).status_code == 401
             assert calls == []
@@ -80,6 +80,13 @@ async def test_private_note_routes_use_verified_supabase_session(test_settings):
             assert private_notes[0]["updated_at"] == note["updated_at"]
             created = await client.post("/notes", json={"name": "Note mới", "user_id": OTHER}, headers=owner)
             assert created.status_code == 201
+            sent = len(calls)
+            cross_site = await client.patch(f"/notes/{NOTE}", json={"name": "Sai"},
+                                            headers={**owner, "Origin": "http://external"})
+            assert cross_site.status_code == 403 and len(calls) == sent  # refused before Supabase is called
+            assert (await client.patch(f"/notes/{NOTE}", json={"name": "Đổi tên"}, headers=owner)).status_code == 200
+            assert (await client.delete(f"/notes/{NOTE}/history", headers=owner)).status_code == 204
+            assert ("DELETE", "/rest/v1/ns_exchanges", "owner") in calls
             assert (await client.delete(f"/notes/{NOTE}", headers=owner)).status_code == 204
             assert calls.index(("DELETE", "/storage/v1/object/notestudy-documents", "owner")) < calls.index(
                 ("DELETE", "/rest/v1/ns_notes", "owner"))
@@ -179,6 +186,8 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
             answer = await client.post(f"/notes/{NOTE}/ask", json={"question": "Nội dung Bài học.pdf là gì?"})
             assert answer.status_code == 200
             assert {source["filename"] for source in answer.json()["answer"]["sources"]} == {"Bài học.pdf"}
+            outside = await client.post(f"/notes/{NOTE}/ask", json={"question": "Hỏi", "doc_ids": ["f" * 64]})
+            assert outside.status_code == 400  # a file of another note
 
 
 async def test_supabase_network_failures_get_distinct_messages(test_settings):

@@ -2,7 +2,7 @@
 
 ## Cài schema
 
-Chạy toàn bộ [`sql/004_account_notestudy.sql`](sql/004_account_notestudy.sql) trong **Supabase → SQL Editor** với quyền quản trị dự án. Script chạy được trên một dự án Supabase mới và tách riêng bảng tài khoản khỏi ba script dành cho bản cục bộ. Script tạo bucket riêng tư `notestudy-documents` và bật RLS cho các bảng của ứng dụng. Nếu dự án có bảng `public.profiles` từ ứng dụng khác, dùng dự án riêng hoặc đối chiếu schema bảng đó trước khi chạy.
+Chạy toàn bộ [`sql/004_account_notestudy.sql`](sql/004_account_notestudy.sql) trong **Supabase → SQL Editor** với quyền quản trị dự án. Script chạy được trên một dự án Supabase mới. Script tạo bucket riêng tư `notestudy-documents` và bật RLS cho các bảng của ứng dụng. Nếu dự án có bảng `public.profiles` từ ứng dụng khác, dùng dự án riêng hoặc đối chiếu schema bảng đó trước khi chạy.
 
 ```mermaid
 erDiagram
@@ -39,7 +39,6 @@ Quyền dựa trên `auth.uid()`. Khóa ngoại ghép ràng buộc tài liệu, 
 ```dotenv
 SUPABASE_URL=https://<project-ref>.supabase.co
 SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
-NOTESTUDY_LOCAL_MODE=false
 ```
 
 Frontend React tải URL và publishable key từ `GET /auth/config`, dùng `@supabase/supabase-js` với PKCE để đăng ký, đăng nhập và khôi phục phiên. Mọi yêu cầu `/notes` gửi access token. FastAPI xác thực token qua Supabase Auth rồi dùng chính token đó cho PostgREST, chỉ mục và Storage. Chế độ tài khoản chỉ cần publishable key (hoặc khóa `anon` cũ). Danh sách phương thức xã hội nằm trong `frontend/src/AuthDialog.tsx`; để thêm GitHub hoặc Facebook, cấu hình provider trong Supabase Auth rồi thêm một mục vào danh sách.
@@ -54,6 +53,6 @@ npm run dev
 
 Mở ứng dụng, tạo hai tài khoản thử và kiểm tra từng tài khoản có danh sách Note riêng. Tải một tài liệu, hỏi đáp rồi đăng nhập bằng tài khoản thứ hai để xác nhận đường dẫn Note của tài khoản đầu trả HTTP 404. Có thể chạy thêm [`tests/account_rls.sql`](tests/account_rls.sql) trên cơ sở dữ liệu thử nghiệm có schema mới.
 
-## Dữ liệu từ bản cục bộ
+## Dữ liệu từ bản cũ
 
-Dữ liệu SQLite, chỉ mục cũ và ba script SQL cũ vẫn dành cho bản một người dùng. Để truy cập bản đó trên máy tin cậy, đặt `NOTESTUDY_LOCAL_MODE=true` và chạy backend trên loopback. Chế độ tài khoản dùng các bảng mới và bắt đầu với danh sách Note riêng trống. Tài liệu cũ cần được tải lại bằng tài khoản sở hữu để tạo chỉ mục riêng. Lịch sử cũ vẫn đọc được trong chế độ cục bộ.
+Bản một người dùng (không đăng nhập) đã bị gỡ khỏi ứng dụng. Dữ liệu của nó, gồm `.notestudy/notes.sqlite3` và các bảng `documents`, `document_chunks` cũ trên Supabase, vẫn còn nhưng ứng dụng không đọc nữa. Muốn dùng tài liệu cũ, tải lại chúng vào một Note. Mã của bản cũ nằm trong lịch sử git trước commit gỡ bỏ.

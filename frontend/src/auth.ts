@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 interface AuthConfiguration {
-  mode: "local" | "supabase";
   url?: string | null;
   key?: string | null;
 }

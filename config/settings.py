@@ -24,7 +24,6 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = Field(default=None, repr=False)
     supabase_url: str | None = Field(default=None)
     supabase_publishable_key: str | None = Field(default=None, repr=False)
-    notestudy_local_mode: bool = False
     supabase_secret_key: str | None = Field(default=None, repr=False)
     supabase_service_role_key: str | None = Field(default=None, repr=False)
     cohere_api_key: str | None = Field(default=None, repr=False)
@@ -60,7 +59,6 @@ class Settings(BaseSettings):
     rerank_score_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     bm25_k1: float = Field(default=1.5, ge=0.1, le=5.0)
     bm25_b: float = Field(default=0.75, ge=0.0, le=1.0)
-    bm25_execution_mode: Literal["rpc", "python"] = Field(default="rpc")
     bm25_page_size: int = Field(default=500, ge=50, le=2000)
 
     # Resiliency & batching
@@ -73,7 +71,6 @@ class Settings(BaseSettings):
     max_history_turns: int = Field(default=10, ge=0, le=40)
 
     # Localhost server assumption (single-user local tool)
-    notes_db_path: Path = Field(default=Path(".notestudy/notes.sqlite3"))
     host: str = Field(default="127.0.0.1")
     port: int = Field(default=8000, ge=1, le=65535)
     log_level: str = Field(default="INFO")

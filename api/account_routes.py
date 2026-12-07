@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import Annotated, Callable
 from uuid import UUID, uuid4
@@ -16,7 +16,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPExcep
 from api.account_store import AccountIndex, AccountStore, publishable_key
 from api.app import read_document_upload
 from api.models import AskResponse, NoteAskRequest, NoteDetail, NoteExchange, NoteName, NoteSummary, NoteUpload
-from api.note_store import note_tag, timestamp
 from config.errors import NoteStudyError
 from config.logging import get_logger
 from config.settings import Settings
@@ -28,6 +27,15 @@ from retrieval.models import SearchFilters
 
 # list_uploads requeues a job untouched for 15 minutes; a live job refreshes updated_at well before that.
 _HEARTBEAT_SECONDS = 300
+
+
+def note_tag(note_id: str) -> str:
+    """The tag stored with every document of a note, used as a search filter."""
+    return "notestudy-note:" + note_id
+
+
+def timestamp() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def build_account_router(
@@ -63,7 +71,7 @@ def build_account_router(
     @router.get("/auth/config")
     async def auth_config(response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return {"mode": "supabase", "url": settings.supabase_url, "key": publishable_key(settings)}
+        return {"url": settings.supabase_url, "key": publishable_key(settings)}
 
     async def require_note(account: AccountStore, note_id: str, *, deleting: bool = False) -> dict:
         rows = await account.rows("ns_notes", id=f"eq.{note_id}", limit=1)

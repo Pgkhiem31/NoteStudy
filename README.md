@@ -1,6 +1,6 @@
 # NoteStudy
 
-Chế độ mặc định có landing page công khai và Note riêng theo tài khoản Supabase. Xem [hướng dẫn cài schema, ERD và Google OAuth](SUPABASE.md). Các bước dành cho SQLite và chỉ mục cũ dưới đây dùng chế độ cục bộ với `NOTESTUDY_LOCAL_MODE=true`.
+NoteStudy có landing page công khai và Note riêng theo tài khoản Supabase. Xem [hướng dẫn cài schema, ERD và Google OAuth](SUPABASE.md).
 
 NoteStudy hỗ trợ đọc và hỏi đáp tài liệu PDF, Word (.docx) và PowerPoint (.pptx). Luồng Hybrid RAG định tuyến và viết lại câu hỏi bằng Gemini, tìm kiếm song song với vector Gemini và BM25, rồi hợp nhất thứ hạng bằng RRF (k=60) ngay trên máy. Máy chủ tạo trích dẫn dựa trên tên tệp và vị trí đã lập chỉ mục.
 
@@ -33,7 +33,7 @@ Copy-Item .env.example .env
 | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Có (khi chạy thật) | Khóa từ [Google AI Studio](https://aistudio.google.com/api-keys), dùng cho hỏi đáp và embedding |
 | `SUPABASE_URL` | Có (khi chạy thật) | URL dự án Supabase (VD: `https://xyz.supabase.co`) |
-| `SUPABASE_SECRET_KEY` | Có (khi chạy thật) | Secret service role key (chấp nhận cả `SUPABASE_SERVICE_ROLE_KEY`) |
+| `SUPABASE_PUBLISHABLE_KEY` | Có (khi chạy thật) | Publishable key (hoặc khóa `anon` cũ). Máy chủ thao tác bằng phiên đăng nhập của từng sinh viên, không cần secret key |
 | `GEMINI_CHAT_MODEL` | Không | Mặc định `gemini-3.8-flash` |
 | `OLLAMA_BASE_URL` | Không | Địa chỉ phục vụ Ollama, mặc định `http://127.0.0.1:11434` |
 | `OLLAMA_CHAT_MODEL` | Không | Model chat đã tải trong Ollama, mặc định `qwen3:4b` |
@@ -50,7 +50,7 @@ Copy-Item .env.example .env
 | `RRF_MAX_RESULTS` | Không | Số đoạn sau hợp nhất, mặc định và giới hạn trên `20` |
 | `RERANK_TOP_N` | Không | Số đoạn tối đa dùng để trả lời (mặc định `8`, tối đa `20`) |
 | `RERANK_SCORE_THRESHOLD` | Không | Ngưỡng điểm RRF. Mặc định để trống vì điểm RRF dùng thang khác điểm từ dịch vụ reranker. |
-| `BM25_K1`, `BM25_B`, `BM25_EXECUTION_MODE` | Không | Tham số BM25 và nơi chấm điểm (`rpc` mặc định hoặc `python`) |
+| `BM25_K1`, `BM25_B` | Không | Tham số BM25 |
 | `EMBEDDING_BATCH_SIZE`, `HTTP_TIMEOUT_SECONDS`, `MAX_RETRIES` | Không | Số đoạn mỗi lô embedding, thời gian chờ và số lần thử lại |
 | `MAX_UPLOAD_BYTES`, `MAX_HISTORY_TURNS`, `LOG_LEVEL` | Không | Giới hạn kích thước tệp, số tin nhắn lịch sử được xử lý và cấp log |
 
@@ -62,14 +62,7 @@ Có thể truyền triển khai khác của `RankFusionStrategy`, `KeywordRetrie
 
 ## 3. Khởi tạo Cơ sở dữ liệu Supabase
 
-Với dự án mới, chạy lần lượt [001_init.sql](sql/001_init.sql) và [002_embedding_models.sql](sql/002_embedding_models.sql) trong SQL Editor của Supabase. Nếu đã chạy `001_init.sql` trước đây, chỉ cần chạy `002_embedding_models.sql`.
-
-Migration 002 giữ dữ liệu và vector cũ. Tải lại các PDF đã lập chỉ mục bằng OpenAI để chúng xuất hiện trong kho Gemini. Sau khi lưu `.env` và chạy migration, khởi động lại ứng dụng.
-
-- Bật extension `vector`.
-- Tạo các bảng `documents` và `document_chunks`.
-- Bật RLS và cấp quyền thực thi RPC cho vai trò backend `service_role`.
-- Cài đặt các hàm RPC: `upsert_document_with_chunks`, `match_chunks_vector`, `match_chunks_bm25`, `list_filtered_chunks_bm25`, `get_document_by_id`, `list_documents`.
+Chạy [004_account_notestudy.sql](sql/004_account_notestudy.sql) trong SQL Editor của Supabase theo [SUPABASE.md](SUPABASE.md). Script tạo bảng, RLS theo tài khoản, bucket Storage riêng tư và các hàm tìm kiếm.
 
 ---
 
@@ -77,7 +70,7 @@ Migration 002 giữ dữ liệu và vector cũ. Tải lại các PDF đã lập 
 
 Khi tải PDF, NoteStudy tự chọn cách chia theo từng vùng. Bảng và mục có tiêu đề giữ cấu trúc. Đoạn dài được chia ở ranh giới đoạn, câu hoặc từ. Văn xuôi dài ít tiêu đề có thể dùng embedding để tìm điểm chuyển chủ đề, với ngân sách tối đa 80 câu mỗi tài liệu. Mã, log và chuỗi dài dùng cửa sổ ký tự chồng lấn. Nếu bước nhận diện ngữ nghĩa không dùng được, hệ thống chuyển sang chia đệ quy.
 
-Trên Supabase, chạy thêm [003_adaptive_chunking.sql](sql/003_adaptive_chunking.sql) sau migration 002. Tài liệu cũ vẫn tra cứu được. Tải lại cùng PDF để hệ thống cập nhật cả chỉ mục vector và BM25 trong một giao dịch, giữ mã tài liệu và tránh tạo bản sao. Các đoạn mới lưu kỹ thuật chia, tên mục nếu nhận diện được và số trang gốc.
+Mỗi đoạn lưu kỹ thuật chia, tên mục nếu nhận diện được và số trang gốc.
 
 Hệ thống được thiết kế hoàn toàn có thể chạy kiểm thử ngoại tuyến (offline tests) mà không cần kết nối mạng hay khóa API thật nhờ hệ thống test doubles:
 
@@ -92,9 +85,9 @@ Bộ kiểm thử bao gồm:
 - `tests/test_tokenizer_bm25.py`: Kiểm thử bộ tách từ tiếng Việt NFC, gập dấu và chấm điểm exact BM25.
 - `tests/test_fusion.py`: Kiểm thử hợp nhất xếp hạng Reciprocal Rank Fusion (RRF k=60).
 - `tests/test_routing.py`: Kiểm thử hai nhánh rẽ (PDF retrieval vs Direct conversation) và truyền bộ lọc `SearchFilters`.
-- `tests/test_e2e.py`: Tải PDF tiếng Việt có trang trống, xác nhận chống trùng, hỏi nối tiếp với bộ lọc và đối chiếu trang trong trích dẫn.
-- `tests/test_supabase_contract.py`: Kiểm thử bộ lọc RPC, khóa backend mới và cũ, cùng việc thử lại khi gặp lỗi tạm thời.
-- `tests/test_notes.py`: Kiểm thử lập chỉ mục nhiều PDF, cô lập dữ liệu giữa các NoteStudy, khôi phục lượt tải, mở lại và xóa lịch sử.
+- `tests/test_e2e.py`: Lập chỉ mục PDF tiếng Việt có trang trống, chống trùng, hỏi nối tiếp bằng Gemini và Ollama với bộ lọc và đối chiếu trang trong trích dẫn.
+- `tests/test_account_routes.py`: Xác thực phiên Supabase, cô lập dữ liệu giữa tài khoản, tải tệp, lập chỉ mục nền, hỏi đáp, xóa tệp và Note.
+- `tests/test_notes.py`: Giới hạn câu hỏi theo tệp được nhắc tên hoặc được chọn, cả khi tra cứu và khi tổng hợp.
 
 ### Đánh giá chất lượng hỏi đáp (cần mô hình thật)
 
@@ -110,7 +103,7 @@ Mỗi lần chạy đủ bộ gọi Gemini vài trăm lần; với khóa miễn 
 
 ## 5. Khởi chạy Ứng dụng NoteStudy
 
-Chạy máy chủ backend đơn người dùng (localhost):
+Chạy máy chủ backend (localhost):
 
 ```powershell
 .venv\Scripts\python.exe -m api.main
@@ -129,11 +122,11 @@ Mở `http://127.0.0.1:5173/`. Vite chuyển các yêu cầu hỏi đáp, thư v
 
 Để FastAPI phục vụ giao diện, chạy `npm --prefix frontend ci` rồi `npm --prefix frontend run build`. Vite tạo `frontend/dist`. Khởi động FastAPI sau khi có bản build. Khi đóng gói Python để phân phối kèm giao diện, tạo bản build trước khi dựng wheel.
 
-Truy cập `http://127.0.0.1:8000/` để tạo, mở, đổi tên hoặc xóa NoteStudy. Trong mỗi NoteStudy, có thể chọn nhiều tệp PDF, DOCX và PPTX một lần. Các tệp tự vào hàng đợi lập chỉ mục và hiển thị trạng thái riêng. Hỏi đáp mặc định dùng tất cả tài liệu đã lập chỉ mục của NoteStudy. Có thể chọn một tệp riêng trong thư viện. Trích dẫn hiển thị tên tệp, đoạn nguồn và trang PDF, mục Word hoặc số slide PowerPoint. Word chia mục theo Heading hoặc theo từng đoạn và bảng khi tệp không có Heading.
+Truy cập `http://127.0.0.1:8000/` để tạo, mở, đổi tên hoặc xóa NoteStudy. Trong mỗi NoteStudy, có thể chọn nhiều tệp PDF, DOCX và PPTX một lần. Các tệp tự vào hàng đợi lập chỉ mục và hiển thị trạng thái riêng. Hỏi đáp dùng các tài liệu được tick trong thư viện; mặc định là tất cả. Trích dẫn hiển thị tên tệp, đoạn nguồn và trang PDF, mục Word hoặc số slide PowerPoint. Word chia mục theo Heading hoặc theo từng đoạn và bảng khi tệp không có Heading.
 
-NoteStudy lưu tệp mới tải lên, trạng thái xử lý và lịch sử trên máy chủ tại `.notestudy/notes.sqlite3`. Có thể đổi vị trí bằng `NOTES_DB_PATH`. Sao lưu tệp SQLite cùng kho chỉ mục Supabase. Tài liệu đã lập chỉ mục trước đây xuất hiện trong **Tài liệu hiện có**. Với các PDF cũ, hệ thống giữ chỉ mục đã lưu. Xóa lịch sử giữ lại tệp và chỉ mục. Xóa NoteStudy sẽ xóa cả hai.
+Tệp gốc, trạng thái xử lý, chỉ mục và lịch sử nằm trên Supabase theo tài khoản. Xóa lịch sử giữ lại tệp và chỉ mục. Xóa một tệp xóa cả chỉ mục của tệp đó. Xóa NoteStudy xóa toàn bộ.
 
-`POST /notes/{note_id}/uploads` nhận một tệp PDF, DOCX hoặc PPTX qua multipart `file`, phản hồi 202 và lập chỉ mục tự động. Gọi `GET /notes/{note_id}/uploads` để xem trạng thái từng tệp. `POST /notes/{note_id}/ask` nhận `question`, `chat_provider` và `doc_id` tùy chọn khi cần chọn một tệp. `GET /notes/{note_id}` trả về lịch sử với mốc thời gian và nguồn. Các endpoint cũ `/documents`, `/ingest` và `/ask` phục vụ note **Tài liệu hiện có**.
+`POST /notes/{note_id}/uploads` nhận một tệp PDF, DOCX hoặc PPTX qua multipart `file`, phản hồi 202 và lập chỉ mục tự động. Gọi `GET /notes/{note_id}/uploads` để xem trạng thái từng tệp. `POST /notes/{note_id}/ask` nhận `question`, `chat_provider`, và `doc_ids` hoặc `doc_id` tùy chọn để giới hạn tệp. `GET /notes/{note_id}` trả về lịch sử với mốc thời gian và nguồn. Mọi endpoint `/notes` cần header `Authorization: Bearer <access token>` của Supabase.
 
 ```json
 {
@@ -159,6 +152,6 @@ Ollama thực hiện phân loại, viết lại câu hỏi và sinh câu trả l
 
 ## 6. Lưu ý & Giới hạn Thực tế
 
-1. **Giả định Localhost & Đơn người dùng**: Ứng dụng được thiết kế chạy trên máy cục bộ cá nhân (`127.0.0.1`). Không khuyến nghị triển khai công khai trực tiếp ra Internet mà không bổ sung lớp xác thực người dùng (Auth).
+1. **Chạy trên máy cục bộ**: Máy chủ mặc định lắng nghe ở `127.0.0.1`. Dữ liệu được bảo vệ bằng đăng nhập Supabase và RLS; khi đưa ra Internet, cần thêm HTTPS và giới hạn tần suất gọi.
 2. **Tài liệu PDF Scan / Dạng ảnh**: Hiện tại `pypdf` chỉ trích xuất văn bản số hóa dạng text. Tệp PDF scan hoặc ảnh thuần túy không chứa text stream sẽ được hệ thống thông báo trạng thái trang trống tiếng Việt (`partial_blank` hoặc báo lỗi nếu 100% trang không có chữ). Cần bổ sung OCR nếu muốn xử lý tài liệu scan.
 3. **Cơ chế chống gian lận trích dẫn (Hallucination)**: Mô hình ngôn ngữ chỉ được phép trả về danh sách luận điểm (`claims`) liên kết với mã `chunk_id` có trong danh sách cung cấp. Toàn bộ nhãn số trang và tên tệp đều do máy chủ tự sinh dựa vào siêu dữ liệu đã kiểm chứng, hoàn toàn không tin cậy số trang do LLM tự bịa ra.

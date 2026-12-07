@@ -9,30 +9,8 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from graph.state import ClaimCitation, SourceCitation
 from ingest.models import DocumentMetadata
-from retrieval.models import SearchFilters
 
 ChatProviderName = Literal["gemini", "ollama"]
-
-
-class ChatTurn(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=30000)
-
-
-class AskRequest(BaseModel):
-    """JSON payload for student questions and follow-ups."""
-
-    question: str = Field(..., min_length=1, max_length=8000, description="Nội dung câu hỏi của sinh viên")
-    chat_provider: ChatProviderName = Field(default="gemini", description="Nhà cung cấp mô hình hỏi đáp")
-    history: list[ChatTurn] = Field(
-        default_factory=list,
-        max_length=40,
-        description="Lịch sử các lượt trao đổi trước đó (vai trò user / assistant)",
-    )
-    filters: SearchFilters | None = Field(
-        default=None,
-        description="Bộ lọc siêu dữ liệu (tài liệu, tên tệp, khoảng trang, thẻ)",
-    )
 
 
 class AskResponse(BaseModel):
@@ -53,27 +31,10 @@ class AskResponse(BaseModel):
     status: str = "ok"
 
 
-class IngestResponse(BaseModel):
-    """Result of uploading and indexing a document."""
-
-    status: Literal["indexed", "duplicate", "partial_blank"]
-    is_duplicate: bool
-    message: str
-    document: DocumentMetadata
 
 
-class DocumentsListResponse(BaseModel):
-    """List of all indexed documents available in the system."""
-
-    documents: list[DocumentMetadata]
-    total: int
 
 
-class ErrorResponse(BaseModel):
-    """Standardized Vietnamese error response."""
-
-    detail: str
-    status_code: int
 
 
 class NoteName(BaseModel):

@@ -15,7 +15,6 @@ export function App() {
   const shownNote = useRef(noteId);
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
-  const [local, setLocal] = useState(false);
   const [error, setError] = useState("");
   const [signingOut, setSigningOut] = useState(false);
   useEffect(() => {
@@ -35,9 +34,8 @@ export function App() {
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | undefined;
-    void loadAuth().then(async (config) => {
+    void loadAuth().then(async () => {
       if (!active) return;
-      setLocal(config.mode === "local");
       const auth = authClient()?.auth;
       if (auth) {
         const { data } = auth.onAuthStateChange((_event, nextSession) => {
@@ -75,9 +73,9 @@ export function App() {
     }
   }
 
-  if (ready && (session || local) && noteId) {
-    return <NoteWorkspace key={(session?.user.id ?? "local") + noteId} noteId={noteId} />;
+  if (ready && session && noteId) {
+    return <NoteWorkspace key={session.user.id + noteId} noteId={noteId} />;
   }
   return <Landing key={session?.user.id ?? "visitor"} signedIn={Boolean(session)} ready={ready}
-    local={local} error={error} signingOut={signingOut} signOut={() => void signOut()} />;
+    error={error} signingOut={signingOut} signOut={() => void signOut()} />;
 }

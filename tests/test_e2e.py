@@ -1,12 +1,14 @@
-"""Offline API integration with actual PDF extraction and stored citation metadata."""
+"""Offline pipeline: actual PDF extraction, indexing, Gemini and Ollama answers, stored citation metadata."""
 
 import json
 from pathlib import Path
 
 import httpx
-from httpx import ASGITransport, AsyncClient, MockTransport, Request, Response
+import pytest
+from httpx import AsyncClient, MockTransport, Request, Response
 
-from api.app import create_app
+from api.models import AskResponse
+from config.errors import ExternalServiceError
 from graph.service import GraphService
 from graph.state import ClaimItem, GroundedAnswerPayload, RewriteResult, RouteDecision
 from ingest.service import IngestService
@@ -42,7 +44,7 @@ class FixtureSearch:
         ][:top_k]
 
 
-async def test_upload_ask_and_cite_the_actual_indexed_page(test_settings, monkeypatch):
+async def test_index_ask_and_cite_the_actual_indexed_page(test_settings, monkeypatch):
     test_settings = test_settings.model_copy(update={"ollama_chat_model": "qwen3:4b"})
     repo = InMemoryDocumentRepository()
     embedder = MockEmbeddingProvider()
@@ -90,42 +92,32 @@ async def test_upload_ask_and_cite_the_actual_indexed_page(test_settings, monkey
             reranker=NoOpReranker(),
         )
 
-    app = create_app(
-        settings=test_settings,
-        ingest_service=IngestService(settings=test_settings, repository=repo, embedder=embedder),
-        graph_service=make_graph(chat),
-        ollama_graph_service=make_graph(OllamaChatClient(test_settings, ollama_http)),
-        repository=repo,
-    )
+    ingest = IngestService(settings=test_settings, repository=repo, embedder=embedder)
+    gemini, ollama = make_graph(chat), make_graph(OllamaChatClient(test_settings, ollama_http))
     pdf = PDF_PATH.read_bytes()
     filename = "Học bổng.pdf"
-    async with ollama_http, AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        assert '<html lang="vi">' in (await client.get("/")).text
-        assert (await client.get("/documents")).json()["total"] == 0
-
-        upload = await client.post("/ingest", files={"file": (filename, pdf, "application/pdf")})
-        assert upload.status_code == 200, upload.text
-        document = upload.json()["document"]
-        assert document["blank_pages"] == [1]
-        assert (document["page_count"], document["chunk_count"]) == (2, 1)
-        chunk, = repo.chunks[document["doc_id"]]
+    async with ollama_http:
+        upload = await ingest.ingest_document(content=pdf, filename=filename)
+        document = upload.document
+        assert document.blank_pages == [1]
+        assert (document.page_count, document.chunk_count) == (2, 1)
+        chunk, = repo.chunks[document.doc_id]
         assert chunk.page_number == 2
         assert chunk.content == EVIDENCE
         assert chunk.term_freqs["bổng"] == 1
 
-        duplicate = await client.post("/ingest", files={"file": ("Khác.pdf", pdf, "application/pdf")})
-        assert duplicate.json()["is_duplicate"]
-        assert duplicate.json()["document"]["filename"] == filename
+        duplicate = await ingest.ingest_document(content=pdf, filename="Khác.pdf")
+        assert duplicate.is_duplicate
+        assert duplicate.document.filename == filename
         assert embedder.call_count == 1
-        assert (await client.get("/documents")).json()["total"] == 1
 
         # Versions predating adaptive chunking are replaced on re-upload under the same ID.
-        doc_id = document["doc_id"]
+        doc_id = document.doc_id
         repo.documents[doc_id] = repo.documents[doc_id].model_copy(update={"chunking_version": None})
-        reindexed = await client.post("/ingest", files={"file": ("Đổi tên.pdf", pdf, "application/pdf")})
-        assert reindexed.status_code == 200 and not reindexed.json()["is_duplicate"]
-        assert reindexed.json()["document"]["doc_id"] == doc_id
-        assert reindexed.json()["document"]["filename"] == filename
+        reindexed = await ingest.ingest_document(content=pdf, filename="Đổi tên.pdf")
+        assert not reindexed.is_duplicate
+        assert reindexed.document.doc_id == doc_id
+        assert reindexed.document.filename == filename
         assert len(repo.chunks[doc_id]) == 1 and embedder.call_count == 2
 
         chat.rewrite_response = RewriteResult(
@@ -140,11 +132,9 @@ async def test_upload_ask_and_cite_the_actual_indexed_page(test_settings, monkey
         ask = {
             "question": "Hạn nộp là khi nào?",
             "history": [{"role": "user", "content": "Tôi muốn hỏi về học bổng."}],
-            "filters": {"doc_id": document["doc_id"], "filename": filename},
+            "filters": SearchFilters(doc_id=document.doc_id, filename=filename),
         }
-        response = await client.post("/ask", json=ask)
-        assert response.status_code == 200, response.text
-        answer = response.json()
+        answer = await gemini.run(**ask)
         assert answer["is_rewritten"]
         assert answer["standalone_question"] == chat.rewrite_response.standalone_question
         assert answer["answer"].split("\n\n")[:2] == ["## Hạn nộp", f"{EVIDENCE} [{filename}, trang 2]"]
@@ -152,38 +142,30 @@ async def test_upload_ask_and_cite_the_actual_indexed_page(test_settings, monkey
         assert "Mục không có nguồn" not in answer["answer"]
         assert "\nNguồn\n" in answer["answer"]
         assert len(answer["claims"]) == 2 and len(answer["sources"]) == 1
-        assert answer["sources"][0]["page_number"] == 2
-        assert answer["claims"][0]["chunk_ids"] == [chunk.chunk_id]
-        assert [claim["heading"] for claim in answer["claims"]] == ["Hạn nộp", "Hạn nộp"]
-        assert answer["chat_provider"] == "gemini"
+        assert answer["sources"][0].page_number == 2
+        assert answer["claims"][0].chunk_ids == [chunk.chunk_id]
+        assert [claim.heading for claim in answer["claims"]] == ["Hạn nộp", "Hạn nộp"]
         assert not ollama_calls
 
-        ollama = await client.post("/ask", json={**ask, "chat_provider": "ollama"})
-        assert ollama.status_code == 200, ollama.text
-        assert ollama.json() == {**answer, "chat_provider": "ollama", "request_id": ollama.json()["request_id"]}
+        def same_answer(result):  # what the API returns, without the per-request log id
+            return AskResponse.model_validate(result).model_dump(exclude={"request_id"})
+
+        assert same_answer(await ollama.run(**ask)) == same_answer(answer)
         assert ollama_calls == ["RouteDecision", "RewriteResult", "GroundedAnswerPayload"]
 
-        direct = await client.post("/ask", json={"question": "Xin chào", "chat_provider": "ollama"})
-        assert direct.status_code == 200
-        assert direct.json()["answer"] == "Xin chào từ Ollama!"
+        direct = await ollama.run(question="Xin chào")
+        assert direct["answer"] == "Xin chào từ Ollama!"
         assert ollama_calls[-2:] == ["RouteDecision", None]
-
-        invalid = await client.post("/ask", json={**ask, "chat_provider": "unknown"})
-        assert invalid.status_code == 400
-        assert "chat_provider" in invalid.json()["detail"]
 
         async def ollama_offline(*args, **kwargs):
             raise httpx.ConnectError("Simulated connection failure")
 
         monkeypatch.setattr(ollama_http, "post", ollama_offline)
-        unavailable = await client.post("/ask", json={**ask, "chat_provider": "ollama"})
-        assert unavailable.status_code == 503
-        assert "Ollama" in unavailable.json()["detail"]
-        explicit_gemini = await client.post("/ask", json={**ask, "chat_provider": "gemini"})
-        assert explicit_gemini.status_code == 200
-        assert explicit_gemini.json() == {**answer, "request_id": explicit_gemini.json()["request_id"]}
+        with pytest.raises(ExternalServiceError) as unavailable:
+            await ollama.run(**ask)
+        assert unavailable.value.status_code == 503
+        assert "Ollama" in unavailable.value.user_message
+        assert same_answer(await gemini.run(**ask)) == same_answer(answer)
 
-        filtered = {**ask, "filters": {**ask["filters"], "filename": "Khác.pdf"}}
-        answer = (await client.post("/ask", json=filtered)).json()
-        assert answer["insufficient_context"] and not answer["sources"]
-
+        filtered = await gemini.run(**{**ask, "filters": SearchFilters(doc_id=document.doc_id, filename="Khác.pdf")})
+        assert filtered["insufficient_context"] and not filtered["sources"]

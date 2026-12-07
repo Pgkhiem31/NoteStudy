@@ -173,7 +173,7 @@ async def main() -> None:
     ap.add_argument("--questions", default=str(QUESTIONS))
     args = ap.parse_args()
 
-    settings = Settings().model_copy(update={"bm25_execution_mode": "python", "bm25_page_size": 100})  # as AccountIndex
+    settings = Settings().model_copy(update={"bm25_page_size": 100})  # as AccountIndex
     questions = yaml.safe_load(open(args.questions, encoding="utf-8"))["questions"]
     if args.only:
         wanted = set(args.only.split(","))

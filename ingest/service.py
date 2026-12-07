@@ -61,18 +61,6 @@ class IngestService:
             f"{int(self._tokenizer.fold_accents)}:{int(self._tokenizer.include_bigrams)}"
         )
 
-    async def ingest_pdf(
-        self,
-        *,
-        pdf_bytes: bytes,
-        filename: str,
-        title: str | None = None,
-        tags: list[str] | None = None,
-        note_id: str | None = None,
-    ) -> IngestResult:
-        """Retain the original entry point for existing PDF callers."""
-        return await self.ingest_document(content=pdf_bytes, filename=filename, title=title, tags=tags, note_id=note_id)
-
     def document_id(self, content: bytes, filename: str, note_id: str | None) -> str:
         extension = require_supported_document(_clean_filename(filename))
         return compute_doc_id(

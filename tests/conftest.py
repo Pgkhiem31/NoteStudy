@@ -106,9 +106,6 @@ class InMemoryDocumentRepository:
     async def get_document(self, doc_id: str) -> DocumentMetadata | None:
         return self.documents.get(doc_id)
 
-    async def list_documents(self) -> list[DocumentMetadata]:
-        return list(self.documents.values())
-
     async def upsert_document_with_chunks(
         self,
         *,
