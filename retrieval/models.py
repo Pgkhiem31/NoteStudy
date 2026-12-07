@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -82,3 +82,16 @@ class RerankedChunk(BaseModel):
     content: str
     rerank_score: float
     rrf_score: float = 0.0
+
+
+class OverviewBudget(NamedTuple):
+    """How much of a note one summary reads: model calls, their size, and how many run at once."""
+
+    batches: int
+    chunks: int  # per call
+    chars: int  # per call
+    parallel: int
+
+
+# Sized for a small local model (qwen3:4b with num_ctx 8192) that answers one call at a time.
+SMALL_MODEL_OVERVIEW = OverviewBudget(batches=10, chunks=12, chars=7_600, parallel=1)

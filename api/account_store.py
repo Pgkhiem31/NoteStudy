@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from config.errors import ConfigurationError, ExternalServiceError
 from config.settings import Settings
 from ingest.models import DocumentMetadata
+from retrieval.models import PersistedBM25Chunk, SearchFilters
 from retrieval.supabase_store import SupabaseStore
 
 BUCKET = "notestudy-documents"
@@ -155,11 +156,26 @@ class AccountIndex(SupabaseStore):
     """Use the existing scoring and ingest pipeline with owner-scoped RPCs."""
 
     def __init__(self, account: AccountStore, note_id: str, attempt: str | None = None) -> None:
-        settings = account.settings.model_copy(update={"bm25_execution_mode": "python", "bm25_page_size": 100})
+        settings = account.settings.model_copy(update={"bm25_page_size": 100})
         super().__init__(settings=settings, http_client=account.client)
         self.account = account
         self.note_id = note_id
         self.attempt = attempt
+        self._chunk_pages: dict[tuple[str, int, int], asyncio.Task[list[PersistedBM25Chunk]]] = {}
+
+    async def list_filtered_bm25_chunks(
+        self, *, filters: SearchFilters, limit: int, offset: int
+    ) -> list[PersistedBM25Chunk]:
+        """Read each page once per instance (one question), however many search queries score it.
+
+        Keyword search runs once per search query, at the same time, and each run reads the whole note.
+        Sharing the task means the concurrent runs wait for one read instead of each sending their own.
+        """
+        key = (filters.model_dump_json(), limit, offset)
+        if key not in self._chunk_pages:
+            self._chunk_pages[key] = asyncio.ensure_future(
+                super().list_filtered_bm25_chunks(filters=filters, limit=limit, offset=offset))
+        return await self._chunk_pages[key]
 
     async def get_document(self, doc_id: str) -> DocumentMetadata | None:
         rows = await self.account.rows(

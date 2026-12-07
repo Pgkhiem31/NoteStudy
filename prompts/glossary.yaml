@@ -10,14 +10,18 @@ terms:
     en: [Vietnam National University Ho Chi Minh City, "Vietnam National University, Ho Chi Minh City", VNU-HCM, VNU HCM, VNUHCM]
   - vi: Đại học Quốc gia Hà Nội (ĐHQG-HN)
     en: [Vietnam National University Hanoi, "Vietnam National University, Hanoi", VNU-HN, VNU Hanoi]
-  - vi: Trường Đại học Khoa học Tự nhiên
-    en: [University of Science, VNU-HCMUS, HCMUS, VNU University of Science]
+  # A bare "University of Science" is left out: it would also rewrite "Tokyo University of Science" and
+  # "Hong Kong University of Science and Technology". Spellings may span lines, as on a cover page.
+  - vi: Trường Đại học Khoa học Tự nhiên, Đại học Quốc gia Thành phố Hồ Chí Minh (ĐHQG-HCM)
+    en: [Vietnam National University Ho Chi Minh City University of Science, "University of Science, VNU-HCM", VNU-HCMUS, HCMUS]
+  - vi: Trường Đại học Khoa học Tự nhiên, Đại học Quốc gia Hà Nội (ĐHQG-HN)
+    en: [VNU University of Science, Vietnam National University Hanoi University of Science]
   - vi: Trường Đại học Bách khoa Hà Nội
     en: [Hanoi University of Science and Technology, HUST]
   - vi: Trường Đại học Bách khoa
     en: [Ho Chi Minh City University of Technology, HCMUT]
   - vi: Trường Đại học Công nghệ Thông tin
-    en: [University of Information Technology, UIT]
+    en: [University of Information Technology, VNU-HCM University of Information Technology]
   - vi: Khoa Công nghệ Thông tin
     en: [Faculty of Information Technology]
   - vi: Thành phố Hồ Chí Minh

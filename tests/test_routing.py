@@ -16,6 +16,7 @@ from graph.state import (
     RewriteResult,
     RouteDecision,
 )
+from ingest.models import DocumentMetadata
 from retrieval.fusion import ReciprocalRankFusion
 from retrieval.models import PersistedBM25Chunk, RetrievedChunk, SearchFilters
 from tests.conftest import (
@@ -99,7 +100,7 @@ async def test_routing_pdf_branch_with_filters(test_settings):
     assert len(res["request_id"]) == 12
 
 
-@pytest.mark.parametrize(("page_count", "covered_count"), [(0, 0), (7, 7), (15, 15), (100, 96)])
+@pytest.mark.parametrize(("page_count", "covered_count"), [(0, 0), (7, 7), (15, 15), (130, 120)])
 @pytest.mark.parametrize(("question", "language", "location_unit", "sources_heading", "empty_answer_start"), [
     ("Tóm tắt những ý chính trong tài liệu.", "Vietnamese", "trang", "Nguồn", "Tài liệu được chọn"),
     ("Summarize the main ideas in the document.", "English", "page", "Sources", "The selected documents"),
@@ -582,7 +583,8 @@ async def test_keyword_search_answers_when_the_embedding_service_fails(test_sett
 
 
 @pytest.mark.asyncio
-async def test_overview_of_several_files_reads_and_merges_each_file(test_settings):
+@pytest.mark.parametrize("ticked", [["team", "dc"], None])  # None: every file ticked, so no doc_ids are sent
+async def test_overview_of_several_files_reads_and_merges_each_file(test_settings, ticked):
     sizes = {"team": 73, "dc": 38}  # the first file alone used to fill the whole budget
     reads = []
 
@@ -622,11 +624,14 @@ async def test_overview_of_several_files_reads_and_merges_each_file(test_setting
         vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
         fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus(),
     )
-    result = await service.run(question="Tóm tắt tài liệu", filters=SearchFilters(doc_ids=["team", "dc"]))
+    documents = [DocumentMetadata(doc_id=doc, filename=f"{doc}.pdf", page_count=size, chunk_count=size)
+                 for doc, size in sizes.items()]
+    result = await service.run(question="Tóm tắt tài liệu", filters=SearchFilters(doc_ids=ticked),
+                               documents=documents)
 
     assert reads == ["team", "dc"]
     assert all(len(files) == 1 for files in batch_docs)  # a batch never mixes files
-    assert sorted(len([1 for files in batch_docs if files == {f"{doc}.pdf"}]) for doc in sizes) == [4, 4]
+    assert sorted(len([1 for files in batch_docs if files == {f"{doc}.pdf"}]) for doc in sizes) == [4, 6]
     assert sorted(map(sorted, reduce_docs)) == [["dc.pdf"], ["team.pdf"]]
     cited = {source.chunk_id.split("-")[0] for source in result["sources"]}
     assert cited == {"team", "dc"}
@@ -634,3 +639,46 @@ async def test_overview_of_several_files_reads_and_merges_each_file(test_setting
     labels = list(dict.fromkeys(claim.document for claim in result["claims"]))
     assert labels == ["dc.pdf", "Tóm tắt (team.pdf)"]
     assert "## 1. dc.pdf" in result["answer"] and "## 2. Tóm tắt (team.pdf)" in result["answer"]
+
+
+@pytest.mark.asyncio
+async def test_overview_batches_of_a_long_context_model_run_together_and_keep_reading_order(test_settings):
+    from retrieval.models import OverviewBudget
+
+    rows = [PersistedBM25Chunk(chunk_id=f"c{i}", doc_id="doc1", filename="tailieu.pdf", page_number=i + 1,
+                               chunk_index=0, content=f"Ý số {i + 1}.", term_freqs={"y": 1}, doc_len=1)
+            for i in range(4)]
+
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+            return rows[offset:offset + limit]
+
+    class ParallelChat(MockStructuredChatProvider):
+        overview_budget = OverviewBudget(batches=4, chunks=1, chars=10_000, parallel=4)
+
+        def __init__(self):
+            super().__init__()
+            self.running = self.most = 0
+
+        async def complete_structured(self, *, system_prompt, user_prompt, schema):
+            if schema is not GroundedAnswerPayload or "<overview_batch>" not in user_prompt:
+                return await super().complete_structured(system_prompt=system_prompt, user_prompt=user_prompt,
+                                                         schema=schema)
+            text = ElementTree.fromstring(f"<r>{user_prompt}</r>").find(".//chunk").text.strip()
+            page = int(text[5:-1])
+            self.running += 1
+            self.most = max(self.most, self.running)
+            await asyncio.sleep(0.01 * (5 - page))  # later pages answer first
+            self.running -= 1
+            return GroundedAnswerPayload(claims=[ClaimItem(text=text, chunk_ids=["C1"])])
+
+    chat = ParallelChat()
+    chat.route_response = RouteDecision(route="pdf", answer_language="vi", retrieval_mode="overview")
+    service = GraphService(
+        settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus(),
+    )
+    result = await service.run(question="Tóm tắt tài liệu")
+    assert chat.most == 4
+    assert [claim.text for claim in result["claims"]] == [f"Ý số {page}." for page in range(1, 5)]

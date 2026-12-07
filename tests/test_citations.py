@@ -29,12 +29,14 @@ def test_glossary_writes_english_names_in_vietnamese():
     from graph.glossary import vietnamese_names
 
     text = vietnamese_names(COVER + "\nHo  Chi Minh City, October 2026. Hanoian.")
-    assert text == (
-        "Đại học Quốc gia Thành phố Hồ Chí Minh (ĐHQG-HCM)\nTrường Đại học Khoa học Tự nhiên\n"
+    assert text == (  # a spelling may span lines, as on this cover page
+        "Trường Đại học Khoa học Tự nhiên, Đại học Quốc gia Thành phố Hồ Chí Minh (ĐHQG-HCM)\n"
         "Khoa Công nghệ Thông tin\nThành phố Hồ Chí Minh, October 2026. Hanoian."  # whole words only
     )
     longest = vietnamese_names("Hanoi University of Science and Technology")
     assert longest == "Trường Đại học Bách khoa Hà Nội"
+    for other in ["Tokyo University of Science", "Hong Kong University of Science and Technology", "a UIT program"]:
+        assert vietnamese_names(other) == other  # not a Vietnamese school
 
 
 def test_only_vietnamese_answers_get_glossary_names():

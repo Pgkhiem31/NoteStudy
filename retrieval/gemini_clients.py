@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 from config.errors import ConfigurationError, ExternalServiceError
 from config.logging import get_logger
 from config.settings import Settings
+from retrieval.models import OverviewBudget
 from retrieval.retry import TransientHTTPStatusError, with_retries
 
 T = TypeVar("T", bound=BaseModel)
@@ -115,6 +116,10 @@ class _GeminiClient:
 
 class GeminiChatClient(_GeminiClient):
     """Generate direct responses or JSON validated against a Pydantic schema."""
+
+    # A long context reads a three-file note (~230 excerpts) whole; calls stay well under the HTTP timeout,
+    # and four at a time keep the wait near three calls.
+    overview_budget = OverviewBudget(batches=12, chunks=28, chars=26_000, parallel=4)
 
     async def complete_structured(
         self, *, system_prompt: str, user_prompt: str, schema: type[T]

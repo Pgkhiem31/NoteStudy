@@ -42,12 +42,8 @@ from retrieval.interfaces import (
     StructuredChatProvider,
     VectorRetriever,
 )
-from retrieval.models import PersistedBM25Chunk, RerankedChunk, SearchFilters
+from retrieval.models import SMALL_MODEL_OVERVIEW, OverviewBudget, PersistedBM25Chunk, RerankedChunk, SearchFilters
 
-_OVERVIEW_CHUNK_LIMIT = 96
-_OVERVIEW_BATCH_LIMIT = 8
-_OVERVIEW_BATCH_CHARS = 7_600
-_OVERVIEW_BATCH_CHUNKS = 12
 _OVERVIEW_REDUCE_LIMIT = 16  # ideas kept per file, shared evenly by its batches
 _OVERVIEW_READ_LIMIT = 400  # chunks read per document; batches are then spread over the whole document
 # Router, rewrite and direct answers need the gist of a past answer; five summaries of ~7k chars overflow num_ctx.
@@ -65,14 +61,15 @@ _EN_DOCUMENT_SUMMARY = re.compile(
 _MODEL_TITLE_NOISE = re.compile(r"[#*`\[\]<>]|\b(?:trang|page)\s*\d", re.IGNORECASE)
 
 
-def _pack_overview_batches(chunks: Sequence[PersistedBM25Chunk]) -> list[list[PersistedBM25Chunk]]:
+def _pack_overview_batches(chunks: Sequence[PersistedBM25Chunk],
+                           budget: OverviewBudget = SMALL_MODEL_OVERVIEW) -> list[list[PersistedBM25Chunk]]:
     """Cut one document's chunks, in reading order, into batches that fit one model call."""
     batches: list[list[PersistedBM25Chunk]] = []
     batch: list[PersistedBM25Chunk] = []
     batch_chars = 0
     for chunk in chunks:
         size = len(escape(chunk.content)) + len(chunk.filename) + 64
-        if batch and (batch_chars + size > _OVERVIEW_BATCH_CHARS or len(batch) == _OVERVIEW_BATCH_CHUNKS):
+        if batch and (batch_chars + size > budget.chars or len(batch) == budget.chunks):
             batches.append(batch)
             batch, batch_chars = [], 0
         batch.append(chunk)
@@ -191,6 +188,7 @@ def build_notestudy_graph(
     """Compile and return the executable LangGraph pipeline."""
     router_provider = router_provider or chat_provider
     logger = get_logger("notestudy.graph", settings.log_level)
+    budget: OverviewBudget = getattr(chat_provider, "overview_budget", SMALL_MODEL_OVERVIEW)
 
     async def route_query(state: GraphState) -> dict[str, Any]:
         """Classify question into 'pdf' or 'direct' route."""
@@ -300,10 +298,12 @@ def build_notestudy_graph(
     async def read_overview(state: GraphState) -> dict[str, Any]:
         assert corpus_reader is not None
         filters = state["metadata_filter"]
-        # Read each chosen document on its own so the first file cannot use up the whole budget.
-        scopes = ([filters.model_copy(update={"doc_id": doc_id, "doc_ids": None})
-                   for doc_id in dict.fromkeys(filters.doc_ids)]
-                  if filters.doc_ids and not filters.doc_id else [filters])
+        # Read each document on its own so the first file cannot use up the whole budget. With every file
+        # ticked no doc_ids are sent, so the note's ready documents name the files.
+        doc_ids = None if filters.doc_id else (
+            filters.doc_ids or [document.doc_id for document in state.get("documents") or []])
+        scopes = ([filters.model_copy(update={"doc_id": doc_id, "doc_ids": None}) for doc_id in dict.fromkeys(doc_ids)]
+                  if doc_ids else [filters])
         per_doc: dict[str, list[PersistedBM25Chunk]] = {}
         truncated = False
         for scope in scopes:
@@ -315,13 +315,13 @@ def build_notestudy_graph(
                 per_doc.setdefault(chunk.doc_id, []).append(chunk)
         docs = sorted(per_doc.values(), key=lambda chunks: (chunks[0].filename.casefold(), chunks[0].doc_id))
         ordered = [sorted(chunks, key=lambda chunk: (chunk.page_number, chunk.chunk_index)) for chunks in docs]
-        shares = _share_overview_batches([len(_pack_overview_batches(chunks)) for chunks in ordered],
-                                         _OVERVIEW_BATCH_LIMIT)
+        shares = _share_overview_batches([len(_pack_overview_batches(chunks, budget)) for chunks in ordered],
+                                         budget.batches)
         # Batches never mix files; a file larger than its share is sampled evenly from its start to its end.
         batches = [
             batch
             for chunks, share in zip(ordered, shares)
-            for batch in _spread(_pack_overview_batches(_spread(chunks, share * _OVERVIEW_BATCH_CHUNKS)), share)
+            for batch in _spread(_pack_overview_batches(_spread(chunks, share * budget.chunks), budget), share)
         ]
 
         included = sum(len(batch) for batch in batches)
@@ -500,30 +500,44 @@ def build_notestudy_graph(
         seen_text: set[str] = set()
         batch_error: ExternalServiceError | ValueError | None = None
         answered_batches = 0
-        for batch in batches:
-            citation_chunks = {f"C{index}": chunk for index, chunk in enumerate(batch, start=1)}
+        calls = asyncio.Semaphore(budget.parallel if overview else 1)
+
+        def max_ideas_of(batch: Sequence[EvidenceChunk]) -> int:
             # Each batch adds only its share of the file's ideas, so the summary spans the whole file.
-            max_ideas = max(3, -(-_OVERVIEW_REDUCE_LIMIT // batches_per_doc[batch[0].doc_id])) if overview else 0
-            marker = f"<overview_batch>true</overview_batch>\n<max_ideas>{max_ideas}</max_ideas>\n" if overview else ""
+            return max(3, -(-_OVERVIEW_REDUCE_LIMIT // batches_per_doc[batch[0].doc_id])) if overview else 0
+
+        async def answer_batch(batch: Sequence[EvidenceChunk]) -> GroundedAnswerPayload | ExternalServiceError | ValueError:
+            citation_chunks = {f"C{index}": chunk for index, chunk in enumerate(batch, start=1)}
+            marker = (f"<overview_batch>true</overview_batch>\n<max_ideas>{max_ideas_of(batch)}</max_ideas>\n"
+                      if overview else "")
             # The query rewriter resolves follow-ups. Prior answers are not evidence.
             user_prompt = (
                 f"{marker}{_format_pdf_context_xml(citation_chunks, language == 'vi')}\n\n"
                 f"<student_question>\n{escape(question)}\n</student_question>"
             )
-            try:
-                payload = await chat_provider.complete_structured(
-                    system_prompt=rag_system,
-                    user_prompt=user_prompt,
-                    schema=GroundedAnswerPayload,
-                )
-            except (ExternalServiceError, ValueError) as error:
-                if not overview:
-                    raise
-                # One slow or malformed batch should not discard the ideas of the other batches.
-                log_stage_event(logger, "generate_grounded_answer", counts={"batch_chunks": len(batch)},
-                                status="overview_batch_failed")
-                batch_error = error
+            async with calls:
+                try:
+                    return await chat_provider.complete_structured(
+                        system_prompt=rag_system,
+                        user_prompt=user_prompt,
+                        schema=GroundedAnswerPayload,
+                    )
+                except (ExternalServiceError, ValueError) as error:
+                    if not overview:
+                        raise
+                    # One slow or malformed batch should not discard the ideas of the other batches.
+                    log_stage_event(logger, "generate_grounded_answer", counts={"batch_chunks": len(batch)},
+                                    status="overview_batch_failed")
+                    return error
+
+        # Results come back in batch order, so the ideas keep the reading order of each file.
+        results = await asyncio.gather(*(answer_batch(batch) for batch in batches))
+        for batch, payload in zip(batches, results):
+            if isinstance(payload, (ExternalServiceError, ValueError)):
+                batch_error = payload
                 continue
+            citation_chunks = {f"C{index}": chunk for index, chunk in enumerate(batch, start=1)}
+            max_ideas = max_ideas_of(batch)
             answered_batches += 1
             if payload.insufficient_context:
                 continue

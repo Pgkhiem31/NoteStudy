@@ -25,7 +25,7 @@ def _row(doc_id, index, similarity, content="giới hạn hàm số"):
 
 async def test_vector_and_keyword_search_keep_to_the_ticked_documents(test_settings):
     rows = [_row("a", 0, 0.5), _row("a", 1, 0.2), _row("b", 0, 0.9), _row("c", 0, 0.99), _row("c", 1, 0.98)]
-    store = PerDocumentStore(test_settings.model_copy(update={"bm25_execution_mode": "python"}), rows)
+    store = PerDocumentStore(test_settings, rows)
     ticked = SearchFilters(doc_ids=["a", "b"], tags=["note"])
 
     found = await store.search_vector(query_embedding=[0.1] * 8, filters=ticked, top_k=2)
@@ -40,3 +40,33 @@ async def test_vector_and_keyword_search_keep_to_the_ticked_documents(test_setti
     store.calls.clear()
     await store.search_vector(query_embedding=[0.1] * 8, filters=SearchFilters(doc_id="c", doc_ids=["a"]), top_k=2)
     assert store.calls == [("match_chunks_vector", "c")]
+
+
+async def test_one_question_reads_the_note_once_for_all_its_search_queries(test_settings):
+    import asyncio
+
+    import httpx
+
+    from api.account_store import AccountIndex, AccountStore
+
+    rows = [_row("a", index, 0.5) for index in range(150)] + [_row("b", index, 0.5) for index in range(30)]
+    calls = []
+
+    class CountingIndex(AccountIndex):
+        async def _rpc(self, fn_name, payload):
+            calls.append((payload["filter_doc_id"], payload["page_offset"]))
+            await asyncio.sleep(0)  # let the other searches start before this read returns
+            found = [row for row in rows if payload["filter_doc_id"] in (None, row["doc_id"])]
+            return found[payload["page_offset"]:payload["page_offset"] + payload["page_limit"]]
+
+    async with httpx.AsyncClient() as client:
+        index = CountingIndex(AccountStore(test_settings, client, "token"), "note")
+        filters = SearchFilters(doc_ids=["a", "b"])
+        results = await asyncio.gather(*(
+            index.search_bm25(query_text=query, filters=filters, top_k=5)
+            for query in ["giới hạn", "giới hạn hàm số", "các giới hạn"]
+        ))
+
+    assert all(results)
+    # a: two pages of 100, b: one page; the same for three queries instead of three times over
+    assert sorted(calls) == [("a", 0), ("a", 100), ("b", 0)]
