@@ -4,6 +4,41 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261207-07 — Tóm tắt note lớn: "Lượt này đã đọc 96 đoạn…"
+
+- **Trạng thái** — Đã sửa, Ollama chạy thật đạt, Gemini chưa thử được (hết quota/503), chưa commit · 2026-12-07 (UTC+7).
+- **Nguyên nhân** — Tóm tắt đọc tối đa 8 lô × 12 đoạn = 96 đoạn cho mọi mô hình; note Calculus giờ có 3 tệp, 232 đoạn. Ảnh người dùng (Gemini) ghi 86 đoạn vì một lô lỗi 503.
+- **Đã làm** — `OverviewBudget` (`retrieval/models.py`): mỗi chat client tự khai báo; mặc định (Ollama) 10 lô × 12 đoạn, 7.600 ký tự, chạy lần lượt (người dùng muốn nâng Ollama "một tí"); `GeminiChatClient.overview_budget` 12 lô × 28 đoạn, 26.000 ký tự, 4 lô cùng lúc (tối đa 336 đoạn). `generate_grounded_answer` chạy các lô qua `asyncio.gather` + Semaphore, ghép kết quả theo thứ tự lô. Bỏ hằng `_OVERVIEW_CHUNK_LIMIT` không dùng.
+- **Kiểm tra** — `pytest -q` 95 passed (test mới: 4 lô chạy cùng lúc, ý giữ thứ tự trang; sửa kỳ vọng 96→120 đoạn và chia lô [4, 6]). Ollama thật trên dump 3 tệp: 120/232 đoạn, 10 lô, 73 s, 3 mục đúng 3 tệp. Gemini thật: đọc đủ 232 đoạn thành 10 lô nhưng mọi lô lỗi 503/429 (quota hết, "high demand").
+- **Ghi chú** — Vòng import `retrieval` → `interfaces` → `ingest` → `interfaces` có từ trước (HEAD cũng lỗi khi import `retrieval.gemini_clients` đầu tiên); app không bị vì `api.main` import theo thứ tự khác.
+- **Bước tiếp theo** — Khi Gemini có quota: chạy `scratchpad/run_overview_p.py calculus3.json gemini`, xem thời gian và lỗi 429 khi 4 lô cùng lúc (gói miễn phí có thể cần giảm `parallel`).
+
+### P-20261207-06 — Đo mục 4: lưu chỉ mục tệp lớn bằng một lần `ns_commit_index`
+
+- **Trạng thái** — Đã đo, chưa sửa · 2026-12-07 (UTC+7).
+- **Cách đo** — Script `scratchpad/measure_commit.py`: tài khoản thử tạm (đã xóa), đăng nhập thật nên chạy dưới vai `authenticated` (`statement_timeout=8s`), gọi đúng `AccountIndex.upsert_document_with_chunks`; chữ lấy từ tài liệu thật, vector ngẫu nhiên 1536 chiều. Tài liệu thật trung bình ~4 đoạn/trang.
+- **Kết quả** — 100 đoạn 2,1 MB 27 s lưu được; 200 đoạn 4,2 MB 37 s được; 300 đoạn 6,4 MB 99 s được; 350 đoạn 7,4 MB 137 s được; 400 đoạn 8,5 MB 124 s và 109 s được (2 lần); 500 đoạn 10,6 MB 149 s lỗi 500 (log Postgres: `canceling statement due to statement timeout`); 1000 đoạn lỗi tương tự; 2000 và 4000 đoạn (42–85 MB) đứt kết nối. Mạng lên Supabase từ máy này chỉ ~0,7–1 Mbit/s (10–12 s/MB), chiếm phần lớn thời gian. Ngưỡng: giữa 400 và 500 đoạn, tức tệp chữ dày ~100–120 trang; mỗi tệp tính riêng.
+- **Phát hiện thêm** — (a) Python 3.10 `datetime.fromisoformat` không đọc mốc có 5 chữ số micro-giây Postgres trả về (`retrieval/supabase_store.py:_parse_datetime`); ~1/10 lần tải, tệp vẫn "ready" nhưng log `account_index_failed`. Sửa: bỏ `_parse_datetime`, để pydantic đọc. (b) Xóa tài khoản trong Supabase Auth lỗi `permission denied for table ns_notes` khi người dùng có Note: trigger `notestudy_private.touch_parent` (xóa dây chuyền `ns_files`/`ns_exchanges`) cập nhật `ns_notes` dưới vai `supabase_auth_admin`.
+- **Bước tiếp theo** — Chờ người dùng chọn sửa: chia lần lưu chỉ mục thành nhiều lô (và bớt dữ liệu gửi: `tokens` trùng `term_freqs`), (a), (b).
+
+### P-20261207-05 — Xóa chế độ cục bộ (bản cũ không đăng nhập)
+
+- **Trạng thái** — Xong, chưa commit · 2026-12-07 (UTC+7).
+- **Quyết định của người dùng (2026-12-07)** — Xóa chế độ cục bộ (`NOTESTUDY_LOCAL_MODE`). Giữ nguyên `.notestudy/notes.sqlite3` (3 note, 4 tệp, 13 lượt hỏi đáp cũ) và các bảng cũ trên Supabase; ứng dụng không đọc chúng nữa.
+- **Kế hoạch** — (1) Gỡ route cục bộ trong `api/app.py` (`/ingest`, `/ask`, `/documents`, `/notes*`) và nhánh cục bộ trong `api/main.py`. (2) Xóa `api/note_store.py`, `api/note_service.py`, `sql/001`–`003`, model và setting không còn dùng; chuyển `note_tag`, `timestamp` sang mã tài khoản. (3) Chuyển `test_e2e.py`, `test_office_ingest.py` (phần notebook), `test_notes.py` sang chế độ tài khoản, không bỏ test. (4) README, SUPABASE.md, `.env.example`.
+- **Đã làm** — `api/app.py` chỉ còn xử lý lỗi, chặn ghi từ trang khác, phục vụ giao diện và gắn route tài khoản (`account_router` bắt buộc). `api/main.py` luôn dùng route tài khoản. Xóa `note_store.py`, `note_service.py`; `note_tag`, `timestamp` chuyển vào `account_routes.py`. Xóa model `ChatTurn`, `AskRequest`, `IngestResponse`, `DocumentsListResponse`, `ErrorResponse`; setting `notestudy_local_mode`, `notes_db_path`, `bm25_execution_mode`; `IngestService.ingest_pdf`; `list_documents`, `adopt_legacy_documents`, `delete_note_document(s)`, nhánh BM25 bằng RPC và đường gọi bằng secret key của `SupabaseStore` (giờ là lớp nền, `_rpc` do `AccountIndex` cung cấp). `/auth/config` chỉ trả `url`, `key`. Frontend bỏ chế độ `local` (`App.tsx`, `Landing.tsx`, `auth.ts`). Xóa `sql/001`–`003`, `tests/test_supabase_contract.py`. Giữ `supabase_secret_key` trong settings vì script chẩn đoán ở `H:/NoteStudy_diag` còn đọc.
+- **Test chuyển sang** — `test_e2e.py`: IngestService + GraphService thật (PDF thật, Gemini mock, Ollama client qua MockTransport), giữ mọi kiểm tra cũ trừ route HTTP. `test_notes.py`: phạm vi theo tên tệp/tệp chọn ở mức graph, giữ `NotebookChat`, `ScopedSearch`, `PDF`. `test_office_ingest.py`: DOCX/PPTX lập chỉ mục và trích "mục 2", "slide 3". `test_account_routes.py` thêm: chặn Origin khác (403, không gọi Supabase), đổi tên, xóa lịch sử, `doc_ids` ngoài note → 400.
+- **Kiểm tra** — `pytest -q` 94 passed (bỏ 3 test chỉ của bản cũ); `tsc`, `npm run build` đạt; import `api.main` thật: chỉ còn route `/auth/config`, `/notes*`; `/` 200, `/notes` không token 401, `/ask` cũ 404.
+- **Bước tiếp theo** — Người dùng khởi động lại backend. Chưa commit.
+
+### P-20261207-04 — Sửa mục 1, 2, 3 của lần rà soát toàn dự án
+
+- **Trạng thái** — Xong, chưa commit · 2026-12-07 (UTC+7).
+- **Rà soát** — Báo cáo ponytail-audit: 1 bảng thuật ngữ đổi sai tên trường khác; 2 tick tất cả thì tóm tắt đọc chung tối đa 400 đoạn, tệp cuối có thể mất; 3 mỗi câu hỏi tải lại toàn bộ note cho từng câu truy vấn BM25; 4 `ns_commit_index` gửi cả tệp một lần (mục 6 cũ, chưa đo); 5 hai bản API note (chế độ cục bộ, ~600 dòng, `.env` không bật); 6 thiếu test tiếng Anh cho kiểm tra địa danh; 7 lịch sử giữ đoạn trích của tệp đã xóa.
+- **Đã làm** — (1) `prompts/glossary.yaml`: bỏ "University of Science" và "UIT" trần; KHTN chỉ khớp khi đi sau tên ĐHQG-HCM (khớp được qua xuống dòng như trang bìa) hoặc dạng viết tắt rõ. (2) `read_overview`: không có `doc_ids` thì lấy `state["documents"]` để đọc riêng từng tệp. (3) `AccountIndex.list_filtered_bm25_chunks` nhớ từng trang theo (filters, limit, offset) bằng task dùng chung, nên các câu truy vấn chạy song song chỉ đọc note một lần. Test: các trường nước ngoài giữ nguyên tên; test nhiều tệp thêm trường hợp `ticked=None` (hỏng trên mã cũ); `test_one_question_reads_the_note_once_for_all_its_search_queries` (hỏng trên mã cũ).
+- **Kiểm tra** — `pytest -q` 97 passed. Chạy thật Ollama, không gửi `doc_ids`: đọc 2 tệp (86 đoạn, 8 lô), 46 s, trang 1 ghi "Trường Đại học Khoa học Tự nhiên, Đại học Quốc gia Thành phố Hồ Chí Minh (ĐHQG-HCM)".
+- **Bước tiếp theo** — Người dùng khởi động lại backend. Còn treo: mục 4 (đo tệp lớn), 5 (quyết định bỏ chế độ cục bộ), 6, 7.
+
 ### P-20261207-03 — Tóm tắt note nhiều tệp chỉ trả lời về một tệp
 
 - **Trạng thái** — Đã sửa mã, chưa thử trên giao diện thật, chưa commit · 2026-12-07 (UTC+7).
