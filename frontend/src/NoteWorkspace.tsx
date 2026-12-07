@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import { ApiError, ask, clearNoteHistory, documentLocationUnit, getNote, listUploads, retryUpload, uploadDocument } from "./api";
+import { ApiError, ask, clearNoteHistory, deleteUpload, documentLocationUnit, getNote, listUploads, retryUpload, uploadDocument } from "./api";
 import type { Answer, Note, NoteExchange, NoteUpload, Provider } from "./api";
 import { AnswerContent } from "./AnswerContent";
 import { ActionDialog, Brand } from "./NoteManagement";
@@ -30,6 +30,8 @@ function exchangeMessages(exchange: NoteExchange): Message[] {
   ];
 }
 
+const excludedKey = (noteId: string) => "notestudy:unticked:" + noteId;
+
 export function NoteWorkspace({ noteId }: { noteId: string }) {
   const [note, setNote] = useState<Note | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -40,7 +42,11 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
   const [refreshingUploads, setRefreshingUploads] = useState(false);
   const [retryingUploads, setRetryingUploads] = useState<string[]>([]);
   const [localUploads, setLocalUploads] = useState<LocalUpload[]>([]);
-  const [selectedDocId, setSelectedDocId] = useState<string>();
+  // Unticked documents, remembered per note on this device; a new upload starts ticked.
+  const [excluded, setExcluded] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(excludedKey(noteId)) ?? "[]"); } catch { return []; }
+  });
+  const [removing, setRemoving] = useState<NoteUpload | null>(null);
   const [provider, setProvider] = useState<Provider>("gemini");
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -147,19 +153,34 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
   }
 
   const documents = uploads.flatMap((upload) => upload.status === "ready" && upload.document ? [upload.document] : []);
-  const selected = documents.find((document) => document.doc_id === selectedDocId);
+  const used = documents.filter((document) => !excluded.includes(document.doc_id));
+  const scope = used.length === documents.length ? "Phạm vi: Tất cả tài liệu"
+    : used.length === 0 ? "Chưa chọn tài liệu nào"
+    : used.length === 1 ? "Phạm vi: " + used[0].filename
+    : `Phạm vi: ${used.length} trong ${documents.length} tài liệu`;
+
+  function setTicked(next: string[]) {
+    setExcluded(next);
+    try { localStorage.setItem(excludedKey(noteId), JSON.stringify(next)); } catch { /* private mode: keep it for this visit */ }
+  }
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = question.trim();
     if (!note || !text || asking.current || showClear) return;
+    if (documents.length && !used.length) {
+      setMessages((items) => [...items, { id: "draft:" + nextId.current++ + ":error", kind: "error",
+        text: "Hãy tick ít nhất một tài liệu trong thư viện trước khi hỏi.", canSwitch: false }]);
+      return;
+    }
     const id = "draft:" + nextId.current++;
     asking.current = true;
     setBusy(true);
     setQuestion("");
     setMessages((items) => [...items, { id, kind: "question", text, time: new Date().toISOString() }]);
     try {
-      const exchange = await ask(noteId, text, provider, selected?.doc_id);
+      const exchange = await ask(noteId, text, provider,
+        used.length < documents.length ? used.map((document) => document.doc_id) : undefined);
       const [savedQuestion, answer] = exchangeMessages(exchange);
       setMessages((items) => [...items.map((item) => item.id === id ? { ...savedQuestion, id } : item), answer]);
     } catch (error) {
@@ -220,7 +241,8 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                 <p id="fileFormats" className="doc-meta">PDF, DOCX, PPTX</p>
               </div>
               {documents.length > 1 && <button type="button" className="btn btn-quiet all-files"
-                aria-pressed={!selected} onClick={() => setSelectedDocId(undefined)}>Hỏi trên tất cả tệp</button>}
+                onClick={() => setTicked(used.length === documents.length ? documents.map((document) => document.doc_id) : [])}>
+                {used.length === documents.length ? "Bỏ chọn tất cả" : "Chọn tất cả tài liệu"}</button>}
               {uploadError && <div><p className="status-bar error" role="alert">{uploadError}</p>
                 <button className="btn btn-quiet" disabled={refreshingUploads} onClick={async () => {
                   setRefreshingUploads(true);
@@ -234,13 +256,17 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                 {uploads.map((upload) => {
                   const document = upload.document;
                   if (upload.status === "ready" && document) {
-                    const active = selected?.doc_id === document.doc_id;
-                    return <button key={upload.id} type="button" className={"doc-item" + (active ? " selected" : "")}
-                      aria-pressed={active} onClick={() => setSelectedDocId(active ? undefined : document.doc_id)}>
-                      <span className="doc-name">{document.filename}</span>
-                      <span className="doc-meta">{document.page_count} {documentLocationUnit(document.filename)}, {document.chunk_count} đoạn</span>
-                      <span className="file-state ready">{uploadLabels.ready}</span>
-                    </button>;
+                    const ticked = !excluded.includes(document.doc_id);
+                    return <div key={upload.id} className={"doc-item" + (ticked ? " selected" : "")}>
+                      <label className="doc-pick">
+                        <input type="checkbox" checked={ticked} onChange={() => setTicked(ticked
+                          ? [...excluded, document.doc_id] : excluded.filter((id) => id !== document.doc_id))} />
+                        <span className="doc-name">{document.filename}</span>
+                        <span className="doc-meta">{document.page_count} {documentLocationUnit(document.filename)}, {document.chunk_count} đoạn</span>
+                      </label>
+                      <button type="button" className="icon-btn" aria-label={"Xóa " + document.filename}
+                        title="Xóa khỏi NoteStudy" onClick={() => setRemoving(upload)}><StudyIcon name="trash" /></button>
+                    </div>;
                   }
                   const retrying = retryingUploads.includes(upload.id);
                   return <div className="file-job" key={upload.id}>
@@ -250,9 +276,12 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                       {uploadLabels[upload.status]}
                     </span>
                     {upload.error && <p className="status-bar error">{upload.error}</p>}
-                    {upload.status === "error" && <button className="btn btn-quiet" disabled={retrying} onClick={() => void retryFile(upload.id)}>
-                      <ButtonLabel pending={retrying ? "Đang gửi yêu cầu lập chỉ mục lại" : undefined}>Thử lại</ButtonLabel>
-                    </button>}
+                    {upload.status === "error" && <div className="file-job-actions">
+                      <button className="btn btn-quiet" disabled={retrying} onClick={() => void retryFile(upload.id)}>
+                        <ButtonLabel pending={retrying ? "Đang gửi yêu cầu lập chỉ mục lại" : undefined}>Thử lại</ButtonLabel>
+                      </button>
+                      <button className="btn btn-quiet danger-text" disabled={retrying} onClick={() => setRemoving(upload)}>Xóa</button>
+                    </div>}
                   </div>;
                 })}
                 {localUploads.map((upload) => <div className="file-job" key={"local:" + upload.id}>
@@ -273,7 +302,7 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
               <div className="reading-column sheet-heading">
                 <h1>{note.name}</h1>
                 <div className="answer-actions">
-                  <p className="scope" aria-live="polite">{selected ? "Phạm vi: " + selected.filename : "Phạm vi: Tất cả tài liệu"}</p>
+                  <p className="scope" aria-live="polite">{scope}</p>
                   <button type="button" className="btn btn-quiet" disabled={!messages.length || busy}
                     onClick={() => setShowClear(true)}>Xóa lịch sử</button>
                 </div>
@@ -341,6 +370,13 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
           </main>
         </div>
       )}
+      {removing && <ActionDialog title="Xóa tài liệu?"
+        description={"“" + removing.filename + "” và chỉ mục tìm kiếm của nó sẽ bị xóa khỏi NoteStudy này. Lịch sử hỏi đáp vẫn được giữ."}
+        danger submitLabel="Xóa tài liệu" onClose={() => setRemoving(null)} onSubmit={async () => {
+          await deleteUpload(noteId, removing.id);
+          uploadRevision.current++;  // a list request already on its way must not bring the file back
+          setUploads((items) => items.filter((item) => item.id !== removing.id));
+        }} />}
       {showClear && <ActionDialog title="Xóa lịch sử hỏi đáp?" description="Các câu hỏi và câu trả lời sẽ bị xóa. Tài liệu vẫn được giữ lại."
         danger submitLabel="Xóa lịch sử" onClose={() => setShowClear(false)} onSubmit={async () => {
           await clearNoteHistory(noteId); setMessages([]);

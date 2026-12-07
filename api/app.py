@@ -249,13 +249,16 @@ def create_app(
         async with note_service.ask_locks[note_id]:
             note_service.require(note_id)
             await note_service.ensure_legacy(note_id)
-            note_service.validate_doc(note_id, request.doc_id)
+            note_service.validate_doc(note_id, request.doc_id, *(request.doc_ids or []))
             history = note_service.store.recent_turns(note_id, request.chat_provider, app_settings.max_history_turns)
             ask = AskRequest(
                 question=request.question, chat_provider=request.chat_provider, history=history,
-                filters=SearchFilters(doc_id=request.doc_id, filename=filename, tags=[note_tag(note_id)]),
+                filters=SearchFilters(doc_id=request.doc_id, doc_ids=request.doc_ids, filename=filename,
+                                      tags=[note_tag(note_id)]),
             )
             documents = note_service.ready_documents(note_id) if not (request.doc_id or filename) else None
+            if documents is not None and request.doc_ids:
+                documents = [doc for doc in documents if doc.doc_id in request.doc_ids]
             answer = await generate_answer(ask, documents=documents)
             return note_service.store.record_exchange(note_id, answer, asked_at)
 
@@ -364,6 +367,12 @@ def create_app(
         upload = svc.store.get_upload(key, job)
         assert upload is not None
         return upload
+
+    @app.delete("/notes/{note_id}/uploads/{upload_id}", status_code=204)
+    async def delete_note_upload(note_id: UUID, upload_id: UUID) -> Response:
+        if not await note_service().delete_upload(str(note_id), str(upload_id)):
+            raise HTTPException(404, "Không tìm thấy tệp trong NoteStudy này.")
+        return Response(status_code=204)
 
     @app.post("/notes/{note_id}/ask", response_model=NoteExchange)
     async def ask_note(note_id: UUID, request: NoteAskRequest) -> NoteExchange:

@@ -9,6 +9,7 @@ const icons = {
   explain: <><circle cx="10.5" cy="10.5" r="5.5" /><path d="m15 15 4 4M8 10.5h5m-2.5-2.5v5" /></>,
   quiz: <><path d="M6 6h3m4 0h5M6 12h3m4 0h5M6 18h3m4 0h5" /><circle cx="4" cy="6" r=".5" /><circle cx="4" cy="12" r=".5" /><circle cx="4" cy="18" r=".5" /></>,
   send: <path d="M12 19V5m-5 5 5-5 5 5" />,
+  trash: <><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" /></>,
 } satisfies Record<string, ReactNode>;
 
 export function StudyIcon({ name }: { name: keyof typeof icons }) {

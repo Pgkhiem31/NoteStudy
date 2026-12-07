@@ -118,28 +118,28 @@ h1, h2 { text-wrap: balance; }
 .doc-list > .btn-quiet { justify-self: start; }
 .doc-item {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr);
-  column-gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 4px;
   width: 100%;
   min-block-size: 54px;
-  padding: 8px 8px;
+  padding: 4px 4px 4px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   text-align: start;
 }
-.doc-item::before {
-  content: "";
-  grid-row: span 2;
-  align-self: center;
-  justify-self: center;
-  inline-size: 15px;
-  block-size: 19px;
-  border: 1.5px solid var(--accent);
-  border-radius: 3px 6px 3px 3px;
-  background: linear-gradient(var(--accent), var(--accent)) center 6px / 6px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) center 10px / 6px 1px no-repeat;
+.doc-pick { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 10px; align-items: center; padding-block: 4px; cursor: pointer; }
+.doc-pick input { grid-row: span 2; inline-size: 16px; block-size: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.doc-item:not(.selected) .doc-name { color: var(--muted); }
+.icon-btn {
+  display: grid; place-items: center; inline-size: 36px; block-size: 36px; padding: 0;
+  border: 0; border-radius: 10px; background: transparent; color: var(--muted);
+  transition: background-color 160ms ease, color 160ms ease;
 }
+.icon-btn:hover { background: #a326381a; color: var(--negative); }
+.icon-btn .icon { inline-size: 18px; block-size: 18px; }
+.file-job-actions { display: flex; gap: 12px; }
 .doc-item:focus-visible { outline-offset: -2px; }
 .doc-item:hover, .doc-item.selected { background: var(--active); border-color: var(--control); }
 .doc-item.selected .doc-name { font-weight: 600; }
@@ -581,7 +581,7 @@ summary.source-summary::after {
   .btn, .doc-item, .starter, .source-summary {
     transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, translate 120ms ease-out;
   }
-  .btn:not(:disabled):active, .doc-item:active, .starter:active { translate: 0 1px; }
+  .btn:not(:disabled):active, .doc-pick:active, .starter:active { translate: 0 1px; }
   .main-panel, .chat-empty, .note-row, .file-job, .doc-item,
   .message-card, .source-item[open] .source-snippet {
     animation: appear 180ms ease-out;
@@ -618,5 +618,5 @@ summary.source-summary::after {
 @keyframes page-in { from { opacity: 0; transform: translateY(12px); } }
 /* Picking a document, a starter question or a note row eases into its new state. */
 .doc-item, .starter, .note-row { transition: background-color 180ms ease, border-color 180ms ease, transform 160ms ease; }
-.doc-item:active, .starter:active { transform: scale(.985); transition-duration: 60ms; }
+.doc-pick:active, .starter:active { transform: scale(.985); transition-duration: 60ms; }
 @media (prefers-reduced-motion: reduce) { .doc-item, .starter, .note-row { transition: none; transform: none; } }

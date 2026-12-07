@@ -128,6 +128,9 @@ class AccountStore:
         key = self.object_path(note_id, doc_id)
         return await self.request("GET", f"/storage/v1/object/authenticated/{BUCKET}/{key}")
 
+    async def remove_file(self, note_id: str, doc_id: str) -> None:
+        await self.request("DELETE", f"/storage/v1/object/{BUCKET}", json={"prefixes": [self.object_path(note_id, doc_id)]})
+
     async def remove_note_files(self, note_id: str) -> None:
         prefix = f"{self.user_id}/{note_id}"
         previous = []

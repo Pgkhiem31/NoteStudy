@@ -211,6 +211,22 @@ def build_account_router(
         background.add_task(process_upload, account, key, str(upload_id))
         return rows[0]
 
+    @router.delete("/notes/{note_id}/uploads/{upload_id}", status_code=204)
+    async def delete_upload(note_id: UUID, upload_id: UUID, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key)
+        existing = await files(account, key, id=f"eq.{upload_id}")
+        if not existing:
+            raise HTTPException(404, "Không tìm thấy tệp trong NoteStudy này.")
+        # The row goes first and takes its chunks with it (foreign key); a Storage object left behind only costs space.
+        await account.write("DELETE", "ns_files", params={"id": f"eq.{upload_id}", "note_id": f"eq.{key}"})
+        await account.write("PATCH", "ns_notes", data={"updated_at": timestamp().isoformat()}, params={"id": f"eq.{key}"})
+        try:
+            await account.remove_file(key, existing[0]["doc_id"])
+        except NoteStudyError:
+            logger.warning("account_file_storage_cleanup_failed")
+        return Response(status_code=204)
+
     @router.post("/notes/{note_id}/ask", response_model=NoteExchange)
     async def ask(note_id: UUID, request: NoteAskRequest, account: AccountStore = Depends(session)):
         key = str(note_id)
@@ -221,8 +237,11 @@ def build_account_router(
             raise HTTPException(400, "Nội dung câu hỏi không được để trống.")
         documents = [DocumentMetadata.model_validate(row["document"]) for row in
                      await files(account, key, status="eq.ready") if row["document"]]
-        if request.doc_id and all(doc.doc_id != request.doc_id for doc in documents):
+        chosen = {request.doc_id} if request.doc_id else set(request.doc_ids or [])
+        if chosen - {doc.doc_id for doc in documents}:
             raise HTTPException(400, "Tài liệu không thuộc NoteStudy này.")
+        if request.doc_ids and not request.doc_id:
+            documents = [doc for doc in documents if doc.doc_id in chosen]
         turns = []
         if settings.max_history_turns:
             rows = await account.rows("ns_exchanges", note_id=f"eq.{key}", provider=f"eq.{request.chat_provider}",
@@ -233,7 +252,7 @@ def build_account_router(
                     turns.append({"role": "assistant", "content": row["answer"]["answer"][:30_000]})
         graph = graph_for(request.chat_provider, AccountIndex(account, key))
         result = await graph.run(question=question, history=turns[-settings.max_history_turns:],
-                                 filters=SearchFilters(doc_id=request.doc_id, tags=[note_tag(key)]),
+                                 filters=SearchFilters(doc_id=request.doc_id, doc_ids=request.doc_ids, tags=[note_tag(key)]),
                                  documents=documents)
         answer = AskResponse.model_validate({**result, "chat_provider": request.chat_provider})
         rows = await account.write("POST", "ns_exchanges", data={

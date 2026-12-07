@@ -39,6 +39,13 @@ def _row_to_document_metadata(row: dict[str, Any]) -> DocumentMetadata:
     )
 
 
+def _scopes(filters: SearchFilters) -> list[SearchFilters]:
+    """One filter per chosen document, since the search functions take a single doc_id."""
+    if filters.doc_id or not filters.doc_ids:
+        return [filters]
+    return [filters.model_copy(update={"doc_id": doc_id, "doc_ids": None}) for doc_id in dict.fromkeys(filters.doc_ids)]
+
+
 def _format_pgvector(vector: list[float]) -> str:
     return "[" + ",".join(f"{value:.8g}" for value in vector) + "]"
 
@@ -161,6 +168,12 @@ class SupabaseStore:
             operation="delete_note_documents",
         )
 
+    async def delete_note_document(self, note_tag: str, doc_id: str) -> None:
+        await self._request(
+            "DELETE", "documents", params={"doc_id": f"eq.{doc_id}", "tags": "cs.{" + note_tag + "}"},
+            operation="delete_note_document",
+        )
+
     async def upsert_document_with_chunks(
         self,
         *,
@@ -214,6 +227,12 @@ class SupabaseStore:
         filters: SearchFilters,
         top_k: int,
     ) -> list[RetrievedChunk]:
+        scopes = _scopes(filters)
+        if len(scopes) > 1:
+            # Each document's own top_k holds the overall top_k, so the merge is exact.
+            found = [chunk for scope in scopes
+                     for chunk in await self.search_vector(query_embedding=query_embedding, filters=scope, top_k=top_k)]
+            return sorted(found, key=lambda chunk: (-chunk.score, chunk.chunk_id))[:top_k]
         rows = await self._rpc(
             "match_chunks_vector",
             {
@@ -245,6 +264,11 @@ class SupabaseStore:
         limit: int,
         offset: int,
     ) -> list[PersistedBM25Chunk]:
+        scopes = _scopes(filters)
+        if len(scopes) > 1:
+            found = [chunk for scope in scopes
+                     for chunk in await self.list_filtered_bm25_chunks(filters=scope, limit=offset + limit, offset=0)]
+            return found[offset:offset + limit]
         rows = await self._rpc(
             "list_filtered_chunks_bm25",
             {
@@ -282,20 +306,21 @@ class SupabaseStore:
 
         if self._settings.bm25_execution_mode == "python":
             corpus: list[PersistedBM25Chunk] = []
-            offset = 0
             page_size = self._settings.bm25_page_size
-            while True:
-                page = await self.list_filtered_bm25_chunks(
-                    filters=filters,
-                    limit=page_size,
-                    offset=offset,
-                )
-                if not page:
-                    break
-                corpus.extend(page)
-                if len(page) < page_size:
-                    break
-                offset += page_size
+            for scope in _scopes(filters):
+                offset = 0
+                while True:
+                    page = await self.list_filtered_bm25_chunks(
+                        filters=scope,
+                        limit=page_size,
+                        offset=offset,
+                    )
+                    if not page:
+                        break
+                    corpus.extend(page)
+                    if len(page) < page_size:
+                        break
+                    offset += page_size
             return compute_exact_bm25_scores(
                 query_tokens=tokenized.tokens,
                 corpus=corpus,
@@ -304,6 +329,13 @@ class SupabaseStore:
                 b=self._settings.bm25_b,
             )
 
+        scopes = _scopes(filters)
+        if len(scopes) > 1:
+            # shortcut: each document is scored with its own corpus statistics, so scores across documents are only
+            # roughly comparable; account mode uses python mode, which scores the chosen documents together.
+            found = [chunk for scope in scopes
+                     for chunk in await self.search_bm25(query_text=query_text, filters=scope, top_k=top_k)]
+            return sorted(found, key=lambda chunk: (-chunk.score, chunk.chunk_id))[:top_k]
         rows = await self._rpc(
             "match_chunks_bm25",
             {

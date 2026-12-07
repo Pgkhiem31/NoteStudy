@@ -236,3 +236,41 @@ async def test_file_upload_is_resent_after_a_dropped_connection(test_settings, m
     assert len(timeouts) == 3 and error.status_code == 503
     timeouts, error = await upload(500)  # an error answer from Supabase is not resent
     assert len(timeouts) == 1 and error.status_code == 502
+
+
+async def test_deleting_a_file_removes_its_row_then_its_stored_bytes(test_settings):
+    settings = test_settings.model_copy(update={"supabase_url": "https://supabase.test",
+                                                "supabase_publishable_key": "sb_publishable_test"})
+    upload_id = "20000000-0000-4000-8000-000000000001"
+    stamp = "2026-12-05T01:00:00Z"
+    row = {"id": upload_id, "note_id": NOTE, "doc_id": "doc-a", "filename": "Bài 1.pdf", "status": "ready",
+           "created_at": stamp, "error": None, "document": None}
+    files, calls = [row], []
+
+    def supabase(request: httpx.Request):
+        path, method = request.url.path, request.method
+        calls.append((method, path))
+        if path == "/auth/v1/user":
+            return httpx.Response(200, json={"id": OWNER})
+        if path == "/rest/v1/ns_notes":
+            return httpx.Response(200, json=[{"id": NOTE, "user_id": OWNER, "name": "Toán", "created_at": stamp,
+                                              "updated_at": stamp, "deleting": False}])
+        if path == "/rest/v1/ns_files":
+            matches = [item for item in files if request.url.params.get("id") in (None, "eq." + item["id"])]
+            if method == "DELETE":
+                files[:] = [item for item in files if item not in matches]
+            return httpx.Response(200, json=matches)
+        assert (method, path) == ("DELETE", "/storage/v1/object/notestudy-documents")
+        assert json.loads(request.content) == {"prefixes": [f"{OWNER}/{NOTE}/doc-a"]}
+        return httpx.Response(200, json=[{"name": "doc-a"}])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(supabase)) as service:
+        router = build_account_router(settings, MockEmbeddingProvider(), lambda *_: None, client=service)
+        app = create_app(settings=settings, account_router=router)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                     headers={"Authorization": "Bearer owner"}) as client:
+            assert (await client.delete(f"/notes/{NOTE}/uploads/{upload_id}")).status_code == 204
+            assert files == []
+            assert calls.index(("DELETE", "/rest/v1/ns_files")) < calls.index(
+                ("DELETE", "/storage/v1/object/notestudy-documents"))
+            assert (await client.delete(f"/notes/{NOTE}/uploads/{upload_id}")).status_code == 404

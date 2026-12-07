@@ -21,6 +21,7 @@ from ingest.service import IngestService
 class NoteIndex(Protocol):
     async def adopt_legacy_documents(self, note_tag: str, tag_prefix: str) -> list[tuple[DocumentMetadata, str]]: ...
     async def delete_note_documents(self, note_tag: str) -> None: ...
+    async def delete_note_document(self, note_tag: str, doc_id: str) -> None: ...
 
 
 def note_tag(note_id: str) -> str:
@@ -106,10 +107,22 @@ class NoteService:
             await self.index.delete_note_documents(note_tag(note_id))
             self.store.delete(note_id)
 
+    async def delete_upload(self, note_id: str, upload_id: str) -> bool:
+        async with self.locks[note_id], self.ask_locks[note_id]:
+            self.require(note_id)
+            doc_id = self.store.upload_doc_id(note_id, upload_id)
+            if doc_id is None:
+                return False
+            await self.ensure_legacy(note_id)
+            await self.index.delete_note_document(note_tag(note_id), doc_id)  # the index first, so a failure keeps the row to retry
+            self.store.delete_upload(note_id, upload_id)
+            return True
+
     def ready_documents(self, note_id: str) -> list[DocumentMetadata]:
         return [upload.document for upload in self.store.list_uploads(note_id, self.model)
                 if upload.document is not None and upload.status == "ready"]
 
-    def validate_doc(self, note_id: str, doc_id: str | None) -> None:
-        if doc_id is not None and not any(doc.doc_id == doc_id for doc in self.ready_documents(note_id)):
+    def validate_doc(self, note_id: str, *doc_ids: str | None) -> None:
+        ready = {doc.doc_id for doc in self.ready_documents(note_id)}
+        if any(doc_id is not None and doc_id not in ready for doc_id in doc_ids):
             raise ValidationError("Tài liệu không thuộc NoteStudy này.", log_message="Document outside note scope")

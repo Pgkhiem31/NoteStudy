@@ -30,6 +30,11 @@ class NotebookIndex(InMemoryDocumentRepository):
             imported.append((document, "gemini-embedding-001"))
         return imported
 
+    async def delete_note_document(self, tag, doc_id):
+        if tag in self.documents[doc_id].tags:
+            del self.documents[doc_id]
+            del self.chunks[doc_id]
+
     async def delete_note_documents(self, tag):
         for doc_id in [key for key, doc in self.documents.items() if tag in doc.tags]:
             del self.documents[doc_id]
@@ -50,6 +55,7 @@ class ScopedSearch:
             )
             for doc_id, document in self.index.documents.items()
             if filters.tags[0] in document.tags and filters.doc_id in (None, doc_id)
+            and doc_id in (filters.doc_ids or [doc_id])
             for chunk in self.index.chunks[doc_id]
         ][:top_k]
 
@@ -59,6 +65,7 @@ class ScopedSearch:
             PersistedBM25Chunk.model_validate(chunk.model_dump())
             for doc_id, document in self.index.documents.items()
             if filters.tags[0] in document.tags and filters.doc_id in (None, doc_id)
+            and doc_id in (filters.doc_ids or [doc_id])
             for chunk in self.index.chunks[doc_id]
         ][offset:offset + limit]
 
@@ -205,6 +212,18 @@ async def test_notebook_lifecycle_with_multiple_pdfs_and_persistent_history(test
         assert (await client.delete(alpha + "/history")).status_code == 204
         assert (await client.get(alpha)).json()["history"] == []
         assert len((await client.get(alpha + "/uploads")).json()) == 2
+
+        # Ticked documents scope a question; a removed document leaves the note and its index.
+        kept, removed = (await client.get(alpha + "/uploads")).json()
+        scoped = await client.post(alpha + "/ask", json={"question": "Các ý chung là gì?",
+                                                         "doc_ids": [kept["document"]["doc_id"]]})
+        assert {source["filename"] for source in scoped.json()["answer"]["sources"]} == {kept["filename"]}
+        outside = await client.post(alpha + "/ask", json={"question": "Hỏi", "doc_ids": [beta_document["doc_id"]]})
+        assert outside.status_code == 400
+        assert (await client.delete(f"{alpha}/uploads/{removed['id']}")).status_code == 204
+        assert (await client.delete(f"{alpha}/uploads/{removed['id']}")).status_code == 404
+        assert [item["id"] for item in (await client.get(alpha + "/uploads")).json()] == [kept["id"]]
+        assert removed["document"]["doc_id"] not in index.documents
         assert restarted.store.get_upload(second["id"], queued.id).status == "ready"
 
         assert (await client.delete(alpha)).status_code == 204

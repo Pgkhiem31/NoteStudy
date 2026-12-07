@@ -97,6 +97,11 @@ export function retryUpload(id: string, uploadId: string) {
   return request<NoteUpload>(notePath(id) + "/uploads/" + encodeURIComponent(uploadId) + "/retry", { method: "POST" });
 }
 
-export function ask(id: string, question: string, chatProvider: Provider, docId?: string) {
-  return request<NoteExchange>(notePath(id) + "/ask", json("POST", { question, chat_provider: chatProvider, doc_id: docId }));
+export function deleteUpload(id: string, uploadId: string) {
+  return request<void>(notePath(id) + "/uploads/" + encodeURIComponent(uploadId), { method: "DELETE" });
+}
+
+/** docIds: the ticked documents, or undefined for all of them. */
+export function ask(id: string, question: string, chatProvider: Provider, docIds?: string[]) {
+  return request<NoteExchange>(notePath(id) + "/ask", json("POST", { question, chat_provider: chatProvider, doc_ids: docIds }));
 }

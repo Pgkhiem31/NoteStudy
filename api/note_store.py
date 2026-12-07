@@ -145,6 +145,15 @@ class NoteStore:
             """, (note_id, upload_id)).fetchone()
         return self._upload(row) if row else None
 
+    def delete_upload(self, note_id: str, upload_id: str) -> None:
+        with self.connect() as db:
+            db.execute("DELETE FROM uploads WHERE note_id = ? AND id = ?", (note_id, upload_id))
+
+    def upload_doc_id(self, note_id: str, upload_id: str) -> str | None:
+        with self.connect() as db:
+            row = db.execute("SELECT doc_id FROM uploads WHERE note_id = ? AND id = ?", (note_id, upload_id)).fetchone()
+        return row["doc_id"] if row else None
+
     def start_upload(self, note_id: str, upload_id: str) -> sqlite3.Row | None:
         with self.connect() as db:
             updated = db.execute("""

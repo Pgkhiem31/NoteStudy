@@ -11,6 +11,7 @@ class SearchFilters(BaseModel):
     """Metadata filters shared across routing, vector search, and BM25 search."""
 
     doc_id: str | None = None
+    doc_ids: list[str] | None = None  # several documents of a note; doc_id wins when both are set
     filename: str | None = None
     tags: list[str] | None = None
 
@@ -22,7 +23,7 @@ class SearchFilters(BaseModel):
             return stripped or None
         return value
 
-    @field_validator("tags", mode="before")
+    @field_validator("tags", "doc_ids", mode="before")
     @classmethod
     def _clean_tags(cls, value: object) -> object:
         if isinstance(value, list):
@@ -35,6 +36,7 @@ class SearchFilters(BaseModel):
         return any(
             [
                 self.doc_id is not None,
+                bool(self.doc_ids),
                 self.filename is not None,
                 bool(self.tags),
             ]
