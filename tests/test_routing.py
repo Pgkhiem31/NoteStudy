@@ -8,7 +8,14 @@ from pydantic import ValidationError
 
 from config.errors import ExternalServiceError
 from graph.service import GraphService
-from graph.state import ClaimItem, GroundedAnswerPayload, RewriteResult, RouteDecision
+from graph.state import (
+    ClaimItem,
+    GroundedAnswerPayload,
+    OutlineSection,
+    OverviewOutline,
+    RewriteResult,
+    RouteDecision,
+)
 from retrieval.fusion import ReciprocalRankFusion
 from retrieval.models import PersistedBM25Chunk, RetrievedChunk, SearchFilters
 from tests.conftest import (
@@ -115,10 +122,11 @@ async def test_overview_reads_ordered_filtered_chunks_and_cites_each_batch(
 
     class OverviewChat(MockStructuredChatProvider):
         async def complete_structured(self, *, system_prompt, user_prompt, schema):
+            if "<untrusted_ideas>" in user_prompt:
+                assert schema is OverviewOutline
+                raise ExternalServiceError("merge failed")  # the merge step falls back to batch claims
             assert schema is GroundedAnswerPayload
             assert f"values in {language}" in system_prompt
-            if "<untrusted_ideas>" in user_prompt:
-                raise ExternalServiceError("merge failed")  # the merge step falls back to batch claims
             document = ElementTree.fromstring(f"<request>{user_prompt}</request>")
             assert document.findtext("overview_batch") == "true"
             claims = [
@@ -147,8 +155,12 @@ async def test_overview_reads_ordered_filtered_chunks_and_cites_each_batch(
     assert result["route"] == "pdf"
     assert embedding.call_count == 0
     assert vector.last_filters is None and keyword.last_filters is None
-    assert len(result["claims"]) == covered_count
-    assert len(result["sources"]) == covered_count
+    # one batch holds 12 chunks and adds its share of the file's 16 ideas; a failed merge keeps 16 spread evenly
+    sizes = [min(12, covered_count - start) for start in range(0, covered_count, 12)]
+    per_batch = max(3, -(-16 // len(sizes))) if len(sizes) > 1 else 12
+    shown = min(16, sum(min(per_batch, size) for size in sizes))
+    assert len(result["claims"]) == shown
+    assert len(result["sources"]) == shown
     assert result["insufficient_context"] == (covered_count == 0)
     assert "Ý không có nguồn" not in result["answer"]
     assert bool(result["coverage_note"]) == (covered_count < page_count)
@@ -160,7 +172,7 @@ async def test_overview_reads_ordered_filtered_chunks_and_cites_each_batch(
         assert result["answer"].startswith(empty_answer_start)
     pages = [source.page_number for source in result["sources"]]
     assert pages == sorted(pages)
-    if 0 < covered_count == page_count:
+    if 0 < shown == page_count:
         assert pages == list(range(2, page_count + 2))
 
 
@@ -302,9 +314,9 @@ async def test_overview_merges_batch_ideas_with_real_chunk_citations(test_settin
             if document.find("untrusted_ideas") is not None:
                 reduce_prompts.append(user_prompt)
                 ids = [idea.attrib["id"] for idea in document.findall("./untrusted_ideas/idea")]
-                return GroundedAnswerPayload(claims=[
-                    ClaimItem(text="Ý gộp.", heading="Chủ đề", chunk_ids=[*ids, "I99"]),
-                    ClaimItem(text="Ý bịa nguồn.", chunk_ids=["I99"]),
+                # the last idea is picked; an unknown id and a repeated id are ignored
+                return OverviewOutline(title="Tài liệu", sections=[
+                    OutlineSection(heading="Chủ đề", idea_ids=[ids[-1], "I99", ids[-1]]),
                 ])
             page = document.find("./untrusted_pdf_context/chunk").attrib["page"]
             return GroundedAnswerPayload(claims=[ClaimItem(text=f"Cùng một ý, cách viết {page}.", chunk_ids=["C1"])])
@@ -317,8 +329,9 @@ async def test_overview_merges_batch_ideas_with_real_chunk_citations(test_settin
     result = await service.run(question="Tóm tắt tài liệu", filters=SearchFilters())
 
     assert len(reduce_prompts) == (pages > 1)
-    assert [claim.text for claim in result["claims"]] == (["Ý gộp."] if pages > 1 else ["Cùng một ý, cách viết 1."])
-    assert [source.chunk_id for source in result["sources"]] == [f"p{page}" for page in range(1, pages + 1)]
+    assert [claim.text for claim in result["claims"]] == [f"Cùng một ý, cách viết {pages}."]
+    assert [claim.heading for claim in result["claims"]] == (["Chủ đề"] if pages > 1 else [""])
+    assert [source.chunk_id for source in result["sources"]] == [f"p{pages}"]
 
 
 @pytest.mark.asyncio
@@ -488,6 +501,38 @@ async def test_overview_keeps_other_batches_when_one_batch_fails(test_settings):
 
 
 @pytest.mark.asyncio
+async def test_overview_reports_the_error_when_every_batch_fails(test_settings):
+    from config.errors import ExternalServiceError
+    from graph.state import GroundedAnswerPayload
+    from retrieval.models import PersistedBM25Chunk
+
+    rows = [PersistedBM25Chunk(chunk_id=f"c{i}", doc_id="doc1", filename="tailieu.pdf", page_number=i + 1,
+                               chunk_index=0, content=f"Ý {i}. " + "x" * 5_000, term_freqs={"y": 1}, doc_len=1)
+            for i in range(2)]
+
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+            return rows[offset:offset + limit]
+
+    chat = MockStructuredChatProvider()
+    complete = chat.complete_structured
+
+    async def offline(**kwargs):
+        if kwargs["schema"] is GroundedAnswerPayload:
+            raise ExternalServiceError("Không thể kết nối với Ollama.")
+        return await complete(**kwargs)
+
+    chat.complete_structured = offline
+    service = GraphService(
+        settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus(),
+    )
+    with pytest.raises(ExternalServiceError):
+        await service.run(question="Tóm tắt tài liệu")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("material", "english_fused"), [
     ("Mỗi máy phát gói HELLO tới cổng UDP 9999 sau mỗi ba giây.", False),
     ("Each email moves through DRAFT, APPROVED, SENDING and SENT states.", True),
@@ -534,3 +579,58 @@ async def test_keyword_search_answers_when_the_embedding_service_fails(test_sett
     result = await service.run(question="Gói HELLO gửi tới cổng nào?")
     assert [source.page_number for source in result["sources"]] == [3]
     assert result["claims"]
+
+
+@pytest.mark.asyncio
+async def test_overview_of_several_files_reads_and_merges_each_file(test_settings):
+    sizes = {"team": 73, "dc": 38}  # the first file alone used to fill the whole budget
+    reads = []
+
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+            reads.append(filters.doc_id)
+            return [
+                PersistedBM25Chunk(
+                    chunk_id=f"{filters.doc_id}-{index}", doc_id=filters.doc_id, filename=f"{filters.doc_id}.pdf",
+                    page_number=index + 1, chunk_index=0, content="x" * 400, term_freqs={}, doc_len=1,
+                )
+                for index in range(min(sizes[filters.doc_id], limit))
+            ]
+
+    batch_docs, reduce_docs = [], []
+
+    class MergeChat(MockStructuredChatProvider):
+        async def complete_structured(self, *, system_prompt, user_prompt, schema):
+            document = ElementTree.fromstring(f"<request>{user_prompt}</request>")
+            if document.find("untrusted_ideas") is not None:
+                ideas = document.findall("./untrusted_ideas/idea")
+                files = {idea.text.split()[0] for idea in ideas}
+                reduce_docs.append(files)
+                return OverviewOutline(title="Tóm tắt" if files == {"team.pdf"} else "# trang 1", sections=[
+                    OutlineSection(heading="Ý", idea_ids=[idea.attrib["id"] for idea in ideas]),
+                ])
+            chunks = document.findall("./untrusted_pdf_context/chunk")
+            files = {chunk.attrib["file"] for chunk in chunks}
+            batch_docs.append(files)
+            return GroundedAnswerPayload(claims=[
+                ClaimItem(text=f"{chunk.attrib['file']} ý {chunk.attrib['id']}", chunk_ids=[chunk.attrib["id"]])
+                for chunk in chunks
+            ])
+
+    service = GraphService(
+        settings=test_settings, chat_provider=MergeChat(), embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus(),
+    )
+    result = await service.run(question="Tóm tắt tài liệu", filters=SearchFilters(doc_ids=["team", "dc"]))
+
+    assert reads == ["team", "dc"]
+    assert all(len(files) == 1 for files in batch_docs)  # a batch never mixes files
+    assert sorted(len([1 for files in batch_docs if files == {f"{doc}.pdf"}]) for doc in sizes) == [4, 4]
+    assert sorted(map(sorted, reduce_docs)) == [["dc.pdf"], ["team.pdf"]]
+    cited = {source.chunk_id.split("-")[0] for source in result["sources"]}
+    assert cited == {"team", "dc"}
+    # one section per file, in file order; a title with Markdown or a page number falls back to the file name
+    labels = list(dict.fromkeys(claim.document for claim in result["claims"]))
+    assert labels == ["dc.pdf", "Tóm tắt (team.pdf)"]
+    assert "## 1. dc.pdf" in result["answer"] and "## 2. Tóm tắt (team.pdf)" in result["answer"]

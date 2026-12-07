@@ -355,6 +355,9 @@ h1 { font-size: 21px; line-height: 1.25; font-weight: 600; }
 .answer-body ul:not(:first-child), .answer-body ol:not(:first-child) { margin-block-start: 8px; }
 .answer-body ul:first-child, .answer-body ol:first-child { margin-block-start: 0; }
 .answer-body li + li { margin-block-start: 6px; }
+.answer-document + .answer-document { margin-block-start: 24px; padding-block-start: 20px; border-block-start: 1px solid var(--border); }
+.answer-document > * + * { margin-block-start: 12px; }
+.answer-body .answer-document-title { font-size: 18px; }
 .answer-body li::marker { color: var(--accent); }
 .answer-body blockquote { padding-inline-start: 12px; border-inline-start: 2px solid var(--control); }
 .answer-body pre { max-inline-size: 100%; overflow-x: auto; padding: 12px; border-radius: var(--radius); background: var(--raised); }

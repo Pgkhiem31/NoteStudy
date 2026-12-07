@@ -45,6 +45,20 @@ class GroundedAnswerPayload(BaseModel):
     claims: list[ClaimItem] = Field(default_factory=list)
 
 
+class OutlineSection(BaseModel):
+    """One topic of a file summary: a heading over ideas picked by id."""
+
+    heading: str = ""
+    idea_ids: list[str] = Field(min_length=1)
+
+
+class OverviewOutline(BaseModel):
+    """The model picks and groups extracted ideas by id; it never rewrites them."""
+
+    title: str = ""  # what the file is, e.g. "Đề cương môn học: Vi tích phân 2"
+    sections: list[OutlineSection] = Field(default_factory=list)
+
+
 class ClaimCitation(BaseModel):
     """Verified claim with server-side allowlisted file and page citations."""
 
@@ -53,6 +67,7 @@ class ClaimCitation(BaseModel):
     citations: list[str]
     inline_tag: str
     heading: str = ""
+    document: str = ""  # file section label when one answer covers several files
 
 
 class SourceCitation(BaseModel):

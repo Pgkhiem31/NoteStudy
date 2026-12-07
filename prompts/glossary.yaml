@@ -1,0 +1,32 @@
+# Official Vietnamese names for names that small models translate wrongly.
+# Before an excerpt goes to the model for a Vietnamese answer, each English spelling below found in it
+# is replaced by its Vietnamese name, e.g.
+#   VIETNAM NATIONAL UNIVERSITY HO CHI MINH CITY -> Đại học Quốc gia Thành phố Hồ Chí Minh (ĐHQG-HCM)
+# Stored excerpts and the snippets shown to the user keep the original text.
+# Matching ignores case and extra spaces; the longest spelling wins. Add entries freely.
+
+terms:
+  - vi: Đại học Quốc gia Thành phố Hồ Chí Minh (ĐHQG-HCM)
+    en: [Vietnam National University Ho Chi Minh City, "Vietnam National University, Ho Chi Minh City", VNU-HCM, VNU HCM, VNUHCM]
+  - vi: Đại học Quốc gia Hà Nội (ĐHQG-HN)
+    en: [Vietnam National University Hanoi, "Vietnam National University, Hanoi", VNU-HN, VNU Hanoi]
+  - vi: Trường Đại học Khoa học Tự nhiên
+    en: [University of Science, VNU-HCMUS, HCMUS, VNU University of Science]
+  - vi: Trường Đại học Bách khoa Hà Nội
+    en: [Hanoi University of Science and Technology, HUST]
+  - vi: Trường Đại học Bách khoa
+    en: [Ho Chi Minh City University of Technology, HCMUT]
+  - vi: Trường Đại học Công nghệ Thông tin
+    en: [University of Information Technology, UIT]
+  - vi: Khoa Công nghệ Thông tin
+    en: [Faculty of Information Technology]
+  - vi: Thành phố Hồ Chí Minh
+    en: [Ho Chi Minh City, HCMC]
+  - vi: Hà Nội
+    en: [Hanoi, Ha Noi]
+  - vi: Đà Nẵng
+    en: [Da Nang, Danang]
+  - vi: Hải Phòng
+    en: [Hai Phong, Haiphong]
+  - vi: Cần Thơ
+    en: [Can Tho]

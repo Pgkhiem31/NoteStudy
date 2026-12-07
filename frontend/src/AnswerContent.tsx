@@ -18,24 +18,36 @@ function ClaimText({ claim }: { claim: Answer["claims"][number] }) {
   );
 }
 
-function GroundedSections({ claims }: { claims: Answer["claims"] }) {
-  const sections: { heading: string; claims: Answer["claims"] }[] = [];
-  for (const claim of claims) {
-    const heading = claim.heading?.trim() ?? "";
-    const current = sections.at(-1);
-    if (current?.heading === heading) {
-      current.claims.push(claim);
-    } else {
-      sections.push({ heading, claims: [claim] });
-    }
+function groupBy<T>(items: T[], key: (item: T) => string) {
+  const groups: { key: string; items: T[] }[] = [];
+  for (const item of items) {
+    const current = groups.at(-1);
+    if (current?.key === key(item)) current.items.push(item);
+    else groups.push({ key: key(item), items: [item] });
   }
-  return sections.map((section, index) => (
+  return groups;
+}
+
+function GroundedSections({ claims, bullets }: { claims: Answer["claims"]; bullets: boolean }) {
+  return groupBy(claims, (claim) => claim.heading?.trim() ?? "").map((section, index) => (
     <div className="answer-section" key={index}>
-      {section.heading && <h4>{section.heading}</h4>}
-      {section.claims.length === 1 ? <p><ClaimText claim={section.claims[0]} /></p> : (
-        <ul>{section.claims.map((claim, claimIndex) => <li key={claimIndex}><ClaimText claim={claim} /></li>)}</ul>
+      {section.key && <h4>{section.key}</h4>}
+      {section.items.length === 1 && !bullets ? <p><ClaimText claim={section.items[0]} /></p> : (
+        <ul>{section.items.map((claim, claimIndex) => <li key={claimIndex}><ClaimText claim={claim} /></li>)}</ul>
       )}
     </div>
+  ));
+}
+
+// A summary of several files gets one numbered section per file.
+function GroundedAnswer({ claims }: { claims: Answer["claims"] }) {
+  const documents = groupBy(claims, (claim) => claim.document?.trim() ?? "");
+  if (documents.length === 1 && !documents[0].key) return <GroundedSections claims={claims} bullets={false} />;
+  return documents.map((document, index) => (
+    <section className="answer-document" key={index}>
+      {document.key && <h4 className="answer-document-title">{index + 1}. {document.key}</h4>}
+      <GroundedSections claims={document.items} bullets />
+    </section>
   ));
 }
 
@@ -48,7 +60,7 @@ export function AnswerContent({ answer }: { answer: Answer }) {
       <h3 className="answer-title">Câu trả lời</h3>
       {answer.coverage_note && <p className="answer-coverage">{answer.coverage_note}</p>}
       <div className="answer-body">
-        {answer.claims?.length ? <GroundedSections claims={answer.claims} /> : (
+        {answer.claims?.length ? <GroundedAnswer claims={answer.claims} /> : (
           <Markdown
             skipHtml
             unwrapDisallowed

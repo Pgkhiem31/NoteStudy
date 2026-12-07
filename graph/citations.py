@@ -5,12 +5,15 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from itertools import groupby
+from unicodedata import combining, normalize
 
+from config.logging import get_logger
 from graph.state import AnswerLanguage, ClaimCitation, ClaimItem, SourceCitation
 from ingest.document_extractor import location_unit
 from retrieval.models import PersistedBM25Chunk, RerankedChunk
 
 EvidenceChunk = PersistedBM25Chunk | RerankedChunk
+logger = get_logger("notestudy.citations")
 
 DETERMINISTIC_INSUFFICIENT_CONTEXT_MESSAGE = (
     "Tài liệu được chọn không có đủ thông tin để trả lời câu hỏi này."
@@ -18,6 +21,32 @@ DETERMINISTIC_INSUFFICIENT_CONTEXT_MESSAGE = (
 _MODEL_LOCATION_REFERENCE = re.compile(r"\b(?:trang|tr\.|mục|page|section|slide)\s*\d", re.IGNORECASE)
 _DOCUMENT_EXTENSION = re.compile(r"\.(?:pdf|docx|pptx)\b", re.IGNORECASE)
 _EN_LOCATION_UNITS = {"trang": "page", "mục": "section", "slide": "slide"}
+# A small model can swap one city for another when translating ("VNU Ho Chi Minh City" -> "ĐHQG Hà Nội").
+# A claim naming one of these cities must cite a chunk that names it too, in any of its spellings.
+_PLACES = {
+    "Hà Nội": ("ha noi", "hanoi"),
+    "Hồ Chí Minh": ("ho chi minh", "hcm", "hcmc", "hcmus", "sai gon", "saigon"),
+    "Đà Nẵng": ("da nang", "danang"),
+    "Hải Phòng": ("hai phong", "haiphong"),
+    "Cần Thơ": ("can tho", "cantho"),
+}
+
+
+def _ascii_words(text: str) -> str:
+    """Lowercase ASCII words separated and padded by single spaces: "ĐHQG-HCM" -> " dhqg hcm "."""
+    folded = "".join(char for char in normalize("NFD", text.casefold().replace("đ", "d")) if not combining(char))
+    return " " + " ".join(re.findall(r"[a-z0-9]+", folded)) + " "
+
+
+def _unsupported_place(claim_text: str, chunks: Sequence[EvidenceChunk]) -> str | None:
+    claim = _ascii_words(claim_text)
+    evidence = None
+    for place, spellings in _PLACES.items():
+        if any(f" {spelling} " in claim for spelling in spellings):
+            evidence = evidence or _ascii_words(" ".join(chunk.content for chunk in chunks))
+            if not any(f" {spelling} " in evidence for spelling in spellings):
+                return place
+    return None
 
 
 def insufficient_context_message(language: AnswerLanguage) -> str:
@@ -36,6 +65,7 @@ def verify_claims_and_build_citations(
     claims: list[ClaimItem],
     reranked_chunks: Sequence[EvidenceChunk],
     language: AnswerLanguage = "vi",
+    document_labels: dict[str, str] | None = None,
 ) -> tuple[list[ClaimCitation], list[SourceCitation], str]:
     """Verify claims against allowlisted chunks and construct server-side citations.
 
@@ -62,6 +92,10 @@ def verify_claims_and_build_citations(
         if not valid_chunk_ids:
             # Reject unsourced or malformed claim
             continue
+        place = _unsupported_place(claim_text + " " + raw.heading, [allowlist[cid] for cid in valid_chunk_ids])
+        if place:
+            logger.warning("claim_rejected reason=place_not_in_cited_chunks place=%s", place)
+            continue
 
         citation_labels: dict[str, None] = {}
         for cid in valid_chunk_ids:
@@ -82,6 +116,7 @@ def verify_claims_and_build_citations(
                 citations=list(citation_labels),
                 inline_tag=inline_tag,
                 heading=heading,
+                document=(document_labels or {}).get(allowlist[valid_chunk_ids[0]].doc_id, ""),
             )
         )
 
@@ -113,10 +148,16 @@ def verify_claims_and_build_citations(
 
     # Format final combined text answer
     claim_paragraphs = []
-    for heading, section_claims in groupby(verified_claims, key=lambda claim: claim.heading):
-        if heading:
-            claim_paragraphs.append(f"## {heading}")
-        claim_paragraphs.extend(f"{claim.text} {claim.inline_tag}" for claim in section_claims)
+    for number, (document, document_claims) in enumerate(
+        groupby(verified_claims, key=lambda claim: claim.document), start=1
+    ):
+        if document:
+            claim_paragraphs.append(f"## {number}. {document}")
+        for heading, section_claims in groupby(document_claims, key=lambda claim: claim.heading):
+            if heading:
+                claim_paragraphs.append(f"{'###' if document else '##'} {heading}")
+            claim_paragraphs.extend(f"- {claim.text} {claim.inline_tag}" if document else f"{claim.text} {claim.inline_tag}"
+                                    for claim in section_claims)
     answer_body = "\n\n".join(claim_paragraphs)
 
     source_lines = [

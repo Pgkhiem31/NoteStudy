@@ -20,11 +20,13 @@ from graph.citations import (
     verify_claims_and_build_citations,
 )
 from graph.document_scope import resolve_document
+from graph.glossary import vietnamese_names
 from graph.state import (
     AnswerLanguage,
     ClaimItem,
     GraphState,
     GroundedAnswerPayload,
+    OverviewOutline,
     RewriteResult,
     RouteDecision,
 )
@@ -46,7 +48,8 @@ _OVERVIEW_CHUNK_LIMIT = 96
 _OVERVIEW_BATCH_LIMIT = 8
 _OVERVIEW_BATCH_CHARS = 7_600
 _OVERVIEW_BATCH_CHUNKS = 12
-_OVERVIEW_REDUCE_LIMIT = 10
+_OVERVIEW_REDUCE_LIMIT = 16  # ideas kept per file, shared evenly by its batches
+_OVERVIEW_READ_LIMIT = 400  # chunks read per document; batches are then spread over the whole document
 # Router, rewrite and direct answers need the gist of a past answer; five summaries of ~7k chars overflow num_ctx.
 _HISTORY_ANSWER_CHARS = 1_500
 _VI_DOCUMENT_SUMMARY = re.compile(
@@ -57,6 +60,45 @@ _EN_DOCUMENT_SUMMARY = re.compile(
     r"(?:summarize|summarise) (?:(?:the main (?:ideas|points)) (?:in|of) )?"
     r"(?:the|this) (?:document|file)[.!?]*"
 )
+
+
+_MODEL_TITLE_NOISE = re.compile(r"[#*`\[\]<>]|\b(?:trang|page)\s*\d", re.IGNORECASE)
+
+
+def _pack_overview_batches(chunks: Sequence[PersistedBM25Chunk]) -> list[list[PersistedBM25Chunk]]:
+    """Cut one document's chunks, in reading order, into batches that fit one model call."""
+    batches: list[list[PersistedBM25Chunk]] = []
+    batch: list[PersistedBM25Chunk] = []
+    batch_chars = 0
+    for chunk in chunks:
+        size = len(escape(chunk.content)) + len(chunk.filename) + 64
+        if batch and (batch_chars + size > _OVERVIEW_BATCH_CHARS or len(batch) == _OVERVIEW_BATCH_CHUNKS):
+            batches.append(batch)
+            batch, batch_chars = [], 0
+        batch.append(chunk)
+        batch_chars += size
+    if batch:
+        batches.append(batch)
+    return batches
+
+
+def _share_overview_batches(needs: Sequence[int], total: int) -> list[int]:
+    """Split the batch budget across documents: small ones take what they need, large ones split the rest."""
+    shares = [0] * len(needs)
+    remaining = total
+    order = sorted(range(len(needs)), key=lambda index: needs[index])
+    for position, index in enumerate(order):
+        fair = max(1, remaining // (len(needs) - position)) if remaining else 0
+        shares[index] = min(needs[index], fair)
+        remaining -= shares[index]
+    return shares
+
+
+def _spread(items: Sequence[Any], count: int) -> list[Any]:
+    """Pick count items evenly from start to end, keeping their order."""
+    if count >= len(items):
+        return list(items)
+    return [items[int((index + 0.5) * len(items) / count)] for index in range(count)]
 
 
 def _document_summary_language(question: str) -> AnswerLanguage | None:
@@ -113,8 +155,12 @@ def _format_history_xml(history: list[dict[str, str]] | None, max_turns: int = 1
     return "\n".join(lines)
 
 
-def _format_pdf_context_xml(chunks: Mapping[str, EvidenceChunk]) -> str:
-    """Format PDF chunks as escaped XML with short, request-scoped citation IDs."""
+def _format_pdf_context_xml(chunks: Mapping[str, EvidenceChunk], use_vietnamese_names: bool = False) -> str:
+    """Format PDF chunks as escaped XML with short, request-scoped citation IDs.
+
+    With use_vietnamese_names, English names in the glossary are given in Vietnamese, since a small model may
+    translate a name into a different one ("VNU Ho Chi Minh City" -> "ĐHQG Hà Nội").
+    """
     if not chunks:
         return "<untrusted_pdf_context>\n(Không tìm thấy đoạn trích phù hợp)\n</untrusted_pdf_context>"
 
@@ -123,7 +169,7 @@ def _format_pdf_context_xml(chunks: Mapping[str, EvidenceChunk]) -> str:
         lines.append(
             f'<chunk id={quoteattr(citation_id)} file={quoteattr(chunk.filename)} '
             f'page="{chunk.page_number}" unit={quoteattr(location_unit(chunk.filename))}>\n'
-            f"{escape(chunk.content)}\n"
+            f"{escape(vietnamese_names(chunk.content) if use_vietnamese_names else chunk.content)}\n"
             f"</chunk>"
         )
     lines.append("</untrusted_pdf_context>")
@@ -253,32 +299,34 @@ def build_notestudy_graph(
 
     async def read_overview(state: GraphState) -> dict[str, Any]:
         assert corpus_reader is not None
-        rows = await corpus_reader.list_filtered_bm25_chunks(
-            filters=state["metadata_filter"], limit=_OVERVIEW_CHUNK_LIMIT + 1, offset=0
-        )
-        chunks = sorted(
-            rows[:_OVERVIEW_CHUNK_LIMIT],
-            key=lambda chunk: (chunk.filename.casefold(), chunk.doc_id, chunk.page_number, chunk.chunk_index),
-        )
-        batches: list[list[PersistedBM25Chunk]] = []
-        batch: list[PersistedBM25Chunk] = []
-        batch_chars = 0
-        for chunk in chunks:
-            size = len(escape(chunk.content)) + len(chunk.filename) + 64
-            if batch and (batch_chars + size > _OVERVIEW_BATCH_CHARS or len(batch) == _OVERVIEW_BATCH_CHUNKS):
-                batches.append(batch)
-                if len(batches) == _OVERVIEW_BATCH_LIMIT:
-                    break
-                batch, batch_chars = [], 0
-            batch.append(chunk)
-            batch_chars += size
-        else:
-            if batch:
-                batches.append(batch)
+        filters = state["metadata_filter"]
+        # Read each chosen document on its own so the first file cannot use up the whole budget.
+        scopes = ([filters.model_copy(update={"doc_id": doc_id, "doc_ids": None})
+                   for doc_id in dict.fromkeys(filters.doc_ids)]
+                  if filters.doc_ids and not filters.doc_id else [filters])
+        per_doc: dict[str, list[PersistedBM25Chunk]] = {}
+        truncated = False
+        for scope in scopes:
+            rows = await corpus_reader.list_filtered_bm25_chunks(
+                filters=scope, limit=_OVERVIEW_READ_LIMIT + 1, offset=0
+            )
+            truncated |= len(rows) > _OVERVIEW_READ_LIMIT
+            for chunk in rows[:_OVERVIEW_READ_LIMIT]:
+                per_doc.setdefault(chunk.doc_id, []).append(chunk)
+        docs = sorted(per_doc.values(), key=lambda chunks: (chunks[0].filename.casefold(), chunks[0].doc_id))
+        ordered = [sorted(chunks, key=lambda chunk: (chunk.page_number, chunk.chunk_index)) for chunks in docs]
+        shares = _share_overview_batches([len(_pack_overview_batches(chunks)) for chunks in ordered],
+                                         _OVERVIEW_BATCH_LIMIT)
+        # Batches never mix files; a file larger than its share is sampled evenly from its start to its end.
+        batches = [
+            batch
+            for chunks, share in zip(ordered, shares)
+            for batch in _spread(_pack_overview_batches(_spread(chunks, share * _OVERVIEW_BATCH_CHUNKS)), share)
+        ]
 
         included = sum(len(batch) for batch in batches)
         note = ""
-        if included < len(rows):
+        if truncated or included < sum(map(len, docs)):
             if state["answer_language"] == "en":
                 note = (
                     f"This summary covers {included} excerpts. Some material was left out. "
@@ -289,7 +337,8 @@ def build_notestudy_graph(
                     f"Lượt này đã đọc {included} đoạn và còn phần tài liệu chưa được xử lý. "
                     "Hãy chọn một tệp trong thư viện để tổng hợp phạm vi nhỏ hơn."
                 )
-        log_stage_event(logger, "read_overview", counts={"chunks": included, "batches": len(batches)}, extra={"partial": bool(note)})
+        log_stage_event(logger, "read_overview", counts={"chunks": included, "batches": len(batches), "docs": len(docs)},
+                        extra={"partial": bool(note)})
         return {"overview_batches": batches, "coverage_note": note}
 
     def search_queries(state: GraphState) -> list[str]:
@@ -381,8 +430,12 @@ def build_notestudy_graph(
 
     async def reduce_overview_claims(
         claims: list[ClaimItem], question: str, language: AnswerLanguage
-    ) -> list[ClaimItem]:
-        """Merge per-batch ideas into at most ten grouped ideas; keep the batch ideas if merging fails."""
+    ) -> tuple[list[ClaimItem], str]:
+        """Pick and group one file's batch ideas under headings, plus a file title.
+
+        The model returns only ids, so the cited, detailed idea text is kept as extracted. If the call fails,
+        the batch ideas are kept, spread evenly over the file.
+        """
         ideas = {f"I{index}": claim for index, claim in enumerate(claims, start=1)}
         ideas_xml = "\n".join(
             f"<idea id={quoteattr(idea_id)} heading={quoteattr(claim.heading)}>{escape(claim.text)}</idea>"
@@ -390,29 +443,30 @@ def build_notestudy_graph(
         )
         try:
             payload = await chat_provider.complete_structured(
-                system_prompt=_answer_prompt("overview_reduce", language),
+                system_prompt=_answer_prompt("overview_reduce", language).replace(
+                    "{{claim_limit}}", str(_OVERVIEW_REDUCE_LIMIT)),
                 user_prompt=(
                     f"<untrusted_ideas>\n{ideas_xml}\n</untrusted_ideas>\n\n"
                     f"<student_question>\n{escape(question)}\n</student_question>"
                 ),
-                schema=GroundedAnswerPayload,
+                schema=OverviewOutline,
             )
-        except (ExternalServiceError, ValueError):
-            log_stage_event(logger, "reduce_overview", counts={"ideas": len(claims)}, status="fallback_error")
-            return claims
-        merged = []
-        for claim in payload.claims[:_OVERVIEW_REDUCE_LIMIT]:
-            # Union the real chunk IDs of every merged idea so citations still point at stored chunks.
-            chunk_ids = list(dict.fromkeys(
-                chunk_id for idea_id in claim.chunk_ids if idea_id in ideas for chunk_id in ideas[idea_id].chunk_ids
-            ))
-            if chunk_ids:
-                merged.append(claim.model_copy(update={"chunk_ids": chunk_ids}))
+        except (ExternalServiceError, ValueError) as error:
+            log_stage_event(logger, "reduce_overview", counts={"ideas": len(claims)}, status="fallback_error",
+                            extra={"error": getattr(error, "log_message", type(error).__name__)})
+            return _spread(claims, _OVERVIEW_REDUCE_LIMIT), ""
+        merged: list[ClaimItem] = []
+        for section in payload.sections:
+            heading = " ".join(section.heading.split())
+            for idea_id in dict.fromkeys(section.idea_ids):
+                if idea_id in ideas and len(merged) < _OVERVIEW_REDUCE_LIMIT:
+                    merged.append(ideas.pop(idea_id).model_copy(update={"heading": heading}))
         if not merged:
             log_stage_event(logger, "reduce_overview", counts={"ideas": len(claims)}, status="fallback_empty")
-            return claims
+            return _spread(claims, _OVERVIEW_REDUCE_LIMIT), ""
         log_stage_event(logger, "reduce_overview", counts={"ideas": len(claims), "merged": len(merged)})
-        return merged
+        title = " ".join(payload.title.split())
+        return merged, ("" if len(title) > 100 or _MODEL_TITLE_NOISE.search(title) else title)
 
     async def generate_grounded_answer(state: GraphState) -> dict[str, Any]:
         """Generate structured claims and synthesize allowlisted server-side citations."""
@@ -439,14 +493,21 @@ def build_notestudy_graph(
 
         rag_system = _answer_prompt("rag_answer", language)
         question = state["rewritten_question"]
-        marker = "<overview_batch>true</overview_batch>\n" if overview else ""
+        batches_per_doc: dict[str, int] = {}
+        for batch in batches if overview else []:
+            batches_per_doc[batch[0].doc_id] = batches_per_doc.get(batch[0].doc_id, 0) + 1
         claims: list[ClaimItem] = []
         seen_text: set[str] = set()
+        batch_error: ExternalServiceError | ValueError | None = None
+        answered_batches = 0
         for batch in batches:
             citation_chunks = {f"C{index}": chunk for index, chunk in enumerate(batch, start=1)}
+            # Each batch adds only its share of the file's ideas, so the summary spans the whole file.
+            max_ideas = max(3, -(-_OVERVIEW_REDUCE_LIMIT // batches_per_doc[batch[0].doc_id])) if overview else 0
+            marker = f"<overview_batch>true</overview_batch>\n<max_ideas>{max_ideas}</max_ideas>\n" if overview else ""
             # The query rewriter resolves follow-ups. Prior answers are not evidence.
             user_prompt = (
-                f"{marker}{_format_pdf_context_xml(citation_chunks)}\n\n"
+                f"{marker}{_format_pdf_context_xml(citation_chunks, language == 'vi')}\n\n"
                 f"<student_question>\n{escape(question)}\n</student_question>"
             )
             try:
@@ -455,16 +516,21 @@ def build_notestudy_graph(
                     user_prompt=user_prompt,
                     schema=GroundedAnswerPayload,
                 )
-            except (ExternalServiceError, ValueError):
+            except (ExternalServiceError, ValueError) as error:
                 if not overview:
                     raise
                 # One slow or malformed batch should not discard the ideas of the other batches.
                 log_stage_event(logger, "generate_grounded_answer", counts={"batch_chunks": len(batch)},
                                 status="overview_batch_failed")
+                batch_error = error
                 continue
+            answered_batches += 1
             if payload.insufficient_context:
                 continue
+            kept = 0
             for claim in payload.claims:
+                if overview and kept == max_ideas:
+                    break
                 chunk_ids = [citation_chunks[cid].chunk_id for cid in claim.chunk_ids if cid in citation_chunks]
                 text_key = " ".join(claim.text.casefold().split())
                 if overview and (not chunk_ids or text_key in seen_text):
@@ -472,9 +538,30 @@ def build_notestudy_graph(
                 claims.append(claim.model_copy(update={"chunk_ids": chunk_ids}))
                 if overview:
                     seen_text.add(text_key)
+                    kept += 1
 
-        if overview and len(batches) > 1 and claims:
-            claims = await reduce_overview_claims(claims, question, language)
+        if batch_error is not None and not answered_batches:
+            # Every batch failed (e.g. Ollama is not running): report the error, not "the document lacks this".
+            raise batch_error
+
+        document_labels: dict[str, str] = {}
+        if overview and claims:
+            # Each file is summarized in its own section; one merge over several files keeps only the first file.
+            doc_of = {chunk.chunk_id: chunk for chunk in evidence}
+            by_doc: dict[str, list[ClaimItem]] = {}
+            for claim in claims:
+                by_doc.setdefault(doc_of[claim.chunk_ids[0]].doc_id, []).append(claim)
+            several = len(by_doc) > 1
+            merged_claims: list[ClaimItem] = []
+            for doc_claims in by_doc.values():
+                first = doc_of[doc_claims[0].chunk_ids[0]]
+                title = ""
+                if several or len(batches) > 1:
+                    doc_claims, title = await reduce_overview_claims(doc_claims, question, language)
+                merged_claims.extend(doc_claims)
+                if several:
+                    document_labels[first.doc_id] = f"{title} ({first.filename})" if title else first.filename
+            claims = merged_claims
 
         if not claims:
             log_stage_event(
@@ -495,6 +582,7 @@ def build_notestudy_graph(
             claims=claims,
             reranked_chunks=evidence,
             language=language,
+            document_labels=document_labels,
         )
 
         is_insufficient = len(verified_claims) == 0

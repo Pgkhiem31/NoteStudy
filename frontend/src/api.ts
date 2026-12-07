@@ -20,7 +20,7 @@ export interface Answer {
   answer: string;
   chat_provider: Provider;
   coverage_note?: string;
-  claims: { text: string; inline_tag?: string; heading?: string }[];
+  claims: { text: string; inline_tag?: string; heading?: string; document?: string }[];
   sources: { filename: string; page_number: number; snippet?: string | null }[];
 }
 
