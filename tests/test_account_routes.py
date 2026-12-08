@@ -102,6 +102,9 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
     files = []
     objects = {}
     chunks = []
+    saved = []
+    study_deletes = []
+    saving_fails = False
     pdf = PDF.read_bytes()
     embedder = MockEmbeddingProvider()
     embed_texts = embedder.embed_texts
@@ -145,6 +148,22 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
                 for row in matches:
                     row.update(data)
             return httpx.Response(200, json=matches)
+        if path == "/rest/v1/ns_study":
+            params = request.url.params
+            if method == "POST":
+                if saving_fails:
+                    return httpx.Response(404, json={"message": "relation does not exist"})
+                data = json.loads(request.content)
+                assert data["note_id"] == NOTE and data["kind"] == data["result"]["kind"]
+                saved.append({**data, "id": len(saved) + 1, "created_at": stamp})
+                return httpx.Response(201, json=[saved[-1]])
+            assert "id" in params or params["note_id"] == f"eq.{NOTE}"
+            if method == "DELETE":
+                study_deletes.append(dict(params))
+                return httpx.Response(204)
+            if "offset" in params:  # the rows past the newest ones kept
+                return httpx.Response(200, json=[{"id": 1}, {"id": 2}] if len(saved) > 30 else [])
+            return httpx.Response(200, json=list(reversed(saved)))
         if path == "/rest/v1/ns_exchanges":
             if method == "POST":
                 data = json.loads(request.content)
@@ -190,8 +209,21 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
             assert outside.status_code == 400  # a file of another note
             cards = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "count": 3})
             assert cards.status_code == 200
-            assert cards.json()["cards"] == [{"front": "Hỏi", "back": "Đáp",
-                                              "source": {"filename": "Bài học.pdf", "page_number": 2}}]
+            assert cards.json()["id"] == 1
+            assert cards.json()["result"]["cards"] == [{"front": "Hỏi", "back": "Đáp",
+                                                        "source": {"filename": "Bài học.pdf", "page_number": 2}}]
+            kept = await client.get(f"/notes/{NOTE}/study")  # saved: it is still there after a reload
+            assert [(entry["id"], entry["result"]["kind"]) for entry in kept.json()] == [(1, "flashcards")]
+            assert (await client.delete(f"/notes/{NOTE}/study/1")).status_code == 204
+            assert study_deletes == [{"id": "eq.1", "note_id": f"eq.{NOTE}"}]
+            saving_fails = True  # e.g. sql/005 not run yet: the made cards are still returned, as unsaved
+            unsaved = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards"})
+            assert unsaved.status_code == 200 and unsaved.json()["id"] == 0 and unsaved.json()["result"]["cards"]
+            saving_fails = False
+            saved.clear()
+            saved.extend({"id": number} for number in range(1, 32))  # the 31st save pushes the oldest two out
+            await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards"})
+            assert study_deletes[-1] == {"id": "in.(1,2)"}
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "doc_ids": ["f" * 64]})).status_code == 400
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "poem"})).status_code == 400
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "quiz", "count": 99})).status_code == 400

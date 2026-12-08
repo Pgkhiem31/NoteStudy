@@ -25,6 +25,10 @@ erDiagram
 
 Quyền dựa trên `auth.uid()`. Khóa ngoại ghép ràng buộc tài liệu, chỉ mục và hội thoại với đúng chủ sở hữu của Note. Khi xóa Note, API đánh dấu Note đang xóa, xóa tệp vật lý qua Storage API rồi xóa bản ghi Note để Postgres xóa dây chuyền dữ liệu liên quan. Có thể thử lại thao tác nếu Storage gặp lỗi. [Supabase Storage](https://supabase.com/docs/guides/storage/management/delete-objects)
 
+## Lưu lịch sử ôn tập
+
+Sau khi chạy `004`, chạy tiếp [`sql/005_study_history.sql`](sql/005_study_history.sql) trong SQL Editor để lưu các quiz, flashcard và mindmap đã tạo vào bảng `public.ns_study` (RLS theo `auth.uid()`, xóa theo Note, giữ 30 lần mới nhất mỗi Note). Chưa chạy tệp này thì bài vẫn tạo được nhưng chỉ hiện đến khi tải lại trang, kèm cảnh báo "chưa được lưu".
+
 ## Cấu hình email và Google OAuth
 
 1. Vào **Authentication → URL Configuration**. Đặt **Site URL** là URL của ứng dụng. Thêm đúng URL gốc vào danh sách chuyển hướng, gồm `http://127.0.0.1:5173/` cho Vite hoặc `http://127.0.0.1:8000/` khi FastAPI phục vụ bản dựng. Thêm URL HTTPS của ứng dụng khi triển khai. [Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls)

@@ -16,12 +16,11 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPExcep
 from api.account_store import AccountIndex, AccountStore, publishable_key
 from api.app import read_document_upload
 from api.models import (AskResponse, NoteAskRequest, NoteDetail, NoteExchange, NoteName, NoteSummary, NoteUpload,
-                        StudyRequest)
+                        StudyEntry, StudyRequest)
 from config.errors import NoteStudyError
 from config.logging import get_logger
 from config.settings import Settings
 from graph.service import GraphService
-from graph.study import StudyResult
 from ingest.models import DocumentMetadata
 from ingest.service import IngestService
 from retrieval.interfaces import EmbeddingProvider
@@ -29,6 +28,8 @@ from retrieval.models import SearchFilters
 
 # list_uploads requeues a job untouched for 15 minutes; a live job refreshes updated_at well before that.
 _HEARTBEAT_SECONDS = 300
+# Quizzes, decks and maps kept per note, newest first.
+_STUDY_KEPT = 30
 
 
 def note_tag(note_id: str) -> str:
@@ -277,7 +278,20 @@ def build_account_router(
         })
         return rows[0]
 
-    @router.post("/notes/{note_id}/study", response_model=StudyResult)
+    @router.get("/notes/{note_id}/study", response_model=list[StudyEntry])
+    async def list_study(note_id: UUID, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key)
+        return await account.rows("ns_study", note_id=f"eq.{key}", order="id.desc", limit=_STUDY_KEPT)
+
+    @router.delete("/notes/{note_id}/study/{entry_id}", status_code=204)
+    async def delete_study(note_id: UUID, entry_id: int, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key)
+        await account.write("DELETE", "ns_study", params={"id": f"eq.{entry_id}", "note_id": f"eq.{key}"})
+        return Response(status_code=204)
+
+    @router.post("/notes/{note_id}/study", response_model=StudyEntry)
     async def study(note_id: UUID, request: StudyRequest, account: AccountStore = Depends(session)):
         key = str(note_id)
         await require_note(account, key)
@@ -285,8 +299,21 @@ def build_account_router(
         if not documents:
             raise HTTPException(400, "Hãy thêm và chọn ít nhất một tài liệu để tạo bài ôn tập.")
         graph = graph_for(request.chat_provider, AccountIndex(account, key))
-        return await graph.study(kind=request.kind, count=request.count, filters=SearchFilters(tags=[note_tag(key)]),
-                                 doc_ids=[doc.doc_id for doc in documents])
+        result = await graph.study(kind=request.kind, count=request.count, filters=SearchFilters(tags=[note_tag(key)]),
+                                   doc_ids=[doc.doc_id for doc in documents])
+        try:
+            rows = await account.write("POST", "ns_study", data={
+                "note_id": key, "kind": result.kind, "result": result.model_dump(mode="json")})
+            # Only the newest _STUDY_KEPT are listed; older ones are deleted so a note's history cannot grow without end.
+            old = await account.rows("ns_study", select="id", note_id=f"eq.{key}", order="id.desc",
+                                     offset=_STUDY_KEPT, limit=100)
+            if old:
+                await account.write("DELETE", "ns_study", params={"id": "in.(" + ",".join(str(row["id"]) for row in old) + ")"})
+            return rows[0]
+        except NoteStudyError:
+            # The made material is still worth showing; id 0 tells the page it was not saved.
+            logger.warning("account_study_save_failed")
+            return StudyEntry(id=0, created_at=timestamp(), result=result)
 
     @router.delete("/notes/{note_id}/history", status_code=204)
     async def clear_history(note_id: UUID, account: AccountStore = Depends(session)):

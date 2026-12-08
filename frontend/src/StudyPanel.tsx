@@ -1,8 +1,10 @@
-import { useState } from "react";
-import { ApiError, documentLocationUnit, study } from "./api";
-import type { Provider, StudyKind, StudyResult, StudySource } from "./api";
+import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
+import { ApiError, deleteStudy, documentLocationUnit, listStudy, study } from "./api";
+import type { Provider, StudyEntry, StudyKind, StudyResult, StudySource } from "./api";
 import { ButtonLabel, LoadingStatus } from "./Loading";
 import { Mindmap } from "./Mindmap";
+import { ActionDialog } from "./NoteManagement";
 
 const kinds: { kind: StudyKind; label: string; hint: string; counts: number[] }[] = [
   { kind: "quiz", label: "Quiz", hint: "Câu hỏi trắc nghiệm có giải thích", counts: [3, 5, 10] },
@@ -11,6 +13,15 @@ const kinds: { kind: StudyKind; label: string; hint: string; counts: number[] }[
 ];
 
 const where = ({ filename, page_number }: StudySource) => `${filename}, ${documentLocationUnit(filename)} ${page_number}`;
+const dateFormat = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
+const FLIP_MS = 600;
+
+function describe(result: StudyResult) {
+  const files = new Set([...result.quiz, ...result.cards, ...result.branches].map((item) => item.source.filename)).size;
+  const size = result.kind === "quiz" ? `${result.quiz.length} câu` : result.kind === "flashcards"
+    ? `${result.cards.length} thẻ` : `${result.branches.length} nhánh`;
+  return `${size} · ${files} tệp`;
+}
 
 function Quiz({ items }: { items: StudyResult["quiz"] }) {
   const [picked, setPicked] = useState<Record<number, number>>({});
@@ -43,13 +54,31 @@ function Quiz({ items }: { items: StudyResult["quiz"] }) {
 function Cards({ items }: { items: StudyResult["cards"] }) {
   const [index, setIndex] = useState(0);
   const [back, setBack] = useState(false);
+  const pending = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(pending.current), []);
   const card = items[index];
-  const go = (next: number) => { setIndex(next); setBack(false); };
+  // A card that is turned over turns back first, then the next one appears, so its answer is never seen early.
+  const go = (next: number) => {
+    window.clearTimeout(pending.current);
+    if (!back) { setIndex(next); return; }
+    setBack(false);
+    pending.current = window.setTimeout(() => setIndex(next), FLIP_MS / 2);
+  };
   return <div className="study-cards">
-    <button type="button" className={"flashcard" + (back ? " is-back" : "")} aria-live="polite" onClick={() => setBack(!back)}>
-      <span className="flashcard-side">{back ? "Mặt sau" : "Mặt trước"}</span>
-      <span className="flashcard-text">{back ? card.back : card.front}</span>
-      {back ? <span className="study-source">{where(card.source)}</span> : <span className="doc-meta">Bấm để lật thẻ</span>}
+    <button type="button" className={"flashcard" + (back ? " is-back" : "")} style={{ "--flip": FLIP_MS + "ms" } as CSSProperties}
+      aria-label={back ? "Mặt sau. Bấm để lật lại" : "Mặt trước. Bấm để xem đáp án"} onClick={() => setBack(!back)}>
+      <span className="flashcard-inner">
+        <span className="flashcard-face flashcard-front" aria-hidden={back}>
+          <span className="flashcard-side">Mặt trước</span>
+          <span className="flashcard-text">{card.front}</span>
+          <span className="doc-meta">Bấm để lật thẻ</span>
+        </span>
+        <span className="flashcard-face flashcard-back" aria-hidden={!back}>
+          <span className="flashcard-side">Mặt sau</span>
+          <span className="flashcard-text">{card.back}</span>
+          <span className="study-source">{where(card.source)}</span>
+        </span>
+      </span>
     </button>
     <div className="study-cards-nav">
       <button type="button" className="btn btn-secondary" disabled={index === 0} onClick={() => go(index - 1)}>Thẻ trước</button>
@@ -65,19 +94,40 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
 }) {
   const [kind, setKind] = useState<StudyKind>("quiz");
   const [counts, setCounts] = useState<Partial<Record<StudyKind, number>>>({});
-  const [results, setResults] = useState<Partial<Record<StudyKind, StudyResult>>>({});
+  const [entries, setEntries] = useState<StudyEntry[]>([]);
+  const [picked, setPicked] = useState<Partial<Record<StudyKind, number>>>({});
+  const [historyState, setHistoryState] = useState<"loading" | "ready" | "failed">("loading");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState<StudyEntry | null>(null);
+  const unsaved = useRef(0);
+
+  // The saved ones come back after a reload or on another device.
+  useEffect(() => {
+    const request = new AbortController();
+    setHistoryState("loading");
+    listStudy(noteId, request.signal).then((saved) => {
+      if (request.signal.aborted) return;
+      setEntries((current) => [...current.filter((entry) => entry.id < 0), ...saved]);
+      setHistoryState("ready");
+    }).catch(() => { if (!request.signal.aborted) setHistoryState("failed"); });
+    return () => request.abort();
+  }, [noteId]);
+
   const current = kinds.find((item) => item.kind === kind)!;
   const count = counts[kind] ?? current.counts[1];
-  const result = results[kind];
+  const ofKind = entries.filter((entry) => entry.result.kind === kind);
+  const shown = ofKind.find((entry) => entry.id === picked[kind]) ?? ofKind[0];
 
   async function generate() {
     setBusy(true);
     setError("");
     try {
       const made = await study(noteId, kind, count, provider, docIds);
-      setResults((all) => ({ ...all, [kind]: made }));
+      // The server answers id 0 when the material could not be saved; it stays on this page under its own id.
+      const entry = made.id === 0 ? { ...made, id: --unsaved.current } : made;
+      setEntries((all) => [entry, ...all]);
+      setPicked((all) => ({ ...all, [kind]: entry.id }));
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : "Không thể kết nối đến máy chủ NoteStudy.");
     } finally {
@@ -85,7 +135,7 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
     }
   }
 
-  return <div className="chat-history study-panel" hidden={hidden} style={kind === "mindmap" ? { "--measure": "1080px" } as React.CSSProperties : undefined}>
+  return <div className="chat-history study-panel" hidden={hidden} style={kind === "mindmap" ? { "--measure": "1080px" } as CSSProperties : undefined}>
     <div className="reading-column">
       <div className="study-kinds" role="radiogroup" aria-label="Loại bài ôn tập">
         {kinds.map((item) => <button type="button" key={item.kind} role="radio" aria-checked={item.kind === kind}
@@ -105,18 +155,40 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
           </select>
         </label>
         <button type="button" className="btn" disabled={busy || documentCount === 0} onClick={() => void generate()}>
-          <ButtonLabel pending={busy ? "Đang tạo " + current.label : undefined}>{result ? "Tạo lại" : "Tạo " + current.label}</ButtonLabel>
+          <ButtonLabel pending={busy ? "Đang tạo " + current.label : undefined}>{"Tạo " + current.label + (ofKind.length ? " mới" : "")}</ButtonLabel>
         </button>
         {documentCount === 0 && <span className="doc-meta">Hãy tick ít nhất một tài liệu.</span>}
       </div>
       {error && <p className="status-bar error" role="alert">{error}</p>}
+      {historyState === "failed" && <p className="status-bar error" role="alert">Chưa tải được các bài đã tạo trước đó.</p>}
+      {ofKind.length > 0 && <section className="study-history" aria-label={"Các " + current.label + " đã tạo"}>
+        <h2>Đã tạo</h2>
+        <ul>
+          {ofKind.map((entry) => <li key={entry.id} className={entry.id === shown?.id ? "active" : undefined}>
+            <button type="button" className="study-history-item" aria-pressed={entry.id === shown?.id} disabled={busy}
+              onClick={() => setPicked({ ...picked, [kind]: entry.id })}>
+              <strong>{dateFormat.format(new Date(entry.created_at))}</strong>
+              <span>{describe(entry.result)}{entry.id < 0 && " · chưa lưu"}</span>
+            </button>
+            {entry.id > 0 && <button type="button" className="btn btn-quiet danger-text" disabled={busy}
+              aria-label={"Xóa bài tạo lúc " + dateFormat.format(new Date(entry.created_at))} onClick={() => setRemoving(entry)}>Xóa</button>}
+          </li>)}
+        </ul>
+      </section>}
+      {historyState === "loading" && !busy && ofKind.length === 0 && <LoadingStatus className="loading-center" label="Đang tải các bài đã tạo" />}
       {busy && <LoadingStatus className="message-card assistant-msg answer-loading" label={"Đang tạo " + current.label} />}
-      {result && !busy && <section className="message-card assistant-msg study-result" aria-label={current.label}>
-        {kind === "quiz" && <Quiz key={result.excerpts + result.quiz[0]?.question} items={result.quiz} />}
-        {kind === "flashcards" && <Cards key={result.excerpts + result.cards[0]?.front} items={result.cards} />}
-        {kind === "mindmap" && <Mindmap result={result} />}
-        <p className="doc-meta">Tạo từ {result.excerpts} đoạn rải đều trong các tài liệu đã chọn. Bấm “Tạo lại” để có thêm bản mới.</p>
+      {shown && !busy && <section className="message-card assistant-msg study-result" aria-label={current.label}>
+        {shown.id < 0 && <p className="status-bar error" role="status">Bài này chưa được lưu vào lịch sử nên sẽ mất khi bạn tải lại trang. Hãy thử tạo lại sau.</p>}
+        {kind === "quiz" && <Quiz key={shown.id} items={shown.result.quiz} />}
+        {kind === "flashcards" && <Cards key={shown.id} items={shown.result.cards} />}
+        {kind === "mindmap" && <Mindmap key={shown.id} result={shown.result} />}
+        <p className="doc-meta">Tạo từ {shown.result.excerpts} đoạn rải đều trong các tài liệu đã chọn.</p>
       </section>}
     </div>
+    {removing && <ActionDialog title="Xóa bài ôn tập này?" description={"Bài tạo lúc " + dateFormat.format(new Date(removing.created_at)) + " (" + describe(removing.result) + ") sẽ bị xóa khỏi lịch sử."}
+      danger submitLabel="Xóa" onClose={() => setRemoving(null)} onSubmit={async () => {
+        await deleteStudy(noteId, removing.id);
+        setEntries((all) => all.filter((entry) => entry.id !== removing.id));
+      }} />}
   </div>;
 }

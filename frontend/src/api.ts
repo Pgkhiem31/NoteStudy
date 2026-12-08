@@ -117,7 +117,13 @@ export interface StudyResult {
   branches: { label: string; points: string[]; source: StudySource }[];
 }
 
-/** Makes study material from the ticked documents (docIds), or from all of them when undefined. */
+export interface StudyEntry { id: number; created_at: string; result: StudyResult }
+
+export const listStudy = (id: string, signal?: AbortSignal) => request<StudyEntry[]>(notePath(id) + "/study", { signal });
+export const deleteStudy = (id: string, entryId: number) => request<void>(notePath(id) + "/study/" + entryId, { method: "DELETE" });
+
+/** Makes and saves study material from the ticked documents (docIds), or from all of them when undefined.
+ *  An entry with id 0 was made but could not be saved. */
 export function study(id: string, kind: StudyKind, count: number | undefined, chatProvider: Provider, docIds?: string[]) {
-  return request<StudyResult>(notePath(id) + "/study", json("POST", { kind, count, chat_provider: chatProvider, doc_ids: docIds }));
+  return request<StudyEntry>(notePath(id) + "/study", json("POST", { kind, count, chat_provider: chatProvider, doc_ids: docIds }));
 }
