@@ -623,3 +623,54 @@ summary.source-summary::after {
 .doc-item, .starter, .note-row { transition: background-color 180ms ease, border-color 180ms ease, transform 160ms ease; }
 .doc-pick:active, .starter:active { transform: scale(.985); transition-duration: 60ms; }
 @media (prefers-reduced-motion: reduce) { .doc-item, .starter, .note-row { transition: none; transform: none; } }
+
+/* Study tools: quiz, flashcards, mind map */
+.view-tabs { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); }
+.view-tabs button {
+  padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer;
+}
+.view-tabs button.active { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 1px 2px var(--shadow); }
+.study-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.study-kind {
+  display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); font: inherit; text-align: start; cursor: pointer;
+}
+.study-kind span { color: var(--muted); font-size: 13px; }
+.study-kind.active { border-color: var(--accent); background: var(--active); }
+.study-kind:disabled { cursor: default; }
+.study-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; margin-block: 16px; }
+.study-controls .model-field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.study-result { display: grid; gap: 16px; }
+.study-source { display: block; margin-block-start: 4px; color: var(--muted); font-size: 12px; }
+.study-quiz { display: grid; gap: 18px; }
+.study-question { display: grid; gap: 8px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.study-question legend { margin-block-end: 8px; padding: 0; font-weight: 600; }
+.study-option {
+  display: flex; gap: 10px; align-items: baseline; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface); color: var(--text); font: inherit; text-align: start; cursor: pointer;
+}
+.study-option:not(:disabled):hover { border-color: var(--accent); background: var(--active); }
+.study-option:disabled { cursor: default; opacity: 1; }
+.study-option-key { flex: none; color: var(--muted); font-weight: 600; }
+.study-option.correct { border-color: var(--accent); background: var(--active); font-weight: 600; }
+.study-option.wrong { border-color: var(--negative); color: var(--negative); }
+.study-explain { margin: 4px 0 0; font-size: 14px; }
+.study-score { margin: 0; font-weight: 600; }
+.study-cards { display: grid; gap: 12px; justify-items: center; }
+.flashcard {
+  display: grid; align-content: center; justify-items: center; gap: 10px; inline-size: min(100%, 520px); min-block-size: 220px;
+  padding: 24px; border: 1px solid var(--control); border-radius: var(--sheet-radius); background: var(--surface);
+  color: var(--text); font: inherit; text-align: center; cursor: pointer; box-shadow: 0 2px 8px var(--shadow);
+}
+.flashcard.is-back { border-color: var(--accent); background: var(--active); }
+.flashcard-side { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+.flashcard-text { font-size: 18px; line-height: 1.45; overflow-wrap: anywhere; }
+.study-cards-nav { display: flex; align-items: center; gap: 16px; }
+.study-map { display: grid; gap: 14px; }
+.study-map-root {
+  justify-self: start; margin: 0; padding: 10px 18px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-weight: 600;
+}
+.study-map-branches { display: grid; gap: 10px; margin: 0; padding: 0 0 0 18px; border-inline-start: 2px solid var(--accent); list-style: none; }
+.study-map-branches > li { padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.study-map summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.study-map ul { margin: 8px 0 0; padding-inline-start: 20px; }

@@ -105,3 +105,19 @@ export function deleteUpload(id: string, uploadId: string) {
 export function ask(id: string, question: string, chatProvider: Provider, docIds?: string[]) {
   return request<NoteExchange>(notePath(id) + "/ask", json("POST", { question, chat_provider: chatProvider, doc_ids: docIds }));
 }
+
+export type StudyKind = "quiz" | "flashcards" | "mindmap";
+export interface StudySource { filename: string; page_number: number }
+export interface StudyResult {
+  kind: StudyKind;
+  title: string;
+  excerpts: number;
+  quiz: { question: string; options: string[]; answer: number; explanation: string; source: StudySource }[];
+  cards: { front: string; back: string; source: StudySource }[];
+  branches: { label: string; points: string[]; source: StudySource }[];
+}
+
+/** Makes study material from the ticked documents (docIds), or from all of them when undefined. */
+export function study(id: string, kind: StudyKind, count: number | undefined, chatProvider: Provider, docIds?: string[]) {
+  return request<StudyResult>(notePath(id) + "/study", json("POST", { kind, count, chat_provider: chatProvider, doc_ids: docIds }));
+}

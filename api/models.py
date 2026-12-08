@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, StringConstraints
 
 from graph.state import ClaimCitation, SourceCitation
+from graph.study import MAX_COUNT, StudyKind
 from ingest.models import DocumentMetadata
 
 ChatProviderName = Literal["gemini", "ollama"]
@@ -76,6 +77,15 @@ class NoteAskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
     chat_provider: ChatProviderName = "gemini"
     doc_id: str | None = Field(default=None, min_length=1, max_length=128)
+    # The documents ticked in the note; None or a missing field means all of them.
+    doc_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(default=None, min_length=1,
+                                                                                     max_length=200)
+
+
+class StudyRequest(BaseModel):
+    kind: StudyKind
+    count: int | None = Field(default=None, ge=1, le=max(MAX_COUNT.values()))
+    chat_provider: ChatProviderName = "gemini"
     # The documents ticked in the note; None or a missing field means all of them.
     doc_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(default=None, min_length=1,
                                                                                      max_length=200)

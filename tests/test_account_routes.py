@@ -188,6 +188,13 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
             assert {source["filename"] for source in answer.json()["answer"]["sources"]} == {"Bài học.pdf"}
             outside = await client.post(f"/notes/{NOTE}/ask", json={"question": "Hỏi", "doc_ids": ["f" * 64]})
             assert outside.status_code == 400  # a file of another note
+            cards = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "count": 3})
+            assert cards.status_code == 200
+            assert cards.json()["cards"] == [{"front": "Hỏi", "back": "Đáp",
+                                              "source": {"filename": "Bài học.pdf", "page_number": 2}}]
+            assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "doc_ids": ["f" * 64]})).status_code == 400
+            assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "poem"})).status_code == 400
+            assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "quiz", "count": 99})).status_code == 400
 
 
 async def test_supabase_network_failures_get_distinct_messages(test_settings):

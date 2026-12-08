@@ -4,6 +4,15 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261208-01 — Quiz, flashcard, mindmap từ tài liệu của Note
+
+- **Trạng thái** — Xong, chưa commit; Gemini chưa thử thật (hết quota) · 2026-12-08 (UTC+7).
+- **Yêu cầu** — Ý tưởng người dùng nêu 2026-12-06 (đã chờ sửa lỗi xong): từ các tệp đã upload, tạo quiz ôn tập, flashcard và mindmap để dễ ghi nhớ.
+- **Thiết kế** — Một endpoint `POST /notes/{id}/study` (`kind`: quiz | flashcards | mindmap, `count`, `chat_provider`, `doc_ids`). `graph/study.py`: lấy đoạn rải đều từ các tệp đang tick (ngân sách `overview_budget` của mô hình), gọi mô hình một lần theo khuôn pydantic, máy chủ bỏ mục có `chunk_id` lạ rồi gắn nguồn (tệp, trang). Quiz: 4 đáp án, máy chủ xáo thứ tự. Mindmap: 2 tầng (nhánh → ý). Chưa lưu vào Supabase. Giao diện: tab "Ôn tập" trong `NoteWorkspace`, kết quả tương tác ngay trên trình duyệt.
+- **Đã làm** — `graph/study.py` (`make_study`), `prompts/study_{quiz,flashcards,mindmap}.md`, `GraphService.study`, route `POST /notes/{id}/study` (dùng chung `ready_documents` với `/ask`), `StudyPanel.tsx` + tab "Hỏi đáp | Ôn tập" trong `NoteWorkspace`, CSS cuối `styles.css`. Quiz/flashcard: một lần gọi cho mỗi tệp (chia đều `count`, chạy song song theo `overview_budget.parallel`), một tệp lỗi không làm mất tệp khác; mindmap: một lần gọi chung, 2 tầng. Máy chủ bỏ mục có `chunk_id` lạ, bỏ quiz có đáp án trùng/trống, xáo đáp án, xóa mã "C2" mà mô hình chép vào văn bản. Lời nhắc "viết tiếng Việt" đặt cả cuối nội dung gửi đi vì qwen3:4b theo ngôn ngữ của tài liệu.
+- **Kiểm tra** — `pytest -q` 101 passed (`tests/test_study.py` mới, kiểm tra route trong `test_account_routes.py`); `tsc`, `npm run build` đạt. Ollama thật trên note 3 tệp: quiz 5 câu 28 s, flashcard 10 thẻ 15 s, mindmap 5 nhánh 8 s; cả 3 loại có nội dung từ cả 3 tệp, tiếng Việt, không còn lộ mã đoạn. Giao diện xem thử bằng trang tạm với dữ liệu giả (đã xóa): chọn đáp án, lật thẻ, mở mindmap đều đúng.
+- **Giới hạn đã biết** — Kết quả chưa lưu (mất khi tải lại trang); temperature 0 nên "Tạo lại" cùng đoạn ra cùng bài; câu hỏi của qwen3:4b đôi khi dễ hoặc mơ hồ; mindmap chỉ đọc ~12 đoạn (Ollama) nên không bao trọn tệp dài.
+- **Bước tiếp theo** — Thử Gemini khi có quota; cân nhắc lưu bài ôn tập vào Supabase và đa dạng hóa "Tạo lại" (đổi mẫu đoạn).
 ### P-20261207-07 — Tóm tắt note lớn: "Lượt này đã đọc 96 đoạn…"
 
 - **Trạng thái** — Đã sửa, Ollama chạy thật đạt, Gemini chưa thử được (hết quota/503), chưa commit · 2026-12-07 (UTC+7).

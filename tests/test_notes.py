@@ -9,6 +9,7 @@ from api.account_routes import note_tag
 from config.errors import ValidationError
 from graph.service import GraphService
 from graph.state import ClaimItem, GroundedAnswerPayload, RewriteResult
+from graph.study import CardDraft, CardsPayload
 from ingest.service import IngestService
 from retrieval.fusion import ReciprocalRankFusion
 from retrieval.models import PersistedBM25Chunk, RetrievedChunk, SearchFilters
@@ -58,6 +59,8 @@ class NotebookChat(MockStructuredChatProvider):
     async def complete_structured(self, *, system_prompt, user_prompt, schema):
         if schema is RewriteResult:
             self.rewrites.append(user_prompt)
+        if schema is CardsPayload:
+            return CardsPayload(items=[CardDraft(front="Hỏi", back="Đáp", chunk_id="C1")])
         if schema is GroundedAnswerPayload:
             prompt = ElementTree.fromstring(f"<request>{user_prompt}</request>")
             return GroundedAnswerPayload(claims=[

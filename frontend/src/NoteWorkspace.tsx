@@ -5,6 +5,7 @@ import type { Answer, Note, NoteExchange, NoteUpload, Provider } from "./api";
 import { AnswerContent } from "./AnswerContent";
 import { ActionDialog, Brand } from "./NoteManagement";
 import { StudyIcon } from "./StudyIcon";
+import { StudyPanel } from "./StudyPanel";
 import { ButtonLabel, LoadingStatus, Spinner } from "./Loading";
 
 const suggestions = [
@@ -53,6 +54,7 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
   const [busy, setBusy] = useState(false);
   const [showClear, setShowClear] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [view, setView] = useState<"chat" | "study">("chat");
   const fileInput = useRef<HTMLInputElement>(null);
   const questionInput = useRef<HTMLTextAreaElement>(null);
   const chatHistory = useRef<HTMLDivElement>(null);
@@ -301,15 +303,21 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
             <div className="sheet-header">
               <div className="reading-column sheet-heading">
                 <h1>{note.name}</h1>
+                <div className="view-tabs" role="tablist" aria-label="Chế độ">
+                  <button type="button" role="tab" aria-selected={view === "chat"} className={view === "chat" ? "active" : ""}
+                    onClick={() => setView("chat")}>Hỏi đáp</button>
+                  <button type="button" role="tab" aria-selected={view === "study"} className={view === "study" ? "active" : ""}
+                    onClick={() => setView("study")}>Ôn tập</button>
+                </div>
                 <div className="answer-actions">
                   <p className="scope" aria-live="polite">{scope}</p>
-                  <button type="button" className="btn btn-quiet" disabled={!messages.length || busy}
-                    onClick={() => setShowClear(true)}>Xóa lịch sử</button>
+                  {view === "chat" && <button type="button" className="btn btn-quiet" disabled={!messages.length || busy}
+                    onClick={() => setShowClear(true)}>Xóa lịch sử</button>}
                 </div>
               </div>
             </div>
 
-            <div ref={chatHistory} className="chat-history" role="log" aria-label="Hội thoại" tabIndex={0}>
+            <div ref={chatHistory} hidden={view !== "chat"} className="chat-history" role="log" aria-label="Hội thoại" tabIndex={0}>
               <div className="reading-column">
                 {messages.length === 0 && <div className="chat-empty">
                   <div className="study-figure" aria-hidden="true">
@@ -346,7 +354,7 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
               </div>
             </div>
 
-            <div className="composer-wrap">
+            <div className="composer-wrap" hidden={view !== "chat"}>
               <form className="chat-input-area" onSubmit={(event) => void send(event)}>
                 <label htmlFor="questionInput" className="sr-only">Câu hỏi</label>
                 <textarea ref={questionInput} id="questionInput" className="chat-textarea" rows={2} maxLength={8000}
@@ -367,6 +375,9 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                 </div>
               </form>
             </div>
+            <StudyPanel noteId={noteId} provider={provider} onProvider={setProvider} documentCount={used.length}
+              hidden={view !== "study"}
+              docIds={used.length < documents.length ? used.map((document) => document.doc_id) : undefined} />
           </main>
         </div>
       )}

@@ -15,11 +15,13 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPExcep
 
 from api.account_store import AccountIndex, AccountStore, publishable_key
 from api.app import read_document_upload
-from api.models import AskResponse, NoteAskRequest, NoteDetail, NoteExchange, NoteName, NoteSummary, NoteUpload
+from api.models import (AskResponse, NoteAskRequest, NoteDetail, NoteExchange, NoteName, NoteSummary, NoteUpload,
+                        StudyRequest)
 from config.errors import NoteStudyError
 from config.logging import get_logger
 from config.settings import Settings
 from graph.service import GraphService
+from graph.study import StudyResult
 from ingest.models import DocumentMetadata
 from ingest.service import IngestService
 from retrieval.interfaces import EmbeddingProvider
@@ -84,6 +86,18 @@ def build_account_router(
     async def files(account: AccountStore, note_id: str, **filters: str) -> list[dict]:
         return await account.pages("ns_files", note_id=f"eq.{note_id}", embedding_model=f"eq.{model}",
                                    order="created_at.asc,id.asc", **filters)
+
+    async def ready_documents(account: AccountStore, note_id: str, doc_id: str | None,
+                              doc_ids: list[str] | None) -> list[DocumentMetadata]:
+        """The note's indexed documents, narrowed to the chosen ones; a document of another note is an error."""
+        documents = [DocumentMetadata.model_validate(row["document"]) for row in
+                     await files(account, note_id, status="eq.ready") if row["document"]]
+        chosen = {doc_id} if doc_id else set(doc_ids or [])
+        if chosen - {doc.doc_id for doc in documents}:
+            raise HTTPException(400, "Tài liệu không thuộc NoteStudy này.")
+        if doc_ids and not doc_id:
+            documents = [doc for doc in documents if doc.doc_id in chosen]
+        return documents
 
     async def process_upload(account: AccountStore, note_id: str, upload_id: str) -> None:
         attempt = str(uuid4())
@@ -243,13 +257,7 @@ def build_account_router(
         question = request.question.strip()
         if not question:
             raise HTTPException(400, "Nội dung câu hỏi không được để trống.")
-        documents = [DocumentMetadata.model_validate(row["document"]) for row in
-                     await files(account, key, status="eq.ready") if row["document"]]
-        chosen = {request.doc_id} if request.doc_id else set(request.doc_ids or [])
-        if chosen - {doc.doc_id for doc in documents}:
-            raise HTTPException(400, "Tài liệu không thuộc NoteStudy này.")
-        if request.doc_ids and not request.doc_id:
-            documents = [doc for doc in documents if doc.doc_id in chosen]
+        documents = await ready_documents(account, key, request.doc_id, request.doc_ids)
         turns = []
         if settings.max_history_turns:
             rows = await account.rows("ns_exchanges", note_id=f"eq.{key}", provider=f"eq.{request.chat_provider}",
@@ -268,6 +276,17 @@ def build_account_router(
             "asked_at": asked_at.isoformat(), "answer": answer.model_dump(mode="json"),
         })
         return rows[0]
+
+    @router.post("/notes/{note_id}/study", response_model=StudyResult)
+    async def study(note_id: UUID, request: StudyRequest, account: AccountStore = Depends(session)):
+        key = str(note_id)
+        await require_note(account, key)
+        documents = await ready_documents(account, key, None, request.doc_ids)
+        if not documents:
+            raise HTTPException(400, "Hãy thêm và chọn ít nhất một tài liệu để tạo bài ôn tập.")
+        graph = graph_for(request.chat_provider, AccountIndex(account, key))
+        return await graph.study(kind=request.kind, count=request.count, filters=SearchFilters(tags=[note_tag(key)]),
+                                 doc_ids=[doc.doc_id for doc in documents])
 
     @router.delete("/notes/{note_id}/history", status_code=204)
     async def clear_history(note_id: UUID, account: AccountStore = Depends(session)):

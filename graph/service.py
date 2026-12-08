@@ -8,6 +8,7 @@ from uuid import uuid4
 from config.logging import request_id
 from config.settings import Settings
 from graph.builder import build_notestudy_graph
+from graph.study import StudyKind, StudyResult, make_study
 from graph.state import GraphState
 from ingest.models import DocumentMetadata
 from retrieval.interfaces import (
@@ -39,6 +40,8 @@ class GraphService:
         router_provider: StructuredChatProvider | None = None,
     ) -> None:
         self.settings = settings
+        self._chat_provider = chat_provider
+        self._corpus_reader = corpus_reader
         self.app = build_notestudy_graph(
             settings=settings,
             chat_provider=chat_provider,
@@ -90,3 +93,10 @@ class GraphService:
             "coverage_note": final_state.get("coverage_note", ""),
             "status": final_state.get("status", "ok"),
         }
+
+    async def study(self, *, kind: StudyKind, count: int | None, filters: SearchFilters,
+                    doc_ids: list[str]) -> StudyResult:
+        """Make a quiz, flashcards or mind map from the given files of the note."""
+        assert self._corpus_reader is not None
+        return await make_study(kind=kind, count=count, chat_provider=self._chat_provider,
+                                corpus_reader=self._corpus_reader, filters=filters, doc_ids=doc_ids)
