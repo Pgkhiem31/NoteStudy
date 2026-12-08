@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ApiError, documentLocationUnit, study } from "./api";
 import type { Provider, StudyKind, StudyResult, StudySource } from "./api";
 import { ButtonLabel, LoadingStatus } from "./Loading";
+import { Mindmap } from "./Mindmap";
 
 const kinds: { kind: StudyKind; label: string; hint: string; counts: number[] }[] = [
   { kind: "quiz", label: "Quiz", hint: "Câu hỏi trắc nghiệm có giải thích", counts: [3, 5, 10] },
@@ -58,21 +59,6 @@ function Cards({ items }: { items: StudyResult["cards"] }) {
   </div>;
 }
 
-function Mindmap({ result }: { result: StudyResult }) {
-  return <div className="study-map">
-    <p className="study-map-root">{result.title || "Nội dung tài liệu"}</p>
-    <ul className="study-map-branches">
-      {result.branches.map((branch, index) => <li key={index}>
-        <details open>
-          <summary>{branch.label}</summary>
-          <ul>{branch.points.map((point, pointIndex) => <li key={pointIndex}>{point}</li>)}</ul>
-          <span className="study-source">{where(branch.source)}</span>
-        </details>
-      </li>)}
-    </ul>
-  </div>;
-}
-
 export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount, hidden }: {
   noteId: string; provider: Provider; onProvider: (provider: Provider) => void; docIds?: string[]; documentCount: number;
   hidden: boolean;
@@ -99,7 +85,7 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
     }
   }
 
-  return <div className="chat-history study-panel" hidden={hidden}>
+  return <div className="chat-history study-panel" hidden={hidden} style={kind === "mindmap" ? { "--measure": "1080px" } as React.CSSProperties : undefined}>
     <div className="reading-column">
       <div className="study-kinds" role="radiogroup" aria-label="Loại bài ôn tập">
         {kinds.map((item) => <button type="button" key={item.kind} role="radio" aria-checked={item.kind === kind}
