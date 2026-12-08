@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Any
 
 import httpx
 
+from config.errors import ExternalServiceError
 from config.logging import get_logger
 from config.settings import Settings
 from ingest.models import ChunkInput, DocumentMetadata
 from ingest.tokenizer import VietnameseTokenizer
 from retrieval.bm25 import compute_exact_bm25_scores
 from retrieval.models import PersistedBM25Chunk, RetrievedChunk, SearchFilters
+
+
+# About half a megabyte per request: a few seconds to send even on a slow uplink, and far under the database's
+# statement timeout. One request of 100 chunks was measured to time out on a slow link.
+_INDEX_BATCH_CHUNKS = 25
+_BATCH_ATTEMPTS = 3
+_BATCH_RETRY_DELAY_SECONDS = 2.0
 
 
 def _parse_datetime(value: Any) -> datetime | None:
@@ -77,6 +86,17 @@ class SupabaseStore:
         """Call one of the store's database functions; AccountIndex sends it with the student's session."""
         raise NotImplementedError
 
+    async def _stage_batch(self, doc_id: str, batch: list[dict[str, Any]], *, first: bool) -> None:
+        """Send one batch; a dropped connection is retried, which is safe because the database ignores chunks it has."""
+        for attempt in range(1, _BATCH_ATTEMPTS + 1):
+            try:
+                await self._rpc("stage_chunks", {"p_doc_id": doc_id, "p_chunks": batch, "p_first": first})
+                return
+            except ExternalServiceError as error:
+                if error.status_code not in (503, 504) or attempt == _BATCH_ATTEMPTS:
+                    raise
+            await asyncio.sleep(_BATCH_RETRY_DELAY_SECONDS * attempt)
+
     async def get_document(self, doc_id: str) -> DocumentMetadata | None:
         rows = await self._rpc("get_document_index", {"p_doc_id": doc_id})
         if not rows:
@@ -95,6 +115,7 @@ class SupabaseStore:
         chunks: list[ChunkInput],
         chunking_version: str,
     ) -> tuple[DocumentMetadata, bool]:
+        # The token list is not stored: BM25 reads term_freqs only, and it would add about a tenth to every request.
         serialized_chunks = [
             {
                 "chunk_id": chunk.chunk_id,
@@ -105,12 +126,15 @@ class SupabaseStore:
                 "section_title": chunk.section_title,
                 "chunk_strategy": chunk.chunk_strategy,
                 "embedding": _format_pgvector(chunk.embedding),
-                "tokens": chunk.tokens,
                 "term_freqs": chunk.term_freqs,
                 "doc_len": chunk.doc_len,
             }
             for chunk in chunks
         ]
+        # One request per batch: its upload and its statement stay short whatever the file length. The file turns
+        # ready only in the last request, so search never sees a half-indexed file.
+        for start in range(0, max(len(serialized_chunks), 1), _INDEX_BATCH_CHUNKS):
+            await self._stage_batch(doc_id, serialized_chunks[start:start + _INDEX_BATCH_CHUNKS], first=start == 0)
         rows = await self._rpc(
             "upsert_document_adaptive",
             {
@@ -120,7 +144,6 @@ class SupabaseStore:
                 "p_tags": tags,
                 "p_page_count": page_count,
                 "p_blank_pages": blank_pages,
-                "p_chunks": serialized_chunks,
                 "p_chunking_version": chunking_version,
             },
         )

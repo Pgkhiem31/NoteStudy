@@ -25,6 +25,10 @@ erDiagram
 
 Quyền dựa trên `auth.uid()`. Khóa ngoại ghép ràng buộc tài liệu, chỉ mục và hội thoại với đúng chủ sở hữu của Note. Khi xóa Note, API đánh dấu Note đang xóa, xóa tệp vật lý qua Storage API rồi xóa bản ghi Note để Postgres xóa dây chuyền dữ liệu liên quan. Có thể thử lại thao tác nếu Storage gặp lỗi. [Supabase Storage](https://supabase.com/docs/guides/storage/management/delete-objects)
 
+## Lập chỉ mục theo lô (bắt buộc)
+
+Chạy [`sql/006_batched_index.sql`](sql/006_batched_index.sql) **trước khi khởi động backend bản mới**. Tệp này thay hàm `ns_commit_index` (gửi cả tệp trong một lần) bằng `ns_stage_chunks` (thêm từng lô 25 đoạn) và `ns_finish_index` (đánh dấu tệp sẵn sàng sau lô cuối). Mỗi yêu cầu chỉ khoảng 0,5 MB nên không còn chạm timeout 25 giây của ứng dụng hay giới hạn 8 giây của Supabase, và tệp dài tới giới hạn `MAX_UPLOAD_BYTES` đều lập chỉ mục được. Đoạn đã gửi chưa hiện trong tìm kiếm cho tới khi tệp xong. Backend bản mới chạy với cơ sở dữ liệu chưa có tệp này sẽ báo lỗi ở mọi lần tải tệp.
+
 ## Lưu lịch sử ôn tập
 
 Sau khi chạy `004`, chạy tiếp [`sql/005_study_history.sql`](sql/005_study_history.sql) trong SQL Editor để lưu các quiz, flashcard và mindmap đã tạo vào bảng `public.ns_study` (RLS theo `auth.uid()`, xóa theo Note, giữ 30 lần mới nhất mỗi Note). Chưa chạy tệp này thì bài vẫn tạo được nhưng chỉ hiện đến khi tải lại trang, kèm cảnh báo "chưa được lưu".

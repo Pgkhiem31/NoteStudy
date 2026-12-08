@@ -21,14 +21,16 @@ begin
     if not exists (select 1 from public.profiles where display_name = 'Owner') then
         raise exception 'Owner profile was not created';
     end if;
-    select count(*) into doc_count from public.ns_commit_index(
+    perform public.ns_stage_chunks(
         '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001',
-        repeat('a', 64), 'Private.pdf', null, array['test'], 1, '{}',
+        repeat('a', 64), 'test-model',
         jsonb_build_array(jsonb_build_object('chunk_id', 'test', 'page_number', 1, 'page_end', 1,
             'chunk_index', 0, 'chunk_strategy', 'recursive', 'content', 'Private content',
-            'tokens', array['private'], 'term_freqs', '{"private":1}'::jsonb, 'doc_len', 1,
-            'embedding', '[' || '1,' || repeat('0,', 1534) || '0]')),
-        'test-format', 'test-model');
+            'term_freqs', '{"private":1}'::jsonb, 'doc_len', 1,
+            'embedding', '[' || '1,' || repeat('0,', 1534) || '0]')), true);
+    select count(*) into doc_count from public.ns_finish_index(
+        '10000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001',
+        repeat('a', 64), 'Private.pdf', null, array['test'], 1, '{}', 'test-format', 'test-model');
     if doc_count <> 1 then raise exception 'Index commit did not return the owned file'; end if;
     if (select count(*) from public.ns_list_chunks('10000000-0000-4000-8000-000000000001',
         'test-model', repeat('a', 64), null, array['test'], 10, 0)) <> 1 then

@@ -185,11 +185,12 @@ class AccountIndex(SupabaseStore):
 
     async def _rpc(self, fn_name: str, payload: dict[str, Any]) -> Any:
         name = {
-            "upsert_document_adaptive": "ns_commit_index",
+            "stage_chunks": "ns_stage_chunks",
+            "upsert_document_adaptive": "ns_finish_index",
             "list_filtered_chunks_bm25": "ns_list_chunks",
             "match_chunks_vector": "ns_search_vector",
         }[fn_name]
-        if fn_name == "upsert_document_adaptive":
+        if fn_name in ("stage_chunks", "upsert_document_adaptive"):
             payload = {**payload, "p_attempt": self.attempt}
         return await self.account.request("POST", f"/rest/v1/rpc/{name}", json={
             "p_note_id": self.note_id, "p_embedding_model": self.account.settings.gemini_embedding_model, **payload,

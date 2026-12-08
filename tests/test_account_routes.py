@@ -102,6 +102,7 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
     files = []
     objects = {}
     chunks = []
+    staged = []
     saved = []
     study_deletes = []
     saving_fails = False
@@ -172,14 +173,21 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
             return httpx.Response(200, json=[])
         data = json.loads(request.content)
         assert data["p_note_id"] == NOTE
-        if path.endswith("/ns_commit_index"):
-            assert data["p_attempt"] == files[0]["attempt"]
+        if path.endswith("/ns_stage_chunks"):
+            assert data["p_attempt"] == files[0]["attempt"] and files[0]["status"] == "indexing"
+            assert all("tokens" not in chunk for chunk in data["p_chunks"])  # never stored, so never sent
+            if data["p_first"]:
+                staged.clear()
+            staged.extend(data["p_chunks"])
+            return httpx.Response(200, json=len(data["p_chunks"]))
+        if path.endswith("/ns_finish_index"):
+            assert data["p_attempt"] == files[0]["attempt"] and "p_chunks" not in data
             doc = {field: data["p_" + field] for field in ("doc_id", "filename", "title", "tags",
                                                           "page_count", "blank_pages", "chunking_version")}
-            doc.update(chunk_count=len(data["p_chunks"]), uploaded_at=stamp)
+            doc.update(chunk_count=len(staged), uploaded_at=stamp)
             files[0].update(document=doc, status="ready")
             chunks.extend({**chunk, "doc_id": doc["doc_id"], "filename": doc["filename"], "similarity": 0.9}
-                          for chunk in data["p_chunks"])
+                          for chunk in staged)
             return httpx.Response(200, json=[doc])
         assert path.endswith(("/ns_search_vector", "/ns_list_chunks"))
         assert data["filter_doc_id"] == files[0]["doc_id"]
