@@ -6,6 +6,7 @@ import uvicorn
 
 from api.account_routes import build_account_router
 from api.app import create_app
+from api.mail_routes import build_mail_router
 from config.settings import get_settings
 from graph.service import GraphService
 from retrieval.fusion import ReciprocalRankFusion
@@ -52,6 +53,7 @@ router_providers = {
 }
 
 app = create_app(settings=settings, account_router=build_account_router(settings, embed_client, build_graph_service))
+app.include_router(build_mail_router(settings, providers))
 
 if __name__ == "__main__":
     uvicorn.run(

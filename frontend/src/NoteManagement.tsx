@@ -84,7 +84,9 @@ export function NoteManagement() {
         <section id="notes-panel" className="note-catalog landing-notes glass-panel" aria-labelledby="notesTitle">
           <div className="note-catalog-heading">
             <div>
+              <span className="notes-eyebrow"><StudyIcon name="library" />Sổ tài liệu theo môn</span>
               <h2 id="notesTitle">NoteStudy của bạn</h2>
+              <p>Mỗi sổ giữ tài liệu của một môn để hỏi đáp có trích dẫn và tạo quiz, flashcard, mindmap.</p>
             </div>
             <button type="button" className="btn" onClick={() => setDialog({ kind: "new" })}><StudyIcon name="plus" />Tạo NoteStudy</button>
           </div>

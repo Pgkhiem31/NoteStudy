@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     supabase_secret_key: str | None = Field(default=None, repr=False)
     supabase_service_role_key: str | None = Field(default=None, repr=False)
     cohere_api_key: str | None = Field(default=None, repr=False)
+    # Google OAuth client (Web) used to read the student's Gmail; both empty means the mailbox is off.
+    google_client_id: str | None = Field(default=None)
+    google_client_secret: str | None = Field(default=None, repr=False)
 
     # Models & vector dimensions
     gemini_chat_model: str = Field(default="gemini-3.8-flash")

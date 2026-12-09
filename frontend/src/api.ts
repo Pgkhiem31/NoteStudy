@@ -127,3 +127,24 @@ export const deleteStudy = (id: string, entryId: number) => request<void>(notePa
 export function study(id: string, kind: StudyKind, count: number | undefined, chatProvider: Provider, docIds?: string[]) {
   return request<StudyEntry>(notePath(id) + "/study", json("POST", { kind, count, chat_provider: chatProvider, doc_ids: docIds }));
 }
+
+export type MailCategory = "lms" | "teacher" | "school" | "other";
+export interface MailTask { title: string; kind: "deadline" | "exam" | "event" | "todo"; due: string | null; done: boolean }
+export interface Mail {
+  id: number; gmail_id: string; sender: string; subject: string; sent_at: string; attachments: string[];
+  category: MailCategory; course: string; summary: string; tasks: MailTask[];
+}
+export interface MailAccount { email: string; senders: string[]; synced_at: string | null }
+export interface Mailbox { client_id: string | null; scope: string; account: MailAccount | null; mails: Mail[] }
+export interface MailAnswer { answer: string; sources: Pick<Mail, "id" | "gmail_id" | "sender" | "subject" | "sent_at">[] }
+
+export const getMailbox = (signal?: AbortSignal) => request<Mailbox>("/mail", { signal });
+export const connectMail = (code: string, redirectUri: string) =>
+  request<MailAccount>("/mail/connect", json("POST", { code, redirect_uri: redirectUri }));
+export const setMailSenders = (senders: string[]) => request<MailAccount>("/mail/senders", json("PUT", { senders }));
+export const disconnectMail = () => request<void>("/mail", { method: "DELETE" });
+export const syncMail = (chatProvider: Provider) =>
+  request<{ added: number; more: boolean }>("/mail/sync", json("POST", { chat_provider: chatProvider }));
+export const setMailTasks = (id: number, tasks: MailTask[]) => request<Mail>("/mail/messages/" + id, json("PATCH", { tasks }));
+export const askMail = (question: string, chatProvider: Provider) =>
+  request<MailAnswer>("/mail/ask", json("POST", { question, chat_provider: chatProvider }));

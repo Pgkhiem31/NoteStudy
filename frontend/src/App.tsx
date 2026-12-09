@@ -3,9 +3,11 @@ import { flushSync } from "react-dom";
 import type { Session } from "@supabase/supabase-js";
 import { authClient, loadAuth } from "./auth";
 import { Landing } from "./Landing";
+import { MailWorkspace } from "./mail/MailWorkspace";
 import { NoteWorkspace } from "./NoteWorkspace";
 
 function activeNote() {
+  if (window.location.hash === "#mail") return "mail";
   const match = window.location.hash.match(/^#note\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i);
   return match?.[1];
 }
@@ -73,6 +75,7 @@ export function App() {
     }
   }
 
+  if (ready && session && noteId === "mail") return <MailWorkspace key={session.user.id} />;
   if (ready && session && noteId) {
     return <NoteWorkspace key={session.user.id + noteId} noteId={noteId} />;
   }

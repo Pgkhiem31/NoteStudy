@@ -64,3 +64,11 @@ Mở ứng dụng, tạo hai tài khoản thử và kiểm tra từng tài kho�
 ## Dữ liệu từ bản cũ
 
 Bản một người dùng (không đăng nhập) đã bị gỡ khỏi ứng dụng. Dữ liệu của nó, gồm `.notestudy/notes.sqlite3` và các bảng `documents`, `document_chunks` cũ trên Supabase, vẫn còn nhưng ứng dụng không đọc nữa. Muốn dùng tài liệu cũ, tải lại chúng vào một Note. Mã của bản cũ nằm trong lịch sử git trước commit gỡ bỏ.
+
+## Hộp thư học tập (Gmail)
+
+1. Chạy `sql/007_study_mail.sql` trong SQL Editor (tạo `ns_mail_accounts`, `ns_mails`, RLS `own_rows`; chạy lại được).
+2. Google Cloud Console: tạo dự án, bật **Gmail API**; màn hình đồng ý OAuth ở chế độ **Testing**, thêm scope `gmail.readonly` và thêm Gmail của người dùng thử vào **Test users** (tối đa 100); tạo OAuth Client loại **Web application** với redirect URI `http://127.0.0.1:8000` và `http://127.0.0.1:5173` (không có dấu `/` cuối).
+3. Ghi `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` vào `.env` rồi khởi động lại backend. Mở mục "Hộp thư học tập" trên trang danh sách NoteStudy.
+
+Ngắt kết nối sẽ thu hồi token ở Google và xóa mọi thư đã lưu (xóa `ns_mail_accounts` kéo theo `ns_mails`).
