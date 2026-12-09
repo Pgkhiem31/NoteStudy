@@ -207,9 +207,22 @@ def build_account_router(
         doc_id = ingest.document_id(content, filename, key)
         existing = await files(account, key, doc_id=f"eq.{doc_id}")
         if existing:
-            if existing[0]["status"] == "queued":
-                background.add_task(process_upload, account, key, existing[0]["id"])
-            return existing[0]
+            row = existing[0]
+            if row["status"] == "ready" and PurePosixPath(filename).suffix.lower() in {".docx", ".pptx"}:
+                prior = (row["document"] or {}).get("chunking_version")
+                if prior != ingest.chunking_version(filename):
+                    updated = await account.write("PATCH", "ns_files", data={"status": "queued", "attempt": None},
+                                                  params={"note_id": f"eq.{key}", "id": f"eq.{row['id']}",
+                                                          "status": "eq.ready", "document->>chunking_version":
+                                                          f"eq.{prior}" if prior is not None else "is.null"})
+                    if not updated:
+                        updated = await files(account, key, id=f"eq.{row['id']}")
+                    if not updated:
+                        raise HTTPException(409, "Tệp vừa được xóa. Hãy tải lại.")
+                    row = updated[0]
+            if row["status"] == "queued":
+                background.add_task(process_upload, account, key, row["id"])
+            return row
         await account.save_file(key, doc_id, content)
         rows = await account.write("POST", "ns_files",
                                    data={"note_id": key, "doc_id": doc_id, "filename": filename, "embedding_model": model},

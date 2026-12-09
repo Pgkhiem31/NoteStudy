@@ -5,6 +5,7 @@ import json
 from uuid import UUID
 
 import httpx
+import pytest
 
 from api.account_routes import build_account_router
 from api.app import create_app
@@ -92,7 +93,10 @@ async def test_private_note_routes_use_verified_supabase_session(test_settings):
                 ("DELETE", "/rest/v1/ns_notes", "owner"))
 
 
-async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(test_settings, monkeypatch):
+@pytest.mark.parametrize("filename", ["Bài học.pdf", "Bài học.docx"])
+async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_settings, monkeypatch, filename):
+    from tests.test_office_ingest import _bytes, _word
+
     monkeypatch.setattr("api.account_routes._HEARTBEAT_SECONDS", 0.01)
     heartbeats = []
     settings = test_settings.model_copy(update={
@@ -106,7 +110,8 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
     saved = []
     study_deletes = []
     saving_fails = False
-    pdf = PDF.read_bytes()
+    word = filename.endswith(".docx")
+    content = _bytes(_word()) if word else PDF.read_bytes()
     embedder = MockEmbeddingProvider()
     embed_texts = embedder.embed_texts
 
@@ -144,6 +149,9 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
                 row for row in files if "eq." + row["status"] == request.url.params["status"]
             ]
             if method == "PATCH":
+                prior = request.url.params.get("document->>chunking_version")
+                if prior:
+                    matches = [row for row in matches if prior == "eq." + row["document"]["chunking_version"]]
                 if set(data) == {"attempt"} and request.url.params.get("attempt") == f"eq.{data['attempt']}":
                     heartbeats.append(data["attempt"])
                 for row in matches:
@@ -206,20 +214,20 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
         app = create_app(settings=settings, account_router=router)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
                                      headers={"Authorization": "Bearer owner"}) as client:
-            upload = await client.post(f"/notes/{NOTE}/uploads", files={"file": ("Bài học.pdf", pdf)})
+            upload = await client.post(f"/notes/{NOTE}/uploads", files={"file": (filename, content)})
             assert upload.status_code == 202 and upload.json()["status"] == "queued"
             assert files[0]["status"] == "ready"
             assert heartbeats and set(heartbeats) == {files[0]["attempt"]}
-            answer = await client.post(f"/notes/{NOTE}/ask", json={"question": "Nội dung Bài học.pdf là gì?"})
+            answer = await client.post(f"/notes/{NOTE}/ask", json={"question": f"Nội dung {filename} là gì?"})
             assert answer.status_code == 200
-            assert {source["filename"] for source in answer.json()["answer"]["sources"]} == {"Bài học.pdf"}
+            assert {source["filename"] for source in answer.json()["answer"]["sources"]} == {filename}
             outside = await client.post(f"/notes/{NOTE}/ask", json={"question": "Hỏi", "doc_ids": ["f" * 64]})
             assert outside.status_code == 400  # a file of another note
             cards = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "count": 3})
             assert cards.status_code == 200
             assert cards.json()["id"] == 1
             assert cards.json()["result"]["cards"] == [{"front": "Hỏi", "back": "Đáp",
-                                                        "source": {"filename": "Bài học.pdf", "page_number": 2}}]
+                                                        "source": {"filename": filename, "page_number": 1 if word else 2}}]
             kept = await client.get(f"/notes/{NOTE}/study")  # saved: it is still there after a reload
             assert [(entry["id"], entry["result"]["kind"]) for entry in kept.json()] == [(1, "flashcards")]
             assert (await client.delete(f"/notes/{NOTE}/study/1")).status_code == 204
@@ -235,6 +243,15 @@ async def test_private_pdf_upload_indexes_and_answers_with_scoped_user_token(tes
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "doc_ids": ["f" * 64]})).status_code == 400
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "poem"})).status_code == 400
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "quiz", "count": 99})).status_code == 400
+            if word:
+                version = files[0]["document"]["chunking_version"]
+                files[0]["document"]["chunking_version"] = version.removesuffix(":office-v2")
+                upgraded = await client.post(f"/notes/{NOTE}/uploads", files={"file": (filename, content)})
+                assert upgraded.json()["status"] == "queued" and files[0]["status"] == "ready"
+                assert files[0]["document"]["chunking_version"] == version
+                assert upgraded.json()["id"] == upload.json()["id"]
+            duplicate = await client.post(f"/notes/{NOTE}/uploads", files={"file": (filename, content)})
+            assert duplicate.json()["status"] == "ready" and len(files) == 1
 
 
 async def test_supabase_network_failures_get_distinct_messages(test_settings):

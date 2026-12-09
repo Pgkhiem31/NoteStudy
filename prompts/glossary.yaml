@@ -6,6 +6,8 @@
 # Matching ignores case and extra spaces; the longest spelling wins. Add entries freely.
 
 terms:
+  - vi: AI tạo sinh
+    en: [Generative AI, Generative Artificial Intelligence, GenAI]
   - vi: Đại học Quốc gia Thành phố Hồ Chí Minh (ĐHQG-HCM)
     en: [Vietnam National University Ho Chi Minh City, "Vietnam National University, Ho Chi Minh City", VNU-HCM, VNU HCM, VNUHCM]
   - vi: Đại học Quốc gia Hà Nội (ĐHQG-HN)

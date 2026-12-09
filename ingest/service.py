@@ -68,6 +68,11 @@ class IngestService:
             office_format=None if extension == ".pdf" else extension,
         )
 
+    def chunking_version(self, filename: str) -> str:
+        if require_supported_document(filename) in {".docx", ".pptx"}:
+            return self._chunking_version + ":office-v2"
+        return self._chunking_version
+
     async def ingest_document(
         self,
         *,
@@ -93,7 +98,8 @@ class IngestService:
 
         # Fast-path idempotency check before spending embedding API quota.
         existing = await self._repository.get_document(doc_id)
-        if existing is not None and existing.chunking_version == self._chunking_version:
+        version = self.chunking_version(safe_filename)
+        if existing is not None and existing.chunking_version == version:
             log_stage_event(
                 self._logger,
                 "ingest_duplicate",
@@ -161,7 +167,7 @@ class IngestService:
             page_count=extraction.page_count,
             blank_pages=extraction.blank_pages,
             chunks=enriched_chunks,
-            chunking_version=self._chunking_version,
+            chunking_version=version,
         )
 
         duration_ms = (time.perf_counter() - started) * 1000.0

@@ -34,6 +34,55 @@ def test_grounded_claim_requires_at_least_one_citation(claim):
         GroundedAnswerPayload.model_validate({"claims": [claim]})
 
 
+@pytest.mark.parametrize(("question", "language", "overview"), [
+    ("Trình bày các bước truyền một tệp qua TCP.", "vi", False),
+    ("Tóm tắt các ý chính", "vi", True),
+    ("Explain the TCP control channel in English.", "en", False),
+])
+async def test_english_docx_answer_uses_requested_language_and_keeps_sources(test_settings, question, language, overview):
+    original = "The server must respond to every command over TCP."
+    translated = "Máy chủ phải phản hồi từng lệnh qua TCP."
+    row = PersistedBM25Chunk(chunk_id="p35", doc_id="socket", filename="Socket.docx", page_number=35,
+                             chunk_index=0, content=original, term_freqs={}, doc_len=9)
+    hit = RetrievedChunk(**row.model_dump(), score=1, source="vector")
+    pdf = hit.model_copy(update={"chunk_id": "pdf1", "doc_id": "chapter", "filename": "Chuong 1.pdf"})
+
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, offset, limit):
+            return [row]
+
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language=language,
+                                        retrieval_mode="overview" if overview else "search")
+    name = "University of Science and Technology"
+    chat.rag_response = GroundedAnswerPayload(claims=[
+        ClaimItem(text=original, heading="FTP", chunk_ids=["C1"]),
+        ClaimItem(text=name, chunk_ids=["C1"]),
+    ])
+    if overview:
+        chat.rag_response.claims.append(ClaimItem(text="Kênh điều khiển dùng TCP.", chunk_ids=["C1"]))
+    else:
+        chat.rag_response.claims.append(ClaimItem(text=original, chunk_ids=["C2"]))
+    repairs = []
+
+    async def translate(*, system_prompt, user_prompt):
+        repairs.append(ElementTree.fromstring(f"<r>{user_prompt}</r>").findtext("excerpt"))
+        return translated
+
+    chat.complete_text = translate
+    service = GraphService(settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+                           vector_retriever=MockVectorRetriever([hit, pdf]), keyword_retriever=MockKeywordRetriever([hit, pdf]),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus())
+    result = await service.run(question=question)
+    assert repairs == ([original] if language == "vi" else [])
+    expected = [translated if language == "vi" else original, name]
+    expected.append("Kênh điều khiển dùng TCP." if overview else original)
+    assert [c.text for c in result["claims"]] == expected
+    assert result["claims"][0].heading == "FTP"
+    assert result["claims"][0].chunk_ids == ["p35"]
+    assert result["sources"][0].snippet == original
+
+
 @pytest.mark.asyncio
 async def test_routing_pdf_branch_with_filters(test_settings):
     chat = MockStructuredChatProvider()

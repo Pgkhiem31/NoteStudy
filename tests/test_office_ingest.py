@@ -4,7 +4,12 @@ from io import BytesIO
 
 import pytest
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches
 
 from api.account_routes import note_tag
@@ -62,6 +67,40 @@ def test_office_units_keep_tables_notes_and_original_slide_positions():
     assert [unit.page_number for unit in slides.pages] == [1, 3]
     assert "Mẫu B | 8 hạt" in slides.pages[1].text
     assert "Đo vào ngày thứ bảy." in slides.pages[1].text
+
+
+def test_word_custom_heading_keeps_body_and_table_in_same_section():
+    word = Document()
+    base = word.styles.add_style("Custom outline", WD_STYLE_TYPE.PARAGRAPH)
+    level = OxmlElement("w:outlineLvl")
+    level.set(qn("w:val"), "1")
+    base.element.get_or_add_pPr().append(level)
+    derived = word.styles.add_style("Imported style", WD_STYLE_TYPE.PARAGRAPH)
+    derived.base_style = base
+    word.add_paragraph("Control Channel", style=derived)
+    word.add_paragraph("Commands use TCP.")
+    word.add_paragraph("Data Channel", style=derived)
+    word.add_paragraph("Files use UDP.")
+    word.add_table(rows=1, cols=1).cell(0, 0).text = "Payload size: 512 bytes"
+    pages = extract_document(_bytes(word), "Socket.docx").pages
+    assert [p.text.splitlines()[0] for p in pages] == ["Control Channel", "Data Channel"]
+    assert "TCP" in pages[0].text and "UDP" in pages[1].text and "512 bytes" in pages[1].text
+
+
+def test_slide_chart_preserves_series_and_point_labels_across_missing_values():
+    slides = Presentation()
+    slide = slides.slides.add_slide(slides.slide_layouts[6])
+    data = CategoryChartData()
+    data.categories = ["Morning", "Noon", "Evening"]
+    data.add_series("Packets", (8, None, 21))
+    data.add_series("Retries", (1, 2, 0))
+    chart = slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(0), Inches(0),
+                                   Inches(5), Inches(3), data).chart
+    chart.chart_title.text_frame.text = "Network measurements"
+    [page] = extract_document(_bytes(slides), "Measurements.pptx").pages
+    assert page.page_number == 1 and "Network measurements" in page.text
+    assert "Packets | Evening | 21" in page.text and "Packets | Noon" not in page.text
+    assert "Retries | Noon | 2" in page.text and "Retries | Evening | 0" in page.text
 
 
 def test_office_rejects_wrong_formats_and_oversized_expansion(monkeypatch):

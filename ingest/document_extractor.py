@@ -70,15 +70,28 @@ def _word_block_text(block: Paragraph | Table) -> str:
     return _word_table(block) if isinstance(block, Table) else block.text
 
 
+def _word_heading(paragraph: Paragraph) -> bool:
+    # Word can use arbitrary style IDs. The paragraph or its inherited outline level defines the heading.
+    levels = paragraph._p.xpath("./w:pPr/w:outlineLvl/@w:val")
+    style = paragraph.style
+    visited = set()
+    while not levels and style is not None and style.style_id not in visited:
+        visited.add(style.style_id)
+        levels = style.element.xpath("./w:pPr/w:outlineLvl/@w:val")
+        if not levels and any(re.fullmatch(r"heading\s*[1-9]", name or "", re.IGNORECASE)
+                              for name in (style.name, style.style_id)):
+            return True
+        style = style.base_style
+    return bool(levels and re.fullmatch("[0-8]", levels[0]))
+
+
 def _word_units(content: bytes) -> list[str]:
     blocks = []
     for block in Document(BytesIO(content)).iter_inner_content():
         text = normalize_page_text(_word_block_text(block))
         if not text:
             continue
-        heading = not isinstance(block, Table) and re.fullmatch(
-            r"heading[1-9]", block.style.style_id.casefold()
-        ) is not None
+        heading = isinstance(block, Paragraph) and _word_heading(block)
         blocks.append((text, heading))
 
     if not any(heading for _, heading in blocks):
@@ -92,6 +105,22 @@ def _word_units(content: bytes) -> list[str]:
     return ["\n\n".join(section) for section in sections]
 
 
+def _chart_text(chart) -> Iterator[str]:
+    if chart.has_title and chart.chart_title.has_text_frame:
+        yield chart.chart_title.text_frame.text
+    # Join cached category labels and values by their point index; empty cells leave gaps.
+    # Read each series' own cache, including in combination charts.
+    for series in chart._chartSpace.xpath("./c:chart/c:plotArea/*/c:ser"):
+        names = series.xpath("./c:tx//c:v/text()")
+        category_points = series.xpath("./c:cat/*/c:pt | ./c:cat/*/c:strCache/c:pt | ./c:cat/*/c:numCache/c:pt")
+        labels = {point.get("idx"): point.findtext("{*}v") for point in category_points}
+        for point in series.xpath("./c:val/c:numRef/c:numCache/c:pt | ./c:val/c:numLit/c:pt"):
+            label = labels.get(point.get("idx"))
+            value = point.findtext("{*}v")
+            if label and value:
+                yield " | ".join([*names, label, value])
+
+
 def _shape_text(shapes) -> Iterator[str]:
     for shape in shapes:
         if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
@@ -101,6 +130,8 @@ def _shape_text(shapes) -> Iterator[str]:
         elif shape.has_table:
             for row in shape.table.rows:
                 yield " | ".join(cell.text for cell in row.cells if not cell.is_spanned)
+        elif shape.has_chart:
+            yield from _chart_text(shape.chart)
 
 
 def _slide_units(content: bytes) -> list[str]:
