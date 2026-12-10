@@ -10,6 +10,8 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from config.errors import ValidationError
+from ingest.math_text import plain_math_letters
+from ingest.pdf_math import page_pieces, text_with_pdf_math
 from ingest.models import ExtractedPage, PdfExtractionResult
 
 _MULTI_BLANK_LINES = re.compile(r"\n{3,}")
@@ -20,7 +22,7 @@ def normalize_page_text(raw_text: str | None) -> str:
     """Normalize extracted page text to Unicode NFC and clean redundant whitespace."""
     if not raw_text:
         return ""
-    text = unicodedata.normalize("NFC", raw_text)
+    text = plain_math_letters(unicodedata.normalize("NFC", raw_text))
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
     text = _TRAILING_SPACES.sub("\n", text)
     text = _MULTI_BLANK_LINES.sub("\n\n", text)
@@ -78,7 +80,7 @@ def extract_pdf_pages(pdf_bytes: bytes, filename: str = "tai_lieu.pdf") -> PdfEx
     for page_idx in range(1, total_pages + 1):
         try:
             page = reader.pages[page_idx - 1]
-            raw_text = page.extract_text()
+            raw_text = text_with_pdf_math(*page_pieces(page))  # pypdf's text, with formulas as LaTeX
         except Exception as exc:
             raise ValidationError(
                 f"Không thể trích xuất văn bản tại trang {page_idx} của '{filename}'.",

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 from typing import Any
 
 import httpx
@@ -24,14 +23,6 @@ _BATCH_ATTEMPTS = 3
 _BATCH_RETRY_DELAY_SECONDS = 2.0
 
 
-def _parse_datetime(value: Any) -> datetime | None:
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, str) and value:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return None
-
-
 def _row_to_document_metadata(row: dict[str, Any]) -> DocumentMetadata:
     return DocumentMetadata(
         doc_id=row["doc_id"],
@@ -41,7 +32,8 @@ def _row_to_document_metadata(row: dict[str, Any]) -> DocumentMetadata:
         page_count=int(row["page_count"]),
         chunk_count=int(row["chunk_count"]),
         blank_pages=[int(p) for p in (row.get("blank_pages") or [])],
-        uploaded_at=_parse_datetime(row.get("uploaded_at")),
+        # Pydantic reads Postgres stamps such as ".12345+00:00"; datetime.fromisoformat on Python 3.10 does not.
+        uploaded_at=row.get("uploaded_at"),
         chunking_version=row.get("chunking_version"),
     )
 

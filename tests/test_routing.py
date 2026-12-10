@@ -39,7 +39,7 @@ def test_grounded_claim_requires_at_least_one_citation(claim):
     ("Tóm tắt các ý chính", "vi", True),
     ("Explain the TCP control channel in English.", "en", False),
 ])
-async def test_english_docx_answer_uses_requested_language_and_keeps_sources(test_settings, question, language, overview):
+async def test_english_source_answer_uses_requested_language_and_keeps_sources(test_settings, question, language, overview):
     original = "The server must respond to every command over TCP."
     translated = "Máy chủ phải phản hồi từng lệnh qua TCP."
     row = PersistedBM25Chunk(chunk_id="p35", doc_id="socket", filename="Socket.docx", page_number=35,
@@ -76,11 +76,34 @@ async def test_english_docx_answer_uses_requested_language_and_keeps_sources(tes
     result = await service.run(question=question)
     assert repairs == ([original] if language == "vi" else [])
     expected = [translated if language == "vi" else original, name]
-    expected.append("Kênh điều khiển dùng TCP." if overview else original)
+    # The PDF claim is translated too: before, only Word sources were, and English PDF summaries stayed English.
+    expected.append("Kênh điều khiển dùng TCP." if overview else translated if language == "vi" else original)
     assert [c.text for c in result["claims"]] == expected
     assert result["claims"][0].heading == "FTP"
     assert result["claims"][0].chunk_ids == ["p35"]
     assert result["sources"][0].snippet == original
+
+
+@pytest.mark.parametrize("reply", ["phong hoc phai dat truoc 24 gio", ""])
+async def test_a_failed_translation_keeps_the_grounded_answer(test_settings, reply):
+    original = "Group study rooms must be booked at least 24 hours in advance."
+    hit = RetrievedChunk(chunk_id="s3", doc_id="rules", filename="Rules.docx", page_number=3, chunk_index=0,
+                         content=original, score=1, source="vector")
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language="vi")
+    chat.rag_response = GroundedAnswerPayload(claims=[ClaimItem(text=original, chunk_ids=["C1"])])
+
+    async def translate(*, system_prompt, user_prompt):
+        if not reply:
+            raise ExternalServiceError("Ollama lỗi", log_message="down")
+        return reply  # unaccented Vietnamese reads as English prose
+
+    chat.complete_text = translate
+    service = GraphService(settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+                           vector_retriever=MockVectorRetriever([hit]), keyword_retriever=MockKeywordRetriever([hit]),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker())
+    result = await service.run(question="Phòng học nhóm phải đặt trước bao lâu?")
+    assert [claim.text for claim in result["claims"]] == [original]
 
 
 @pytest.mark.asyncio
@@ -369,7 +392,7 @@ async def test_overview_merges_batch_ideas_with_real_chunk_citations(test_settin
                     OutlineSection(heading="Chủ đề", idea_ids=[ids[-1], "I99", ids[-1]]),
                 ])
             page = document.find("./untrusted_pdf_context/chunk").attrib["page"]
-            return GroundedAnswerPayload(claims=[ClaimItem(text=f"Cùng một ý, cách viết {page}.", chunk_ids=["C1"])])
+            return GroundedAnswerPayload(claims=[ClaimItem(text=f"Cùng một ý, cách viết V{page}.", chunk_ids=["C1"])])
 
     service = GraphService(
         settings=test_settings, chat_provider=MergeChat(), embedder=MockEmbeddingProvider(),
@@ -379,7 +402,7 @@ async def test_overview_merges_batch_ideas_with_real_chunk_citations(test_settin
     result = await service.run(question="Tóm tắt tài liệu", filters=SearchFilters())
 
     assert len(reduce_prompts) == (pages > 1)
-    assert [claim.text for claim in result["claims"]] == [f"Cùng một ý, cách viết {pages}."]
+    assert [claim.text for claim in result["claims"]] == [f"Cùng một ý, cách viết V{pages}."]
     assert [claim.heading for claim in result["claims"]] == (["Chủ đề"] if pages > 1 else [""])
     assert [source.chunk_id for source in result["sources"]] == [f"p{pages}"]
 
@@ -731,3 +754,35 @@ async def test_overview_batches_of_a_long_context_model_run_together_and_keep_re
     result = await service.run(question="Tóm tắt tài liệu")
     assert chat.most == 4
     assert [claim.text for claim in result["claims"]] == [f"Ý số {page}." for page in range(1, 5)]
+
+
+@pytest.mark.parametrize(("text", "english"), [
+    ("A booking lasts at most 3 hours", True),
+    ("Study room booking duration", True),
+    ("University of Science and Technology", False),  # a name keeps its words
+    ("Session setup", False),
+    ("Phân rã theo chức năng (By function)", False),
+])
+def test_short_english_clauses_are_found_for_translation(text, english):
+    from graph.builder import _has_english_prose
+    assert _has_english_prose(text) == english
+
+
+@pytest.mark.parametrize(("language", "words"), [("vi", "chỉ tìm theo từ khóa"), ("en", "keyword search only")])
+async def test_keyword_only_answers_say_semantic_search_was_unavailable(test_settings, language, words):
+    hit = RetrievedChunk(chunk_id="k1", doc_id="d", filename="a.pdf", page_number=1, chunk_index=0,
+                         content="Nội dung kiểm thử mẫu từ tài liệu.", score=1, source="keyword")
+
+    class QuotaEmbedder(MockEmbeddingProvider):
+        async def embed_queries(self, texts):
+            raise ExternalServiceError("Hết hạn mức", log_message="Gemini daily quota exhausted")
+
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language=language)
+    service = GraphService(settings=test_settings, chat_provider=chat, embedder=QuotaEmbedder(),
+                           vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([hit]),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker())
+    question = "What does the file say?" if language == "en" else "Nội dung là gì?"
+    result = await service.run(question=question)
+    assert result["claims"]
+    assert words in result["coverage_note"]

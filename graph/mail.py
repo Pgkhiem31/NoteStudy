@@ -10,6 +10,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 from pydantic import BaseModel
 
+from graph.citations import missing_figures
 from ingest.tokenizer import VietnameseTokenizer
 from prompts.loader import load_prompt
 from retrieval.interfaces import StructuredChatProvider
@@ -119,3 +120,58 @@ async def answer_mail_question(question: str, mails: Sequence[dict], chat: Struc
         if mail_id[:1] == "M" and mail_id[1:].isdigit() and 1 <= int(mail_id[1:]) <= len(mails):
             used.append(mails[int(mail_id[1:]) - 1])
     return _MAIL_MENTION.sub("", draft.answer).strip(), used
+
+
+class ComposedMail(BaseModel):
+    subject: str
+    body: str
+
+
+_COMPOSE_BODY_CHARS = 3_000
+
+
+_REPLY_PREFIX = re.compile(r"^\s*(?:(?:re|fwd?|tr|trả lời)\s*:\s*)+", re.IGNORECASE)
+_CLOSING = re.compile(r"^(?:trân trọng|kính thư|thân ái|thân mến|best regards|regards|sincerely)[\s,.!]*$", re.IGNORECASE)
+_SIGNATURE = "[Họ và tên]\n[Mã số sinh viên]"
+
+
+def _signed_by_student(body: str, request: str) -> str:
+    """Lines after "Trân trọng," name the sender; a name the student did not give is replaced by placeholders."""
+    lines = body.split("\n")
+    closing = next((index for index in range(len(lines) - 1, -1, -1) if _CLOSING.match(lines[index].strip())), None)
+    if closing is None:
+        return body
+    signature = [line.strip() for line in lines[closing + 1:] if line.strip()]
+    if all("[" in line or line.casefold() in request.casefold() for line in signature) and signature:
+        return body
+    return "\n".join(lines[:closing + 1] + [_SIGNATURE])
+
+
+async def compose_mail(instruction: str, reply_to: dict | None, chat: StructuredChatProvider,
+                       attachments: list[str] | None = None) -> tuple[str, str, list[str]]:
+    """Subject, body and warnings of an AI-written draft; reply_to is a row of ns_mails with its body.
+
+    The model writes only the subject and body: recipients come from the student or the email replied to, so a
+    message inside a school email cannot add one. Dates and numbers that neither the request nor the replied
+    email states are returned as warnings for the student to check before approving.
+    """
+    source = ""
+    if reply_to:
+        source = (f"<untrusted_mail sent={quoteattr(str(reply_to['sent_at'])[:16])} sender={quoteattr(reply_to['sender'])} "
+                  f"subject={quoteattr(reply_to['subject'])}>\n{escape(reply_to['body'][:_COMPOSE_BODY_CHARS])}\n</untrusted_mail>\n\n")
+    files = f"\n<attachments>{escape(', '.join(attachments))}</attachments>" if attachments else ""
+    draft = await chat.complete_structured(
+        system_prompt=load_prompt("mail_compose"),
+        user_prompt=f"{source}<student_request>{escape(instruction)}</student_request>{files}",
+        schema=ComposedMail,
+    )
+    subject = _one_line(draft.subject)[:200]
+    if reply_to:
+        if not subject.casefold().startswith("re:"):
+            subject = "Re: " + _one_line(reply_to["subject"])[:190]
+    else:
+        # A new email is not a reply: a "Re:" the model added would make the teacher look for a thread.
+        subject = _REPLY_PREFIX.sub("", subject).strip() or _one_line(instruction)[:80]
+    body = _signed_by_student(re.sub(r"\n{3,}", "\n\n", draft.body.strip()), instruction)[:5_000]
+    evidence = instruction + "\n" + (f"{reply_to['subject']}\n{reply_to['body']}" if reply_to else "")
+    return subject, body, missing_figures(f"{subject}\n{body}", evidence)

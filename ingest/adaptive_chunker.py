@@ -30,6 +30,13 @@ _TABLE_RULE = re.compile(r"^[\s|:\-]+$")
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?…])\s+")
 _PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
 _WORD_BREAK = re.compile(r"\s+")
+# Equations from Word and PowerPoint arrive as $...$ / $$...$$ LaTeX: their "|" is not a table column and a
+# long formula is not code, so the layout checks below read each formula as one plain word.
+_MATH = re.compile(r"\$\$.+?\$\$|\$[^$\n]+\$")
+
+
+def _without_math(text: str) -> str:
+    return _MATH.sub(lambda match: "x" * len(match.group()), text)  # keeps column positions
 _SEMANTIC_SENTENCE_BUDGET = 80
 
 
@@ -91,12 +98,13 @@ def _partition(page: ExtractedPage, chunk_size: int) -> list[Region]:
         current.clear()
         has_body = False
 
-    for index, raw in enumerate(lines):
-        line = raw.strip()
+    for index, text_line in enumerate(lines):
+        line = text_line.strip()
         if not line:
             if strategy != "table":
                 current.append("")
             continue
+        raw = _without_math(text_line)
         columns = list(_COLUMNS.finditer(raw))
         fenced = line.startswith("\x60\x60\x60")
         is_code = in_code_fence or bool(_CODE.match(line))
@@ -105,17 +113,17 @@ def _partition(page: ExtractedPage, chunk_size: int) -> list[Region]:
         if (
             strategy == "table"
             and table_column is not None
-            and not _is_table_row(line)
+            and not _is_table_row(raw.strip())
             and len(raw) - len(raw.lstrip()) >= table_column
         ):
             current[-1] += " " + line
             continue
-        if is_code or any(len(word) > max(80, chunk_size // 2) for word in line.split()):
+        if is_code or any(len(word) > max(80, chunk_size // 2) for word in _MATH.sub(" ", line).split()):
             kind: RegionStrategy = "fixed"
-        elif _is_table_row(line) and (
+        elif _is_table_row(raw.strip()) and (
             (strategy == "table" and _same_table(raw, last_row))
             or _same_table(raw, next(
-                (lines[lookahead] for lookahead in range(index + 1, min(index + 4, len(lines)))
+                (_without_math(lines[lookahead]) for lookahead in range(index + 1, min(index + 4, len(lines)))
                  if lines[lookahead].strip()),
                 "",
             ))

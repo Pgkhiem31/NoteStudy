@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from config.errors import ExternalServiceError
 from config.settings import Settings
 from retrieval.interfaces import TModel
+from retrieval.structured_json import repair_latex_escapes
 
 
 class OllamaChatClient:
@@ -28,7 +29,7 @@ class OllamaChatClient:
             format_schema=schema.model_json_schema(),
         )
         try:
-            return schema.model_validate_json(content)
+            return schema.model_validate_json(repair_latex_escapes(content))
         except ValidationError as exc:
             raise ExternalServiceError(
                 "Phản hồi từ Ollama không đúng định dạng yêu cầu.",

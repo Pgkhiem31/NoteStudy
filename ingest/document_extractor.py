@@ -12,9 +12,11 @@ from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from pptx import Presentation
-from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.oxml.ns import qn
+from pptx.shapes.shapetree import SlideShapeFactory
 
 from config.errors import ValidationError
+from ingest.math_text import has_math, text_with_math
 from ingest.models import ExtractedPage, PdfExtractionResult
 from ingest.pdf_extractor import extract_pdf_pages, normalize_page_text
 
@@ -67,7 +69,10 @@ def _word_table(table: Table) -> str:
 
 
 def _word_block_text(block: Paragraph | Table) -> str:
-    return _word_table(block) if isinstance(block, Table) else block.text
+    if isinstance(block, Table):
+        return _word_table(block)
+    # python-docx's text leaves equations out; a paragraph with one is read with them as LaTeX.
+    return text_with_math(block._p) if has_math(block._p) else block.text
 
 
 def _word_heading(paragraph: Paragraph) -> bool:
@@ -121,15 +126,39 @@ def _chart_text(chart) -> Iterator[str]:
                 yield " | ".join([*names, label, value])
 
 
-def _shape_text(shapes) -> Iterator[str]:
-    for shape in shapes:
-        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-            yield from _shape_text(shape.shapes)
-        elif shape.has_text_frame:
-            yield shape.text_frame.text
+_SHAPE_TAGS = {qn("p:sp"), qn("p:grpSp"), qn("p:graphicFrame"), qn("p:cxnSp"), qn("p:pic")}
+_MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_ALTERNATE, _CHOICE = _MC + "AlternateContent", _MC + "Choice"
+
+
+def _shape_elements(tree) -> Iterator:
+    """Shapes of a slide or group in order. PowerPoint wraps a text box holding an equation in
+    mc:AlternateContent (with a picture as fallback), which python-pptx skips: the whole box was lost."""
+    for child in tree.iterchildren():
+        if child.tag == _ALTERNATE and (choice := child.find(_CHOICE)) is not None:
+            yield from (element for element in choice if element.tag in _SHAPE_TAGS)
+        elif child.tag in _SHAPE_TAGS:
+            yield child
+
+
+def _frame_text(frame) -> str:
+    body = frame._txBody
+    if not has_math(body):
+        return frame.text
+    return "\n".join(text_with_math(paragraph) for paragraph in body.iterchildren(qn("a:p")))
+
+
+def _shape_text(tree, parent) -> Iterator[str]:
+    for element in _shape_elements(tree):
+        if element.tag == qn("p:grpSp"):
+            yield from _shape_text(element, parent)
+            continue
+        shape = SlideShapeFactory(element, parent)
+        if shape.has_text_frame:
+            yield _frame_text(shape.text_frame)
         elif shape.has_table:
             for row in shape.table.rows:
-                yield " | ".join(cell.text for cell in row.cells if not cell.is_spanned)
+                yield " | ".join(_frame_text(cell.text_frame) for cell in row.cells if not cell.is_spanned)
         elif shape.has_chart:
             yield from _chart_text(shape.chart)
 
@@ -137,11 +166,11 @@ def _shape_text(shapes) -> Iterator[str]:
 def _slide_units(content: bytes) -> list[str]:
     units = []
     for slide in Presentation(BytesIO(content)).slides:
-        parts = list(_shape_text(slide.shapes))
+        parts = list(_shape_text(slide.shapes._spTree, slide.shapes))
         if slide.has_notes_slide:
             notes = slide.notes_slide.notes_text_frame
             if notes is not None and notes.text.strip():
-                parts.append("Ghi chú thuyết trình: " + notes.text)
+                parts.append("Ghi chú thuyết trình: " + _frame_text(notes))
         units.append("\n\n".join(part.replace("\v", "\n") for part in parts if part.strip()))
     return units
 

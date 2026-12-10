@@ -88,8 +88,10 @@ async def test_sync_reads_only_new_mail_from_the_chosen_senders_and_never_shows_
         if path == "/rest/v1/ns_mail_accounts":
             if request.method == "PATCH":
                 return httpx.Response(200, json=[])
-            row = {"email": "sv@gmail.com", "senders": ["edu.vn"], "synced_at": None, "refresh_token": "rt"}
+            row = {"email": "sv@gmail.com", "senders": ["edu.vn"], "synced_at": None, "refresh_token": "rt", "can_send": False}
             return httpx.Response(200, json=[{k: row[k] for k in request.url.params["select"].split(",")}])
+        if path == "/rest/v1/ns_mail_drafts":
+            return httpx.Response(200, json=[])
         if path == "/rest/v1/ns_mails":
             if request.method == "POST":
                 inserted.extend(json.loads(request.content))
@@ -105,7 +107,8 @@ async def test_sync_reads_only_new_mail_from_the_chosen_senders_and_never_shows_
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             owner = {"Authorization": "Bearer owner"}
             box = (await client.get("/mail", headers=owner)).json()
-            assert box["account"] == {"email": "sv@gmail.com", "senders": ["edu.vn"], "synced_at": None}
+            assert box["account"] == {"email": "sv@gmail.com", "senders": ["edu.vn"], "synced_at": None, "can_send": False}
+            assert box["drafts"] == [] and box["scope"].endswith("/gmail.send")
             assert (await client.post("/mail/sync", json={}, headers=owner)).json() == {"added": 1, "more": False}
             wrong = await client.post("/mail/connect", json={"code": "c", "redirect_uri": "https://evil.test/"},
                                       headers=owner)

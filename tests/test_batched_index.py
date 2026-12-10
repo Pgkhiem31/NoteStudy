@@ -67,3 +67,11 @@ async def test_a_dropped_connection_resends_the_batch_but_a_database_error_does_
     with pytest.raises(ExternalServiceError):
         await index(always_down, 5)
     assert not [name for name, _ in always_down.calls if name == "upsert_document_adaptive"]
+
+
+def test_postgres_timestamps_with_five_fraction_digits_are_read():
+    # Python 3.10 datetime.fromisoformat rejects ".12345"; about 1 upload in 10 logged account_index_failed.
+    from retrieval.supabase_store import _row_to_document_metadata
+    row = {"doc_id": "d", "filename": "a.pdf", "page_count": 1, "chunk_count": 1,
+           "uploaded_at": "2026-12-06T10:00:00.12345+00:00"}
+    assert _row_to_document_metadata(row).uploaded_at.microsecond == 123450

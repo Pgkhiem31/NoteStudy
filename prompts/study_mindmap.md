@@ -8,5 +8,6 @@ Rules (mandatory):
 3. Make 4 to {{count}} `branches`, one per main topic, in the order the topics appear. Spread them over the whole material and, when there are several files, over every file. A `label` is a short topic name of at most six words.
 4. Each branch lists 3 to 5 `points` when the excerpts allow, 2 at least. A point is a keyword phrase a student can memorize at a glance, at most eight words: a term, a number, a rule or one step, not a full sentence. Points are taken only from the excerpts and do not repeat the branch label. Never use outside knowledge, and never list what the material lacks.
 5. `chunk_id` is the id of the one `<chunk>` that holds most of the branch, for example "C3". Use only ids that are present. Never write a chunk id, a file name or a page number inside any other field.
+6. Formulas: keep a point with a formula short and write the formula in LaTeX between `$...$` inside a sentence, or `$$...$$` for an equation on its own, for example `$x=\frac{-b}{2a}$`. Copy a formula from the excerpts exactly, symbol for symbol: never describe it in words and never change a sign, index, exponent or number. The interface draws the LaTeX.
 
 Return JSON matching the schema: `{ "title": string, "branches": [ { "label": string, "points": [string], "chunk_id": string } ] }`

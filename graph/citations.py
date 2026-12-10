@@ -18,7 +18,9 @@ logger = get_logger("notestudy.citations")
 DETERMINISTIC_INSUFFICIENT_CONTEXT_MESSAGE = (
     "Tài liệu được chọn không có đủ thông tin để trả lời câu hỏi này."
 )
-_MODEL_LOCATION_REFERENCE = re.compile(r"\b(?:trang|tr\.|mục|page|section|slide)\s*\d", re.IGNORECASE)
+_LOCATION_UNIT = r"\b(?:trang|tr\.|mục|page|section|slide)"
+_MODEL_LOCATION_REFERENCE = re.compile(rf"{_LOCATION_UNIT}\s*\d", re.IGNORECASE)
+_MODEL_LOCATION_NUMBER = re.compile(rf"{_LOCATION_UNIT}\s*(\d+)", re.IGNORECASE)
 _DOCUMENT_EXTENSION = re.compile(r"\.(?:pdf|docx|pptx)\b", re.IGNORECASE)
 _EN_LOCATION_UNITS = {"trang": "page", "mục": "section", "slide": "slide"}
 # A small model can swap one city for another when translating ("VNU Ho Chi Minh City" -> "ĐHQG Hà Nội").
@@ -47,6 +49,71 @@ def _unsupported_place(claim_text: str, chunks: Sequence[EvidenceChunk]) -> str 
             if not any(f" {spelling} " in evidence for spelling in spellings):
                 return place
     return None
+
+
+_MONTHS = {name: number for number, names in enumerate((
+    ("jan", "january"), ("feb", "february"), ("mar", "march"), ("apr", "april"), ("may",), ("jun", "june"),
+    ("jul", "july"), ("aug", "august"), ("sep", "sept", "september"), ("oct", "october"), ("nov", "november"),
+    ("dec", "december")), start=1) for name in names}
+_MONTH = "|".join(sorted(_MONTHS, key=len, reverse=True))
+_FORMULA = re.compile(r"\$\$.+?\$\$|\$[^$\n]+\$", re.DOTALL)
+_DATE_PATTERNS = (
+    (re.compile(r"(?<![\d.,/-])(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)"), (3, 2)),  # 2026-10-10
+    (re.compile(r"(?<![\d.,/])(\d{1,2})/(\d{1,2})(?:/\d{2,4})?(?![\d/])"), (1, 2)),  # 10/10/2026, 10/10
+    # A hyphen needs the year: "5-7 students" is a range.
+    (re.compile(r"(?<![\d.,-])(\d{1,2})-(\d{1,2})-\d{2,4}(?![\d-])"), (1, 2)),
+    (re.compile(r"(?<![\d.,])(\d{1,2})\.(\d{1,2})\.\d{4}(?!\d)"), (1, 2)),  # 10.10.2026
+    (re.compile(r"\bngày\s*(\d{1,2})\s*tháng\s*(\d{1,2})", re.IGNORECASE), (1, 2)),
+    (re.compile(rf"\b({_MONTH})\.?\s+(\d{{1,2}})(?!\d)", re.IGNORECASE), (2, 1)),  # October 10
+    (re.compile(rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH})\b", re.IGNORECASE), (1, 2)),
+)
+# Number words a translation may turn into digits ("Three ways" -> "3 cách").
+_NUMBER_WORDS = {word: str(number) for number, words in enumerate((
+    ("zero", "không"), ("one", "một", "once"), ("two", "hai", "twice"), ("three", "ba"), ("four", "bốn", "tư"),
+    ("five", "năm", "lăm"), ("six", "sáu"), ("seven", "bảy"), ("eight", "tám"), ("nine", "chín"),
+    ("ten", "mười"), ("eleven",), ("twelve",)), start=0) for word in words}
+_LIST_PREFIX = re.compile(r"^\s*\d{1,2}[.)]\s+")
+
+
+def _dates(text: str) -> set[tuple[int, int]]:
+    """(day, month) of each date written in the text."""
+    found = set()
+    text = _FORMULA.sub(" ", text)  # "$1/2$" is a fraction, not the 1st of February
+    for pattern, (day_group, month_group) in _DATE_PATTERNS:
+        for match in pattern.finditer(text):
+            day, month = match.group(day_group), match.group(month_group)
+            month_number = _MONTHS[month.casefold()] if month.casefold() in _MONTHS else int(month)
+            if 1 <= int(day) <= 31 and 1 <= month_number <= 12:
+                found.add((int(day), month_number))
+    return found
+
+
+def _numbers(text: str, *, standalone: bool = False) -> set[str]:
+    """Numbers without thousands or decimal marks and leading zeros: "2,000" and "2.000" -> "2000".
+
+    standalone leaves out numbers inside names such as "R5", "G2.2" or "C1", which are labels, not figures.
+    """
+    # Neither a letter nor a digit may touch the number, or "CSC10014" would yield "14".
+    pattern = r"(?<![^\W_])\d+(?:[.,]\d+)*(?![^\W_])" if standalone else r"\d+(?:[.,]\d+)*"
+    return {re.sub(r"[.,]", "", number).lstrip("0") or "0" for number in re.findall(pattern, text)}
+
+
+def missing_figures(text: str, evidence: str) -> list[str]:
+    """Dates ("10/10") and numbers of the text that the evidence does not state, such as a made-up deadline."""
+    lines = "\n".join(_LIST_PREFIX.sub("", line) for line in text.splitlines())  # "1. ..." numbers a list
+    evidence_dates = _dates(evidence)
+    missing = [f"{day}/{month}" for day, month in sorted(_dates(lines) - evidence_dates)]
+    # "September 15" supports the 9 of "15 tháng 9".
+    evidence_numbers = _numbers(evidence) | {str(part) for date in evidence_dates for part in date} | {
+        _NUMBER_WORDS[word] for word in re.findall(r"\w+", evidence.casefold()) if word in _NUMBER_WORDS}
+    if not missing:
+        missing = sorted(_numbers(lines, standalone=True) - evidence_numbers)
+    return missing
+
+
+def _unsupported_figure(claim_text: str, chunks: Sequence[EvidenceChunk]) -> str | None:
+    missing = missing_figures(claim_text, " ".join(chunk.content for chunk in chunks))
+    return missing[0] if missing else None
 
 
 def insufficient_context_message(language: AnswerLanguage) -> str:
@@ -84,7 +151,7 @@ def verify_claims_and_build_citations(
 
     for raw in claims:
         claim_text = (raw.text or "").strip()
-        if not claim_text or _MODEL_LOCATION_REFERENCE.search(claim_text):
+        if not claim_text:
             continue
 
         # Keep only chunk_ids that exist in the allowlist
@@ -92,9 +159,19 @@ def verify_claims_and_build_citations(
         if not valid_chunk_ids:
             # Reject unsourced or malformed claim
             continue
+        # A model-written "trang 3" is a made-up location; "Điều 5 mục 2" copied from the cited text is content.
+        # The unit may be translated ("section 2" -> "mục 2"), so the cited text needs any unit with that number.
+        cited_text = " ".join(allowlist[cid].content for cid in valid_chunk_ids)
+        if any(not re.search(rf"{_LOCATION_UNIT}\s*{number}(?!\d)", cited_text, re.IGNORECASE)
+               for number in _MODEL_LOCATION_NUMBER.findall(claim_text)):
+            continue
         place = _unsupported_place(claim_text + " " + raw.heading, [allowlist[cid] for cid in valid_chunk_ids])
         if place:
             logger.warning("claim_rejected reason=place_not_in_cited_chunks place=%s", place)
+            continue
+        figure = _unsupported_figure(claim_text, [allowlist[cid] for cid in valid_chunk_ids])
+        if figure:
+            logger.warning("claim_rejected reason=figure_not_in_cited_chunks figure=%s", figure)
             continue
 
         citation_labels: dict[str, None] = {}

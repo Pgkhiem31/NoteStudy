@@ -46,3 +46,40 @@ def test_only_vietnamese_answers_get_glossary_names():
                                content=COVER, term_freqs={}, doc_len=1)
     assert "ĐHQG-HCM" in _format_pdf_context_xml({"C1": chunk}, use_vietnamese_names=True)
     assert "VIETNAM NATIONAL UNIVERSITY" in _format_pdf_context_xml({"C1": chunk})
+
+
+@pytest.mark.parametrize(("claim", "kept"), [
+    ("Theo Điều 5 mục 2, sinh viên được miễn học phí.", True),  # the location is content of the cited text
+    ("Sinh viên điền mục 3 của biểu mẫu.", True),  # "section 3" translated
+    ("Quy định này nằm ở trang 4.", False),  # a location the model made up
+    ("Theo mục 2 và trang 9, sinh viên được miễn học phí.", False),
+])
+def test_a_location_is_kept_only_when_the_cited_text_has_it(claim, kept):
+    chunk = PersistedBM25Chunk(chunk_id="c1", doc_id="d", filename="quy_che.pdf", page_number=1, chunk_index=0,
+                               content="Điều 5 mục 2: sinh viên được miễn học phí. Fill in section 3 of the form.",
+                               term_freqs={}, doc_len=1)
+    claims, _, _ = verify_claims_and_build_citations(
+        claims=[ClaimItem(text=claim, chunk_ids=["c1"])], reranked_chunks=[chunk])
+    assert bool(claims) == kept
+
+
+@pytest.mark.parametrize(("claim", "kept"), [
+    ("Hạn nộp báo cáo cuối kỳ là ngày 10/10/2026.", False),  # qwen3:4b made this deadline up
+    ("Hạn nộp là ngày 15 tháng 9.", True),  # "September 15" in the chunk
+    ("Hạn nộp là 15/9.", True),
+    ("Nhóm có 5-7 sinh viên.", True),  # a range, not 5 July
+    ("Đồ án kéo dài 10 tuần, phí trễ 2.000 đồng mỗi ngày.", True),  # "2,000" in the chunk
+    ("Có 3 cách phân rã.", True),  # "three" in the chunk
+    ("Tiêu chí R5 yêu cầu cơ chế dự phòng.", True),  # R5 is a label
+    ("Môn CSC20099 có nhóm 5-7 sinh viên.", True),  # a course code is a label, not the number 99
+    ("1. Mỗi nhóm nộp báo cáo.", True),  # a list number
+    ("Phí trễ là 5.000 đồng mỗi ngày.", False),
+])
+def test_a_date_or_number_is_kept_only_when_the_cited_text_states_it(claim, kept):
+    chunk = PersistedBM25Chunk(
+        chunk_id="c1", doc_id="d", filename="rules.pdf", page_number=1, chunk_index=0, term_freqs={}, doc_len=1,
+        content="Teams of 5–7 students work for 10 weeks. The report is due September 15. A late day costs "
+                "2,000 VND. There are three ways to decompose. R5 asks for a fallback path.")
+    claims, _, _ = verify_claims_and_build_citations(
+        claims=[ClaimItem(text=claim, chunk_ids=["c1"])], reranked_chunks=[chunk])
+    assert bool(claims) == kept

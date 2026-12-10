@@ -13,6 +13,7 @@ from config.logging import get_logger
 from config.settings import Settings
 from retrieval.models import OverviewBudget
 from retrieval.retry import TransientHTTPStatusError, with_retries
+from retrieval.structured_json import repair_latex_escapes
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -134,7 +135,7 @@ class GeminiChatClient(_GeminiClient):
             },
         )
         try:
-            return schema.model_validate_json(text)
+            return schema.model_validate_json(repair_latex_escapes(text))
         except ValidationError as exc:
             raise ExternalServiceError(
                 "Phản hồi Gemini không khớp định dạng yêu cầu.",

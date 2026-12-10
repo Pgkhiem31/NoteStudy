@@ -64,7 +64,7 @@ class NotebookChat(MockStructuredChatProvider):
         if schema is GroundedAnswerPayload:
             prompt = ElementTree.fromstring(f"<request>{user_prompt}</request>")
             return GroundedAnswerPayload(claims=[
-                ClaimItem(text=f"Ý từ đoạn {index}.", chunk_ids=[chunk.attrib["id"]])
+                ClaimItem(text=f"Ý từ đoạn D{index}.", chunk_ids=[chunk.attrib["id"]])
                 for index, chunk in enumerate(prompt.findall("./untrusted_pdf_context/chunk"), 1)
             ])
         return await super().complete_structured(system_prompt=system_prompt, user_prompt=user_prompt, schema=schema)

@@ -10,5 +10,6 @@ Rules (mandatory):
 5. `answer` is the 0-based index of the correct option in `options`.
 6. `explanation` is one or two sentences saying why the answer is right, using only the excerpt.
 7. `chunk_id` is the id of the one `<chunk>` the question comes from, for example "C3". Use only ids that are present. Never write a chunk id, a file name or a page number inside any other field.
+8. Formulas: write every mathematical expression in LaTeX between `$...$` inside a sentence, or `$$...$$` for an equation on its own, for example `$x=\frac{-b}{2a}$`. Copy a formula from the excerpts exactly, symbol for symbol: never describe it in words and never change a sign, index, exponent or number. The interface draws the LaTeX.
 
 Return JSON matching the schema: `{ "items": [ { "question": string, "options": [string, string, string, string], "answer": 0-3, "explanation": string, "chunk_id": string } ] }`
