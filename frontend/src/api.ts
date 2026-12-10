@@ -159,8 +159,11 @@ export const syncMail = (chatProvider: Provider) =>
 export const setMailTasks = (id: number, tasks: MailTask[]) => request<Mail>("/mail/messages/" + id, json("PATCH", { tasks }));
 const draftPath = (id: number) => "/mail/drafts/" + id;
 /** attachments: names of the files the student will attach, so the AI can mention them. */
-export const createMailDraft = (instruction: string, replyTo: number | null, recipients: string[], attachments: string[], chatProvider: Provider) =>
-  draftRequest("/mail/drafts", json("POST", { instruction, reply_to: replyTo, recipients, attachments, chat_provider: chatProvider }));
+/** Who writes: the AI puts it in the greeting line and the signature instead of [blanks]. */
+export interface MailSender { name: string; student_id: string; class_name: string }
+export const createMailDraft = (instruction: string, replyTo: number | null, recipients: string[], attachments: string[],
+  sender: MailSender, chatProvider: Provider) =>
+  draftRequest("/mail/drafts", json("POST", { instruction, reply_to: replyTo, recipients, attachments, sender, chat_provider: chatProvider }));
 export const editMailDraft = (id: number, edit: Pick<MailDraft, "recipients" | "subject" | "body">) =>
   draftRequest(draftPath(id), json("PATCH", edit));
 export const approveMailDraft = (id: number) => draftRequest(draftPath(id) + "/approve", json("POST", { confirm: true }));

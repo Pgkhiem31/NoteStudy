@@ -791,3 +791,36 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
   - `styles.css`: công thức cỡ 1.08em; dòng có phân số có thêm khoảng trên dưới, hai bên phân số có thêm khoảng nhỏ.
   - Đã xem bằng mắt các câu trong ảnh của người dùng (đạo hàm riêng, hàm tuyến tính hóa, đạo hàm theo hướng, hàm ẩn): hiển thị đúng. `tsc` và `npm run build` qua. `npm audit` vẫn báo cảnh báo KaTeX mức thấp (chỉ khi bật `trust`; ta để tắt).
 - **Việc tiếp theo** — Tải lại Chuong 1.pdf và Chuong 2.pdf, rồi khởi động lại `api.main`. Chưa commit.
+
+### P-20261211-06 — Soạn thư bằng AI: đầy đủ, đúng người gửi, dựa trên thư liên quan
+
+- **Yêu cầu** — Kiểm tra hệ thống, tối ưu chức năng; thư AI soạn phải đầy đủ, thông minh, bao quát.
+- **Đã làm**
+  - Thông tin người gửi (họ tên, MSSV, lớp):
+    - Ô "Người gửi" thu gọn trong form soạn. Lưu vào `user_metadata.mail_sender` của Supabase Auth (theo tài khoản, không cần SQL mới). Tên lúc đăng ký được điền sẵn.
+    - Gửi kèm khi soạn (`DraftCreate.sender`, `StudentProfile`).
+    - Mô hình luôn viết `[Họ và tên]`, `[Lớp]`, `[Mã số sinh viên]`; máy chủ điền giá trị thật (`_filled`) và ký bằng hồ sơ (`_signature`). Lý do: qwen3:4b từng chép sai MSSV (22120145 thay vì 22120345).
+  - Thư liên quan (`related_mails`, chỉ cho thư mới):
+    - Lấy tối đa 2 thư đã lưu cùng việc. Chỉ tính các từ hiếm trong hộp thư, bỏ qua số, và cần ít nhất 2 từ trùng.
+    - Đưa vào prompt dưới dạng môn, tóm tắt và việc kèm hạn, bọc là dữ liệu không tin cậy.
+    - Ngày lấy từ thư liên quan vẫn hiện cảnh báo để sinh viên kiểm tra.
+  - Kiểm tra đủ ý: nếu nháp thiếu ngày hoặc số của yêu cầu, hoặc không nhắc tệp đính kèm nào, AI viết lại một lần và được chỉ rõ chi tiết còn thiếu. Bản nào thiếu ít hơn thì được giữ.
+  - `prompts/mail_compose.md` viết lại:
+    - đủ ý là ưu tiên số một;
+    - cách xưng hô theo người nhận: thầy/cô, phòng ban, bạn bè;
+    - khi trả lời thì đáp từng câu hỏi của thư gốc;
+    - bố cục từng đoạn, dài 80–250 chữ;
+    - tiêu đề có môn học và tên;
+    - một ví dụ mẫu.
+  - Tiêu đề không còn đuôi "- [Họ và tên]" khi chưa có tên. Câu cảnh báo ngày và số viết lại cho đúng với thư liên quan.
+- **Kiểm tra**
+  - `pytest -q` 163 passed. Thêm 4 test: hồ sơ điền chỗ trống và chữ ký; nháp thiếu chi tiết thì viết lại; thư liên quan cần từ hiếm; thư liên quan là dữ liệu và ngày của nó vẫn được cảnh báo.
+  - `tsc` và `npm run build` đạt. Xem thử form ở 1280 px (trang tạm, đã xóa).
+  - Thử thật 4 tình huống (thư mới có thư liên quan, trả lời thư cô, yêu cầu ngắn "Xin bảng điểm", thư gửi phòng đào tạo):
+    - qwen3:4b chạy 2 lần: thư đủ ý, đúng MSSV, có tên tệp và lời cảm ơn, không cảnh báo sai, 1–3 giây mỗi thư.
+    - Gemini: thư đủ ý, xưng "thầy Hùng" nhờ thư liên quan.
+  - Supabase advisors: không có vấn đề mới.
+    - INFO: khóa ngoại chưa có chỉ mục ở `ns_mail_attachments` và `ns_mail_drafts.reply_to`; bảng nhỏ nên chưa cần.
+    - INFO: bảng cũ `documents` và `document_chunks` bật RLS nhưng không có policy.
+    - WARN: chưa bật Leaked Password Protection trong Auth.
+- **Việc tiếp theo** — Khởi động lại `api.main`, điền "Người gửi" một lần. Có thể làm thêm nút "AI sửa theo góp ý" trên bản nháp. Chưa commit.

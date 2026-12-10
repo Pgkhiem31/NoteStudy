@@ -163,3 +163,9 @@
 @media (prefers-reduced-motion: reduce) {
   .mail-steps li, .mail-chip { transition: none; }
 }
+
+/* The sender's details: folded under one line once filled. */
+.mail-sender { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; }
+.mail-sender > summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.mail-sender__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-block: 8px 4px; }
+.mail-sender__fields label { display: grid; gap: 4px; font-weight: 600; }

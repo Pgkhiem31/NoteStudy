@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { approveMailDraft, attachMailFile, createMailDraft, deleteMailDraft, detachMailFile, editMailDraft, sendMailDraft } from "../api";
-import type { DraftStatus, Mail, MailDraft, Provider } from "../api";
+import type { DraftStatus, Mail, MailDraft, MailSender, Provider } from "../api";
+import { authClient } from "../auth";
 import { ButtonLabel } from "../Loading";
 import { ActionDialog } from "../NoteManagement";
 import { StudyIcon } from "../StudyIcon";
@@ -18,6 +19,16 @@ export const COMPOSE_FIELD = "mailComposeInstruction";
 const MAX_FILES = 5;
 const MAX_BYTES = 10 * 1024 * 1024;
 const sizeText = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+const NO_SENDER: MailSender = { name: "", student_id: "", class_name: "" };
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** Kept in the account's metadata so it follows the student to another device; the sign-up name comes first. */
+async function savedSender(): Promise<MailSender> {
+  const meta = (await authClient()?.auth.getSession())?.data.session?.user.user_metadata ?? {};
+  const saved = meta.mail_sender ?? {};
+  return { name: text(saved.name) || text(meta.full_name) || text(meta.name), student_id: text(saved.student_id), class_name: text(saved.class_name) };
+}
 
 /** Why these files cannot be added to the ones already there, or "" when they can. */
 function fileProblem(current: { size: number }[], added: File[]) {
@@ -69,14 +80,28 @@ export function MailDrafts({ drafts, mails, email, provider, canSend, replyTo, o
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
+  const [sender, setSender] = useState(NO_SENDER);
+  const [savedAs, setSavedAs] = useState("");
+  useEffect(() => {
+    let active = true;
+    void savedSender().then((saved) => { if (active) { setSender(saved); setSavedAs(JSON.stringify(saved)); } });
+    return () => { active = false; };
+  }, []);
+  const senderLine = [sender.name, sender.student_id, sender.class_name].filter(Boolean).join(" · ");
 
   async function compose(event: FormEvent) {
     event.preventDefault();
     if (busy || !instruction.trim()) return;
     setBusy("AI đang soạn");
     setError("");
+    const who = { name: sender.name.trim(), student_id: sender.student_id.trim(), class_name: sender.class_name.trim() };
+    if (JSON.stringify(who) !== savedAs) {
+      // Best effort: the draft is written with these details even if they cannot be kept for next time.
+      setSavedAs(JSON.stringify(who));
+      void authClient()?.auth.updateUser({ data: { mail_sender: who } }).catch(() => undefined);
+    }
     try {
-      let draft = await createMailDraft(instruction.trim(), replyTo?.id ?? null, splitAddresses(recipients), files.map((file) => file.name), provider);
+      let draft = await createMailDraft(instruction.trim(), replyTo?.id ?? null, splitAddresses(recipients), files.map((file) => file.name), who, provider);
       onChange(draft.id, draft);
       setOpenId(draft.id);  // the new draft opens for reading; the older ones stay folded
       setInstruction("");
@@ -127,7 +152,19 @@ export function MailDrafts({ drafts, mails, email, provider, canSend, replyTo, o
         aria-describedby="mailComposeHint"
         placeholder={"Viết các ý bạn muốn nói, ví dụ:\nEm bị ốm từ thứ Hai nên chưa nộp được bài tập tuần 3, xin thầy cho nộp đến thứ Sáu. Em gửi kèm giấy khám bệnh."}
         onChange={(event) => setInstruction(event.currentTarget.value)} />
-      <p id="mailComposeHint" className="doc-meta">AI viết các ý này thành thư hoàn chỉnh và đặt tiêu đề. Chi tiết còn thiếu sẽ để trong [ngoặc vuông] cho bạn điền.</p>
+      <p id="mailComposeHint" className="doc-meta">AI viết đủ từng ý thành thư hoàn chỉnh và đặt tiêu đề. Với thư mới, AI tìm trong hộp thư các thư cùng việc (môn học, bài tập, hạn nộp) để viết cho rõ. Chi tiết còn thiếu sẽ để trong [ngoặc vuông] cho bạn điền.</p>
+      <details className="mail-sender">
+        <summary>Người gửi: {senderLine || "chưa điền, AI sẽ để chỗ trống"}</summary>
+        <div className="mail-sender__fields">
+          <label>Họ và tên<input className="input-field" value={sender.name} maxLength={80} disabled={Boolean(busy)} autoComplete="name"
+            onChange={(event) => setSender({ ...sender, name: event.currentTarget.value })} /></label>
+          <label>Mã số sinh viên<input className="input-field" value={sender.student_id} maxLength={30} disabled={Boolean(busy)}
+            onChange={(event) => setSender({ ...sender, student_id: event.currentTarget.value })} /></label>
+          <label>Lớp<input className="input-field" value={sender.class_name} maxLength={60} disabled={Boolean(busy)}
+            onChange={(event) => setSender({ ...sender, class_name: event.currentTarget.value })} /></label>
+        </div>
+        <p className="doc-meta">Lưu trong tài khoản NoteStudy của bạn, dùng cho lời giới thiệu và chữ ký của mọi thư.</p>
+      </details>
       <FileList files={files} disabled={Boolean(busy)} onRemove={(index) => setFiles((current) => current.filter((_, at) => at !== index))} />
       <div className="mail-draft__actions">
         <button type="submit" className="btn" disabled={Boolean(busy) || !instruction.trim()}>
@@ -204,7 +241,7 @@ function DraftCard({ id, draft, source, email, canSend, onChange, onSent }: {
   return <div id={id} className="mail-draft">
     {source && <p className="doc-meta">Trả lời thư: <b>{source.subject}</b></p>}
     {draft.warnings.length > 0 && <p className="mail-warning" role="note">
-      AI đã viết {draft.warnings.join(", ")} nhưng không có trong yêu cầu hay thư gốc. Hãy kiểm tra lại.</p>}
+      AI đã viết {draft.warnings.join(", ")}, mà nội dung bạn nhập và thư được trả lời không nêu (có thể lấy từ thư khác trong hộp thư). Hãy kiểm tra lại.</p>}
     {draft.error && <p className="status-bar error">{draft.error}</p>}
 
     {editing ? <div className="mail-draft__form">

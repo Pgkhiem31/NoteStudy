@@ -27,7 +27,8 @@ from api.account_store import AccountStore
 from config.errors import ExternalServiceError, NoteStudyError
 from config.logging import get_logger
 from config.settings import Settings
-from graph.mail import MailDraft, MailTask, MailText, answer_mail_question, compose_mail, read_mail
+from graph.mail import (MailDraft, MailTask, MailText, StudentProfile, answer_mail_question, compose_mail, read_mail,
+                        related_mails)
 from retrieval.interfaces import StructuredChatProvider
 from retrieval.models import SMALL_MODEL_OVERVIEW
 
@@ -99,6 +100,7 @@ class DraftCreate(BaseModel):
     reply_to: int | None = None
     recipients: list[str] = Field(default=[], max_length=10)
     attachments: list[Annotated[str, Field(max_length=120)]] = Field(default=[], max_length=_ATTACH_FILES)
+    sender: StudentProfile = StudentProfile()
     chat_provider: Literal["gemini", "ollama"] = "gemini"
     _check = field_validator("recipients")(classmethod(lambda cls, value: _recipients(value)))
 
@@ -417,7 +419,12 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
             address = parseaddr(source["sender"])[1].lower()
             if not recipients and _ADDRESS.match(address):
                 recipients = [address]
-        subject, text, warnings = await compose_mail(body.instruction, source, chat(body.chat_provider), body.attachments)
+        related = []
+        if source is None:  # a new email: the saved emails on the same matter tell the course, the assignment, its deadline
+            related = related_mails(body.instruction, await account.rows(
+                "ns_mails", select="sender,subject,sent_at,course,summary,tasks", order="sent_at.desc", limit=60))
+        subject, text, warnings = await compose_mail(body.instruction, source, chat(body.chat_provider), body.attachments,
+                                                     profile=body.sender, related=related)
         rows = await account.write("POST", "ns_mail_drafts", data={
             "reply_to": body.reply_to, "recipients": recipients, "subject": subject, "body": text,
             "instruction": body.instruction, "warnings": warnings}, params={"select": _DRAFT_COLUMNS})
