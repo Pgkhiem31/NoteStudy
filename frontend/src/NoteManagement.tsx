@@ -1,3 +1,4 @@
+import { noteHref } from "./AppNav";
 import { useEffect, useRef, useState } from "react";
 import { createNote, deleteNote, listNotes, renameNote } from "./api";
 import type { Note } from "./api";
@@ -86,7 +87,7 @@ export function NoteManagement() {
             <div>
               <span className="notes-eyebrow"><StudyIcon name="library" />Sổ tài liệu theo môn</span>
               <h2 id="notesTitle">NoteStudy của bạn</h2>
-              <p>Mỗi sổ giữ tài liệu của một môn để hỏi đáp có trích dẫn và tạo quiz, flashcard, mindmap.</p>
+              <p>Mỗi sổ chứa tài liệu của một môn, để bạn hỏi đáp có trích dẫn và tạo quiz, flashcard, mindmap.</p>
             </div>
             <button type="button" className="btn" onClick={() => setDialog({ kind: "new" })}><StudyIcon name="plus" />Tạo NoteStudy</button>
           </div>
@@ -105,7 +106,7 @@ export function NoteManagement() {
                 <li className="note-row" key={note.id}>
                   <span className="note-row-icon"><StudyIcon name="library" /></span>
                   <div className="note-row-info">
-                    {note.deleting ? <h3>{note.name}</h3> : <h3><a href={"#note/" + note.id}>{note.name}</a></h3>}
+                    {note.deleting ? <h3>{note.name}</h3> : <h3><a href={noteHref(note.id)}>{note.name}</a></h3>}
                     <p>{note.deleting ? "Đang chờ xóa" : note.file_count + " tài liệu"}</p>
                     <div className="landing-note-dates">
                       <span>Tạo <time dateTime={note.created_at}>{noteDate.format(new Date(note.created_at))}</time></span>
@@ -116,7 +117,7 @@ export function NoteManagement() {
                   </div>
                   <div className="note-actions">
                     {!note.deleting && <>
-                      <a href={"#note/" + note.id} className="btn btn-secondary" aria-label={"Mở " + note.name}>Mở</a>
+                      <a href={noteHref(note.id)} className="btn btn-secondary" aria-label={"Mở " + note.name}>Mở</a>
                       <button className="btn btn-quiet" onClick={() => setDialog({ kind: "rename", note })}
                         aria-label={"Đổi tên " + note.name}>Đổi tên</button>
                     </>}

@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { MAIL_RETURN, MAIL_STATE } from "./mail/MailWorkspace";
 import "./styles.css";
 import "./landing.css";
@@ -13,4 +14,4 @@ if (returned.get("state") && returned.get("state") === sessionStorage.getItem(MA
   window.history.replaceState(null, "", window.location.pathname + "#mail");
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<ErrorBoundary><App /></ErrorBoundary>);

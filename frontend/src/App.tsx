@@ -2,29 +2,30 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Session } from "@supabase/supabase-js";
 import { authClient, loadAuth } from "./auth";
+import { AppNav, parseRoute, routeKey, type Route } from "./AppNav";
 import { Landing } from "./Landing";
 import { MailWorkspace } from "./mail/MailWorkspace";
+import { Brand, NoteManagement } from "./NoteManagement";
 import { NoteWorkspace } from "./NoteWorkspace";
 
-function activeNote() {
-  if (window.location.hash === "#mail") return "mail";
-  const match = window.location.hash.match(/^#note\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i);
-  return match?.[1];
-}
-
 export function App() {
-  const [noteId, setNoteId] = useState(activeNote);
-  const shownNote = useRef(noteId);
+  const [route, setRoute] = useState<Route>(() => parseRoute());
+  const shownRoute = useRef(routeKey(route));
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const [signingOut, setSigningOut] = useState(false);
   useEffect(() => {
     const onNavigate = () => {
-      const next = activeNote();
-      if (next === shownNote.current) return;  // a jump to a section of the same page scrolls instead
-      shownNote.current = next;
-      const swap = () => flushSync(() => setNoteId(next));
+      const next = parseRoute();
+      const key = routeKey(next);
+      if (key === shownRoute.current) return;  // a jump to a section of the same page scrolls instead
+      // Switching tabs of one note or of the mailbox keeps the page; only the shown panel changes.
+      const panels = next.page === "note" ? `note/${next.noteId}/` : next.page === "mail" ? "mail/" : null;
+      const samePage = panels !== null && shownRoute.current.startsWith(panels);
+      shownRoute.current = key;
+      const swap = () => flushSync(() => setRoute(next));
+      if (samePage) { swap(); return; }
       if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         document.startViewTransition(swap);
       } else swap();
@@ -75,9 +76,18 @@ export function App() {
     }
   }
 
-  if (ready && session && noteId === "mail") return <MailWorkspace key={session.user.id} />;
-  if (ready && session && noteId) {
-    return <NoteWorkspace key={session.user.id + noteId} noteId={noteId} />;
+  if (ready && session && route.page === "mail") return <MailWorkspace key={session.user.id} view={route.view} />;
+  if (ready && session && route.page === "note") {
+    return <NoteWorkspace key={session.user.id + route.noteId} noteId={route.noteId} view={route.view} />;
+  }
+  if (ready && session && route.page === "notes") {
+    return <>
+      <header className="app-header">
+        <div className="workspace-navigation"><Brand /></div>
+        <AppNav route={route} />
+      </header>
+      <main className="notes-page" key={session.user.id}><NoteManagement /></main>
+    </>;
   }
   return <Landing key={session?.user.id ?? "visitor"} signedIn={Boolean(session)} ready={ready}
     error={error} signingOut={signingOut} signOut={() => void signOut()} />;

@@ -1,7 +1,10 @@
+import { Suspense } from "react";
 import type { PropsWithChildren } from "react";
 import Markdown from "react-markdown";
 import type { Answer, Provider } from "./api";
 import { documentLocationUnit } from "./api";
+import { wrapLooseMathLines } from "./looseMath";
+import { hasMath, MathMarkdown, MathText } from "./MathText";
 
 const providers: Record<Provider, string> = { gemini: "Gemini", ollama: "Ollama" };
 
@@ -12,7 +15,7 @@ function AnswerHeading({ children }: PropsWithChildren) {
 function ClaimText({ claim }: { claim: Answer["claims"][number] }) {
   return (
     <>
-      {claim.text}
+      <MathText text={claim.text} />
       {claim.inline_tag && <span className="citation-tag">{claim.inline_tag}</span>}
     </>
   );
@@ -51,6 +54,16 @@ function GroundedAnswer({ claims }: { claims: Answer["claims"] }) {
   ));
 }
 
+const ANSWER_ELEMENTS = ["h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "strong", "em", "blockquote", "code", "pre", "br"];
+const ANSWER_COMPONENTS = { h1: AnswerHeading, h2: AnswerHeading, h3: AnswerHeading, h4: AnswerHeading, h5: AnswerHeading, h6: AnswerHeading };
+
+function AnswerMarkdown({ text }: { text: string }) {
+  const plain = <Markdown skipHtml unwrapDisallowed allowedElements={ANSWER_ELEMENTS} components={ANSWER_COMPONENTS}>{text}</Markdown>;
+  const math = wrapLooseMathLines(text);
+  if (!hasMath(math)) return plain;
+  return <Suspense fallback={plain}><MathMarkdown text={math} allowed={ANSWER_ELEMENTS} components={ANSWER_COMPONENTS} /></Suspense>;
+}
+
 export function AnswerContent({ answer }: { answer: Answer }) {
   return (
     <>
@@ -61,14 +74,7 @@ export function AnswerContent({ answer }: { answer: Answer }) {
       {answer.coverage_note && <p className="answer-coverage">{answer.coverage_note}</p>}
       <div className="answer-body">
         {answer.claims?.length ? <GroundedAnswer claims={answer.claims} /> : (
-          <Markdown
-            skipHtml
-            unwrapDisallowed
-            allowedElements={["h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "li", "strong", "em", "blockquote", "code", "pre", "br"]}
-            components={{ h1: AnswerHeading, h2: AnswerHeading, h3: AnswerHeading, h4: AnswerHeading, h5: AnswerHeading, h6: AnswerHeading }}
-          >
-            {answer.answer || "Không có câu trả lời."}
-          </Markdown>
+          <AnswerMarkdown text={answer.answer || "Không có câu trả lời."} />
         )}
       </div>
       {answer.sources?.length > 0 && (
@@ -80,7 +86,7 @@ export function AnswerContent({ answer }: { answer: Answer }) {
             return source.snippet ? (
               <details className="source-item" key={index}>
                 <summary className="source-summary">{label}</summary>
-                <blockquote className="source-snippet">{source.snippet}</blockquote>
+                <blockquote className="source-snippet"><MathText text={source.snippet} block /></blockquote>
               </details>
             ) : (
               <div className="source-item" key={index}><div className="source-summary">{label}</div></div>

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { documentLocationUnit } from "./api";
 import type { StudyResult } from "./api";
+import { MathText } from "./MathText";
 
 // One colour per branch, dark enough for white text on its filled node; the leaves use a light tint of it.
 const colors = ["#0d7480", "#3b5bdb", "#7048b8", "#c2255c", "#c2410c", "#5c7c1e", "#9a6b00", "#495057"];
@@ -69,11 +70,11 @@ export function Mindmap({ result }: { result: StudyResult }) {
               <button type="button" className="mm-branch-node" ref={node("b" + index)} aria-expanded={open}
                 onClick={() => setShown(shown.map((value, at) => at === index ? !value : value))}>
                 <span className="mm-number" aria-hidden="true">{index + 1}</span>
-                <span className="mm-label">{branch.label}</span>
+                <span className="mm-label"><MathText text={branch.label} /></span>
                 <small title={branch.source.filename}><span className="mm-file">{branch.source.filename}</span><span>, {documentLocationUnit(branch.source.filename)} {branch.source.page_number}</span></small>
               </button>
               {open && <ul className="mm-leaves">
-                {branch.points.map((point, at) => <li key={at} className="mm-leaf" ref={node(`p${index}.${at}`)}>{point}</li>)}
+                {branch.points.map((point, at) => <li key={at} className="mm-leaf" ref={node(`p${index}.${at}`)}><MathText text={point} /></li>)}
               </ul>}
             </li>;
           })}

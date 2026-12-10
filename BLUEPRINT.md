@@ -4,6 +4,24 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261211-01 — Thiết kế lại giao diện theo mẫu ChronoTask (Dribbble)
+
+- **Trạng thái** — Hoàn tất · 2026-12-11 (UTC+7).
+- **Yêu cầu** — Lấy bố cục, màu, component từ mẫu ChronoTask để thiết kế lại toàn bộ giao diện; không đổi chức năng và tên dự án (vẫn là NoteStudy).
+- **Đã làm** — Chỉ đổi giao diện, không đụng backend/API. Token mới trong `styles.css`: nền xám nhạt `#f5f5f6`, thẻ trắng bo 28px đổ bóng mềm, chữ gần đen, một màu hành động xanh `#1a6cf0`, cam cho icon/hạn sắp tới, cyan cho khung sản phẩm, nền chấm bi `--dots`, chữ Reddit Sans (thay Mona Sans/Geist Mono; đã đo trong trình duyệt: Red Hat Display của mẫu và Figtree thiếu dấu kép tiếng Việt như ệ ơ ư ạ, Reddit Sans và Be Vietnam Pro đủ, Reddit Sans gần nét mẫu hơn). Thanh trên trắng tràn mép (`.app-header::before`), nav dạng tab viên thuốc trên nền xám, nút phụ trắng đổ bóng. `Landing.tsx` + `landing.css` viết lại: hero khung chấm bi có thẻ nổi (ghi chú vàng, hạn nộp, tài liệu, định dạng), nhãn pill, ba ý có đường kẻ, cửa sổ sản phẩm trên khung cyan, bento 4 thẻ, lưới tile định dạng/dịch vụ, thẻ hỏi đáp, phần cuối sáng với chữ NoteStudy lớn. `mail.css`/`MailEntry`: dải đầu và khối trang chủ sáng, danh sách hạn trên nền cyan.
+- **Kiểm tra** — `tsc`, `vite build`, `pytest` 159 passed. Xem bằng Edge headless: Landing 1440 và 500 px, trang chủ đã đăng nhập, Note (hỏi đáp, ôn tập), Hộp thư, dùng trang thử tạm với dữ liệu giả (đã xóa). Chưa xem: hộp thoại đăng nhập, quiz/flashcard/mindmap có dữ liệu, tab Soạn thư, giao diện ≤390 px trên máy thật.
+- **Chỉnh lần 2 (2026-12-11)** — Trang chủ khi đăng nhập chỉ còn phần giới thiệu: bỏ khối Hộp thư và danh sách NoteStudy khỏi `Landing`, xóa `mail/MailEntry.tsx` và CSS `.mail-entry`; nút "Mở sổ tay" dẫn tới `#notes`, danh sách Note và Hộp thư chỉ mở từ thanh chức năng. Lưới "Định dạng" dùng logo SVG thật trong `frontend/src/assets/logos/` (Gmail, Google, Gemini, Ollama từ bộ `logos` CC0; PDF, Word, PowerPoint từ bộ `vscode-icons` MIT; Google Classroom từ `simple-icons`); thay "Thư LMS" bằng Google Classroom. Rê chuột: ô nổi lên, phóng to, bóng phát sáng theo màu thương hiệu, logo xoay nhẹ, các ô còn lại mờ đi; có hiệu ứng vào khi tải và tắt khi giảm chuyển động.
+- **Viết lại câu chữ (2026-12-11)** — Văn bản Landing, màn trống của Note, màn kết nối Gmail và mô tả danh sách Note viết lại theo giọng nói tự nhiên: câu ngắn, bỏ kiểu liệt kê khuôn mẫu, nói rõ việc cụ thể. FAQ Hộp thư sửa lại cho đúng với tính năng soạn/gửi thư (chỉ gửi sau khi người dùng duyệt bản nháp), khớp với câu ở màn kết nối. Không đổi chức năng, tên hay lời nhắc gửi cho mô hình.
+- **Bước tiếp theo** — Xem thử các màn còn lại trên dữ liệu thật và chỉnh chi tiết nếu cần.
+
+### P-20261209-03 — Tài liệu các luồng xử lý end-to-end
+
+- **Trạng thái** — Hoàn tất · 2026-12-09 (UTC+7).
+- **Yêu cầu** — Tạo một file Markdown mô tả các luồng xử lý của hệ thống từ đầu đến cuối.
+- **Đã làm** — Tạo `SYSTEM_FLOWS.md`: kiến trúc, lưu trữ, xác thực, quản lý Note, ingest và phục hồi tác vụ nền, Hybrid RAG, tóm tắt nhiều lô, ôn tập, OAuth/đồng bộ/hỏi đáp Gmail, xóa dữ liệu, bảng API, lỗi và giới hạn. Đối chiếu trực tiếp mã backend/frontend/SQL, ghi rõ BM25 tính ở Python, Gmail chưa phân trang và giới hạn kiểm tra trích dẫn.
+- **Kiểm tra** — Tài liệu 390 dòng, 78 liên kết nội bộ đều tồn tại, không có ký tự thay thế do lỗi Unicode; đối chiếu bảng API với toàn bộ route tài khoản/Gmail; `git diff --check` đạt. Không chạy lại test ứng dụng vì chỉ thêm tài liệu, không sửa mã hoặc cấu trúc DB; chưa xác minh tích hợp dịch vụ thật trong lượt này.
+- **Bước tiếp theo** — Không còn trong phạm vi yêu cầu. Cập nhật tài liệu khi luồng xử lý thay đổi.
+
 ### P-20261209-02 — Hộp thư học tập (Gmail) có trợ lý AI
 
 - **Trạng thái** — Đang làm · 2026-12-09 (UTC+7).
@@ -635,3 +653,141 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 ### MCP Chrome DevTools cho Codex (2026-12-08)
 
 - Đã đăng ký `chrome-devtools` ở cấp người dùng bằng `codex mcp add`. Codex xác nhận máy chủ đang bật. Đã thử đúng lệnh khởi chạy trong cấu hình trên Windows với Node.js v26.13.0. Máy chủ v1.15.0 cung cấp 33 công cụ và `list_pages` trả về tab `about:blank` từ Chrome. Hoàn tất.
+
+### P-20261210-01 — Rà soát F1 (hỏi đáp có trích nguồn) theo ngôn ngữ và định dạng tệp
+
+- **Yêu cầu** — Kiểm tra toàn bộ F1, tìm lỗi; thử .docx, .pptx, .pdf với tài liệu tiếng Anh và tiếng Việt, câu hỏi tiếng Việt, tiếng Anh, xin đổi ngôn ngữ, gõ không dấu.
+- **Nghi vấn từ đọc mã** — (1) chỉ .docx được nhắc và dịch sang tiếng Việt khi nguồn tiếng Anh (`word_chunks` trong `generate_grounded_answer`); PDF, PPTX thì không. (2) Ngôn ngữ chỉ ép một chiều en→vi; câu tiếng Anh bị router gán `vi` không được sửa. (3) Câu tiếng Việt không dấu không được nhận là tiếng Việt.
+- **Đang làm** — Bộ thử ở scratchpad: tạo 6 tệp (3 định dạng × 2 ngôn ngữ), chạy qua `GraphService` thật với Ollama qwen3:4b, tìm kiếm trả toàn bộ đoạn của tệp (cô lập phần ngôn ngữ).
+- **Kết quả đo (2026-12-10, `scratchpad/f1/full.jsonl`, qwen3:4b)** — 31/36 đạt. Đúng ngôn ngữ và đủ dữ kiện ở mọi câu tiếng Việt/tiếng Anh thường, "Trả lời bằng tiếng Anh", tóm tắt; tài liệu tiếng Việt đạt 18/18.
+  - Lỗi A: nguồn tiếng Anh + "Answer in Vietnamese" → PDF, PPTX trả tiếng Anh; DOCX đúng nhờ bước dịch riêng của Word.
+  - Lỗi B: câu gõ không dấu → trả lời tiếng Việt không dấu (PDF, PPTX); với DOCX `_has_english_prose` coi câu không dấu là tiếng Anh, bước dịch không sửa được → `ExternalServiceError`, người dùng không nhận câu trả lời.
+  - Lỗi C (đọc mã, đã thử regex): `_MODEL_LOCATION_REFERENCE` bỏ hẳn claim có "mục 2", "section 3", "slide 1" kể cả khi đó là nội dung tài liệu.
+- **Việc tiếp theo** — Chờ người dùng đồng ý sửa: A áp bước nhắc + dịch cho mọi định dạng; B thêm quy tắc viết tiếng Việt có dấu và không làm hỏng cả câu khi dịch thất bại; C chỉ bỏ claim khi vị trí đó không có trong đoạn được trích.
+- **Đo trên tệp thật (2026-12-10, `scratchpad/f1/run_real.py`, `real_ollama.jsonl`)** — `2026_Project_Virtual_Assistant_Academic.pdf` (8 trang, 22 đoạn) và `CT_Week3_Decomposition_v2 (1).pptx` (18 slide, 27 đoạn); tìm kiếm thật (Gemini embedding + BM25 + RRF, không rerank như app), qwen3:4b. 17/17 trích đúng trang/slide, đúng ngôn ngữ chính, P7 từ chối đúng. Lỗi A xác nhận nặng ở tóm tắt: "Tóm tắt tài liệu" 5/14 ý tiếng Anh, "Tóm tắt các slide" 6/14 ý tiếng Anh (tiêu đề tiếng Việt, nội dung chép nguyên văn). Lỗi nhỏ: S3 bỏ sót "Waitlist" và dịch prerequisite thành "tiền đề"; P5 dịch clarification thành "giải thích".
+- **Đã sửa (2026-12-10)** — `graph/builder.py`: bước dịch áp cho mọi đoạn không phải tiếng Việt (trước chỉ .docx); dịch song song, dịch thất bại hoặc ra tiếng Việt không dấu thì giữ câu gốc thay vì lỗi cả câu; `_has_english_prose` nhận câu ngắn có ≥3 từ thường ("A booking lasts at most 3 hours"); câu nhắc tiếng Việt chỉ thêm cho tóm tắt và .docx (thêm cho câu hỏi PDF làm qwen3:4b bịa "10/10/2026" ở P7 5/5 lần, code cũ từ chối 3/3), có thêm "không đoán" và ghi thuật ngữ tiếng Anh trong ngoặc. `graph/citations.py`: chỉ bỏ claim có "trang/mục/page/section/slide N" khi đoạn được trích không có đơn vị nào kèm số N. Test mới (thất bại trên code cũ): `test_a_location_is_kept_only_when_the_cited_text_has_it`, `test_a_failed_translation_keeps_the_grounded_answer`, `test_short_english_clauses_are_found_for_translation`; sửa `test_english_source_answer_...` (PDF tiếng Anh nay được dịch). `pytest -q` 125 passed.
+- **Đo lại** — Bộ tự tạo 36/36 đúng ngôn ngữ và dữ kiện (trước 31/36). Tệp thật với Gemini embedding: tóm tắt P6 0/14 ý tiếng Anh, S6 0/16 (trước 5/14, 6/14); S3 đủ 7 bài toán con, "môn tiên quyết"; P7 từ chối đúng 2/2. Sau đó hết hạn mức Gemini embedding trong ngày → đo cũ/mới chỉ BM25 (`real_old_bm25`, `real_new_bm25`): tóm tắt cũ 5/12 và 6/13 ý tiếng Anh, mới 0/12 và 0/9; các câu khác như nhau.
+- **Còn lại** — P7 khi chỉ có BM25 (không vector): cả code cũ lẫn mới bịa "10/10/2026" từ trang 7 — lỗi bịa có từ trước, phụ thuộc đoạn trích; chưa sửa. P5 vẫn dịch clarification thành "giải thích". Một lần S1 mất 133 s (Ollama chậm bất thường). Chưa commit.
+- **Mục 1 và 2 (2026-12-10)** — `graph/citations.py` `_unsupported_figure`: bỏ claim có ngày (10/10/2026, 2026-10-10, "ngày 15 tháng 9", "October 10", "10 Oct") hoặc số đứng riêng mà đoạn được trích không nêu; chuẩn hóa "2,000"="2.000", "03"="3", số viết bằng chữ ("three", "ba") và ngày/tháng của ngày trong nguồn; bỏ qua số trong nhãn (R5, G2.2, C1, CSC10014), số đầu dòng liệt kê, "5-7" không tính là ngày. `graph/builder.py` `vector_search`: khi embedding lỗi (hết hạn mức) trả `coverage_note` "Lượt này chỉ tìm theo từ khóa…" (giao diện đã hiện sẵn ở `AnswerContent.tsx`). Sửa dữ liệu giả trong test có số bịa ("Ý từ đoạn D{index}", "cách viết V{page}"). Test mới thất bại khi tắt tính năng: `test_a_date_or_number_is_kept_only_when_the_cited_text_states_it` (10 ca), `test_keyword_only_answers_say_semantic_search_was_unavailable`. `pytest -q` 137 passed.
+- **Đo** — Chỉ BM25: P7 từ chối đúng (ý "10/10/2026" bị loại; trước bịa ở cả code cũ). Lần đầu loại nhầm "CSC10014" thành số 14 → sửa regex (không cho chữ số đứng sát), thêm ca test. Khóa Gemini mới (người dùng cập nhật) chạy được: tệp thật với Gemini 17/17 trích đúng trang, P7 từ chối, 0 ý bị loại nhầm; bộ tự tạo 36/36. Còn: S3 lần này lại thiếu Waitlist và dịch "tiền đề" (dao động của qwen3:4b, câu trả lời viết thẳng tiếng Việt nên không qua bước dịch). Chưa commit.
+- **Quyết định (2026-12-10)** — Người dùng giữ nguyên cách tìm kiếm hiện tại (Gemini embedding + BM25 + RRF); không thêm embedding dự phòng trên máy. Các sửa F1 ở trên vẫn chưa commit.
+
+### P-20261210-02 — Nâng cấp: thanh chức năng, lỗi tồn đọng a/b, đánh giá gửi mail tự động
+
+- **Yêu cầu** — Nâng cấp tối ưu và chất lượng; đưa các chức năng lên thanh tác vụ, bấm là chuyển tới; cho ý kiến về chức năng tự tạo và gửi mail theo WorkSpaceAI.
+- **Đã làm** — `frontend/src/AppNav.tsx` (mới): `parseRoute`/`routeKey`/`noteHref`, thanh Trang chủ · Sổ tay · Hộp thư (`aria-current`; trong một note thì "Sổ tay" sáng — người dùng 2026-12-11 bỏ Hỏi đáp và Ôn tập khỏi thanh). Tab Hỏi đáp/Ôn tập trong note là liên kết; CSS `.view-tabs a` (trước nhắm `button` nên mất kiểu dáng khi đổi sang liên kết). Địa chỉ mới `#notes`, `#note/<id>/study`; `App.tsx` định tuyến theo `Route`, đổi Hỏi đáp↔Ôn tập cùng note không dựng lại trang; tab trong `NoteWorkspace` thành liên kết (prop `view`). Thanh có ở Landing (đã đăng nhập), note, hộp thư, trang `#notes`; CSS trong `styles.css`, `landing.css` (xuống dòng ≤900 px, biểu tượng trên chữ ≤560 px). Bỏ `.back-to-notes`.
+  - Lỗi a: bỏ `_parse_datetime` (`retrieval/supabase_store.py`), Pydantic đọc mốc ".12345+00:00"; test `test_postgres_timestamps_with_five_fraction_digits_are_read`.
+  - Lỗi b: `sql/008_delete_account_cascade.sql` — `touch_parent` bỏ cập nhật note khi xóa dây chuyền (`pg_trigger_depth() > 1`). Người dùng cần chạy trong SQL Editor; chưa thử trên Supabase.
+- **Kiểm tra** — `pytest -q` 138 passed; `tsc`, `npm run build` đạt; xem thử thanh ở 1440 px và 390 px (trang xem thử tạm, đã xóa). Chưa bấm thử luồng đăng nhập thật.
+- **WorkSpaceAI (đọc 2026-12-10)** — Không có LICENSE → không chép mã, chỉ học thiết kế. F3: sinh nháp (Ollama/Gemini, JSON subject/body, không tự đặt ngày), duyệt bắt buộc + băm SHA-256 nội dung, gửi qua Gmail API `gmail.send` hoặc SMTP, trạng thái DRAFT→APPROVED→SENDING→SENT/FAILED/DELIVERY_UNKNOWN, không có hẹn giờ tự gửi.
+- **Việc tiếp theo** — Đã làm gửi mail ở P-20261211-01. Chưa commit.
+
+### P-20261211-01 — Soạn và gửi thư: AI soạn nháp → người dùng duyệt → gửi
+
+- **Yêu cầu** — Người dùng (contributor WorkSpaceAI) yêu cầu làm chức năng tạo và gửi mail theo thiết kế F3 của WorkSpaceAI, cho hệ thống hiện tại.
+- **Đã làm**
+  - `sql/009_mail_send.sql` (mới): `ns_mail_accounts.can_send`; bảng `ns_mail_drafts` (trạng thái draft/approved/sending/sent/failed/unknown, `digest`, RLS `own_rows`, trigger `touch_row`).
+  - `prompts/mail_compose.md` + `graph/mail.py::compose_mail`: thư gốc bọc `<untrusted_mail>`; không bịa ngày, tên, mã, mà để `[chỗ trống]`; `warnings` = ngày/số AI viết mà yêu cầu và thư gốc không có (`missing_figures`).
+  - `api/mail_routes.py`: quyền `gmail.send` là tuỳ chọn (`can_send`); `POST/PATCH/DELETE /mail/drafts`, `/approve` (cần `confirm`, không còn `[...]`, khóa theo `updated_at`), `/send`.
+    - Người nhận mặc định là người gửi thư gốc, không lấy từ AI.
+    - Kiểm SHA-256 so với bản đã duyệt và bản client giữ.
+    - Chiếm quyền gửi bằng PATCH có điều kiện approved→sending.
+    - 5xx hoặc mất mạng thì `unknown`, không gửi lại. 401/403 thì `failed` và `can_send=false`. Giới hạn 20 thư/24 giờ.
+  - Frontend:
+    - `mail/MailDrafts.tsx` (mới): khung soạn; thẻ nháp sửa được; ô "Tôi đã đọc lại" để duyệt; xem bản khóa; hộp xác nhận gửi; nhãn trạng thái; nút "Cấp quyền gửi".
+    - Nút "Soạn trả lời" trên từng thư (`MailList`).
+    - `api.ts` thêm kiểu và lời gọi; đổi câu quyền riêng tư trong `MailConnect`.
+- **Kiểm tra**
+  - `pytest -q` 144 passed. `tests/test_mail_send.py` gồm 6 test: trả lời đúng người gửi; sửa sau khi duyệt thì mất duyệt; 503→unknown và 403→failed, không gửi lại; cần quyền gửi và điền chỗ trống; cảnh báo ngày AI tự thêm.
+  - `tsc` và `npm run build` đạt.
+  - Xem thử các trạng thái bằng dữ liệu giả ở 1440 px và 390 px (trang xem thử tạm, đã xóa). Kết quả: nút Duyệt bị khóa khi còn `[Họ và tên]`; nút Gửi bị khóa khi chưa có quyền; "Soạn trả lời" đặt con trỏ vào ô yêu cầu.
+- **Việc tiếp theo**
+  - Người dùng chạy `sql/008` và `sql/009` trong SQL Editor.
+  - Thêm scope `https://www.googleapis.com/auth/gmail.send` ở Google Cloud (OAuth consent → Data access), rồi bấm "Cấp quyền gửi" để kết nối lại.
+  - Chưa thử gửi thật. Chưa commit.
+
+### P-20261211-02 — Hộp thư: hai thẻ, nội dung thư đúng ý, gửi kèm tệp
+
+- **Yêu cầu**
+  - Tách "Quản lý thư" và "Soạn thư" thành hai thẻ trong Hộp thư.
+  - Sửa lỗi: yêu cầu "Xin sục" bị AI chép vào tiêu đề kèm "Re:", thân thư viết chung chung và ký tên bịa "Sục vương".
+  - Thêm chức năng gửi kèm tệp.
+- **Đã làm**
+  - Thẻ: `#mail` (Quản lý thư) và `#mail/compose` (Soạn thư).
+    - `Route` của mail có thêm `view`; `routeKey` thêm `mail/<view>`.
+    - Đổi thẻ không dựng lại trang (`App.tsx`).
+    - "Soạn trả lời" chuyển sang thẻ Soạn thư và đặt con trỏ vào ô nội dung.
+    - Thẻ Soạn thư hiện số thư chờ duyệt hoặc chờ gửi.
+  - Nội dung:
+    - `prompts/mail_compose.md`: yêu cầu là nội dung cần nói, thân thư phải giữ mọi ý; tiêu đề là tóm tắt khoảng 10 chữ; thư mới không có "Re:"; chữ ký là `[Họ và tên]` và `[Mã số sinh viên]`.
+    - `compose_mail` bỏ "Re:/Fwd:" ở thư mới; `_signed_by_student` thay tên ký mà yêu cầu không nêu bằng chỗ trống.
+    - Ô nhập đổi tên thành "Nội dung muốn gửi" và có dòng hướng dẫn.
+  - Tệp đính kèm:
+    - `sql/010_mail_attachments.sql`: bảng `ns_mail_attachments` lưu tệp dạng bytea; khóa ngoại kép `(draft_id, user_id)`; xóa theo nháp hoặc tài khoản; RLS.
+    - Route `POST /mail/drafts/{id}/attachments` và `DELETE …/attachments/{file_id}`. Tối đa 5 tệp, tổng 10 MB; chặn loại tệp Gmail cấm (.exe…). Thay đổi tệp làm mất trạng thái duyệt.
+    - `draft_digest` gồm tên và SHA-256 của tệp; nháp không có tệp giữ nguyên digest cũ.
+    - Khi gửi, băm lại nội dung tệp đã lưu.
+    - Gửi qua `upload/gmail/v1/.../messages/send?uploadType=multipart` (nhận tới 35 MB).
+    - Frontend: chọn tệp khi soạn (tải lên sau khi tạo nháp) và trong thẻ nháp; tên tệp được đưa cho AI để nhắc trong thư.
+- **Kiểm tra**
+  - `pytest -q` 146 passed, gồm test thư mới không "Re:" và thay chữ ký bịa, và test tệp: chặn .exe, thêm tệp sau khi duyệt thì mất duyệt, đổi bytes thì 409, MIME có đúng tệp.
+  - `tsc` và `build` đạt.
+  - Thử thật với qwen3:4b: thư giữ đủ ý, tiêu đề tóm tắt, chữ ký để chỗ trống. Gemini đang lỗi 503 nên chưa thử được.
+  - Chưa xem giao diện hai thẻ và ô tệp trên trình duyệt.
+- **Việc tiếp theo** — Người dùng chạy `sql/010_mail_attachments.sql`. Chưa commit.
+
+### P-20261211-03 — Trang trắng ở thẻ Soạn thư; lịch sử thư bên phải, thu gọn
+
+- **Nguyên nhân trang trắng** — Máy chủ `api.main` của người dùng chạy từ 00:16, trước khi có tệp đính kèm, nên trả về thư nháp không có `attachments`. Giao diện đọc `draft.attachments.length` thì lỗi khi hiển thị và trang trắng (chỉ thẻ Soạn thư hiển thị nháp).
+- **Đã làm**
+  - `api.ts`: `withFiles` coi trường `attachments` thiếu là rỗng, cho mọi lời gọi trả về nháp.
+  - `ErrorBoundary.tsx` (mới) bọc ứng dụng trong `main.tsx`: lỗi khi hiển thị thì hiện thông báo và nút tải lại.
+  - Thẻ Soạn thư chia hai cột (`.mail-compose-layout`; xếp chồng khi ≤960 px). Trái: khung soạn. Phải: "Thư đã soạn" gồm các dòng thu gọn (trạng thái, tiêu đề, giờ; `aria-expanded`). Bấm một dòng thì thư đó mở bên dưới, mỗi lần chỉ mở một thư; thư vừa soạn tự mở.
+- **Kiểm tra** — `pytest -q` 146 passed; `tsc` và `build` đạt. Xem thử ở 1440 px và 390 px với một nháp thiếu `attachments`: không lỗi, mở và đóng đúng, không tràn khung. Trang xem thử đã xóa.
+- **Việc tiếp theo** — Người dùng khởi động lại `api.main` và chạy `sql/010`. Chưa commit.
+
+### P-20261211-04 — Công thức toán trong tệp và câu trả lời
+
+- **Lỗi tìm được (kiểm bằng tệp có công thức thật)**
+  - Word: python-docx bỏ qua công thức OMML (`m:oMath`). "Nghiệm là [công thức] với a khác 0" chỉ còn "Nghiệm là  với a khác 0"; công thức đứng riêng một dòng mất hẳn.
+  - PowerPoint: ô chữ có công thức được lưu trong `mc:AlternateContent`, mà python-pptx bỏ qua, nên mất cả ô (cả chữ thường lẫn công thức).
+  - Câu trả lời in LaTeX dưới dạng chữ thô.
+  - Mô hình viết `\sqrt` hoặc `\sum` trong JSON (thoát không hợp lệ) thì cả câu trả lời lỗi; `\frac` và `\theta` bị đọc thành ký tự điều khiển.
+- **Đã làm**
+  - `ingest/math_text.py` (mới): OMML → LaTeX cho các phần tử f, sSup/sSub/sSubSup/sPre, rad, nary, d, func, limLow/limUpp, acc, bar, groupChr, eqArr, m. Công thức trong câu thành `$…$`, công thức riêng dòng thành `$$…$$`. Chữ font toán (𝑥, 𝐴, ℎ) trong PDF đọc thành chữ thường.
+  - `document_extractor.py`: Word đọc đoạn có công thức theo đúng thứ tự; PowerPoint đọc cả hình trong `mc:Choice` và ô chữ, bảng, ghi chú có công thức.
+  - `adaptive_chunker.py`: phần `$…$` không bị coi là cột bảng hay mã.
+  - `retrieval/structured_json.py`: nhân đôi dấu `\` của LaTeX trước khi đọc JSON, dùng cho cả Gemini và Ollama.
+  - `builder.py`: bước kiểm tiếng Anh bỏ qua công thức; bước dịch giữ nguyên công thức. `citations.py`: `$1/2$` không bị coi là ngày.
+  - Prompt rag_answer, direct_answer, quiz, flashcards, mindmap: chép công thức đúng ký tự, dạng LaTeX.
+  - Frontend: `MathText.tsx` và `MathMarkdown.tsx` (KaTeX, remark-math, rehype-katex). KaTeX chỉ tải khi văn bản có công thức; bundle chính +7 KB. Áp dụng cho câu trả lời, nguồn trích, quiz, thẻ ghi nhớ và mind map.
+- **Kiểm tra**
+  - `pytest -q` 154 passed (`tests/test_math.py` có 8 test).
+  - Thử thật với qwen3:4b trên Word có công thức: cả 3 câu giữ đúng công thức. Gemini lỗi 503 nên chưa thử.
+  - Xem thử KaTeX ở 1000 px: phân số, căn, tổng, giới hạn và ma trận đúng; công thức lỗi hiện mã đỏ, trang không hỏng.
+  - `npm audit`: 4 cảnh báo mức thấp của KaTeX (chỉ khi đã bị prototype pollution và bật `trust`; ta để `trust` tắt).
+- **Việc tiếp theo** — Tệp đã tải lên trước đây cần tải lại để được đọc công thức. PDF tạo từ LaTeX vẫn mất chỉ số trên và dưới (giới hạn của pypdf). Chưa commit.
+
+### P-20261211-05 — Dựng lại công thức trong PDF tạo từ LaTeX (Beamer, pdfTeX)
+
+- **Lỗi** — Câu trả lời trên Chuong 1.pdf và Chuong 2.pdf vẫn hiện "x2 + y2", "lim (x,y)→(a,b)" tách dòng, "Σ_{i=1}^m" và "∫∫_D" dạng chữ thô. Nguyên nhân: pypdf đọc chỉ số trên và dưới như chữ thường cùng dòng.
+- **Quy tắc chuyển sang LaTeX**
+  - Word và PowerPoint: đọc phần tử công thức OMML (P-20261211-04).
+  - PDF (`ingest/pdf_math.py`, mới): đọc từng mảnh chữ kèm vị trí, cỡ và font của pypdf.
+    - Font toán của TeX (CMMI, CMSY, CMEX, MSBM, …) là công thức. CMR và CMBX chỉ tính khi đứng cạnh công thức. Font chữ Việt (VNSS) là văn bản.
+    - Mảnh nhỏ hơn 0,85 cỡ chữ chính, nằm cao hơn thì thành `^{}`, thấp hơn thì thành `_{}`.
+    - ∑ ∏ ∫ ∬ (font CMEX) nhận cận trên và cận dưới theo vị trí; ∫∫ thành `\iint`. lim, sin, ln, … thành `\lim`, `\sin`, `\ln`.
+    - MSBM thành `\mathbb{}`. Ký tự vùng riêng (ngoặc lớn U+F8F1–F8F3) bị bỏ.
+    - Mảnh ghép không khớp chữ pypdf, hoặc trang không có font toán: giữ nguyên chữ cũ.
+  - Câu trả lời của mô hình: prompt yêu cầu `$…$`. Nếu mô hình vẫn viết LaTeX trần ("lim_{…}", "Σ_{i=1}^m"), `frontend/src/looseMath.ts` tự bọc `$…$`. Không áp dụng cho dòng đã có `$`, dòng có mã, tên kiểu snake_case và chữ tiếng Việt.
+- **Kiểm tra**
+  - Cả 148 trang của hai tệp: 1050/1050 công thức KaTeX vẽ được. Kiểm bằng mắt Chuong 1 trang 29, 31, 57 và Chuong 2 trang 4, 7, 12.
+  - `pytest -q` 159 passed (thêm 5 test cho `pdf_math`). `tsc` và `npm run build` đều qua.
+  - Thử `wrapLooseMath` với 12 câu: lim, Σ, ∫∫_D, `$` có sẵn, phần trăm, snake_case, danh sách Markdown và khối mã.
+- **Giới hạn** — Phân số hiển thị (tử số trên mẫu số cùng cỡ chữ, như ∂z/∂s ở Chuong 1 trang 88) chưa dựng lại được; chúng vẫn hiện thành "∂z ∂s". Chưa thử PDF tạo bằng công cụ khác (Word xuất PDF, máy quét).
+- **Sửa thêm: chỉ số dính sát, phân số đè lên nhau**
+  - Nguyên nhân chính: CSS là của KaTeX 0.19 (lớp `katex-sizing`), còn rehype-katex sinh HTML bằng KaTeX 0.16 riêng của nó (lớp `sizing`). Vì vậy chỉ số và tử/mẫu số có cỡ bằng chữ chính và đè lên gạch phân số. Đã hạ `katex` xuống `^0.16.47` để chỉ còn một bản.
+  - Mô hình hay chép `x_{0}` thành `x0`: trong công thức, một chữ thường đứng ngay trước số 0 được đưa thành chỉ số dưới (`MathMarkdown.tsx`, `withIndexZero`). x1, x2 giữ nguyên vì có thể là chỉ số hoặc bình phương trong dữ liệu cũ.
+  - `styles.css`: công thức cỡ 1.08em; dòng có phân số có thêm khoảng trên dưới, hai bên phân số có thêm khoảng nhỏ.
+  - Đã xem bằng mắt các câu trong ảnh của người dùng (đạo hàm riêng, hàm tuyến tính hóa, đạo hàm theo hướng, hàm ẩn): hiển thị đúng. `tsc` và `npm run build` qua. `npm audit` vẫn báo cảnh báo KaTeX mức thấp (chỉ khi bật `trust`; ta để tắt).
+- **Việc tiếp theo** — Tải lại Chuong 1.pdf và Chuong 2.pdf, rồi khởi động lại `api.main`. Chưa commit.

@@ -5,6 +5,7 @@ import type { Provider, StudyEntry, StudyKind, StudyResult, StudySource } from "
 import { ButtonLabel, LoadingStatus } from "./Loading";
 import { Mindmap } from "./Mindmap";
 import { ActionDialog } from "./NoteManagement";
+import { MathText } from "./MathText";
 
 const kinds: { kind: StudyKind; label: string; hint: string; counts: number[] }[] = [
   { kind: "quiz", label: "Quiz", hint: "Câu hỏi trắc nghiệm có giải thích", counts: [3, 5, 10] },
@@ -31,17 +32,17 @@ function Quiz({ items }: { items: StudyResult["quiz"] }) {
     {items.map((item, index) => {
       const choice = picked[index];
       return <fieldset key={index} className="study-question" disabled={choice !== undefined}>
-        <legend>{index + 1}. {item.question}</legend>
+        <legend>{index + 1}. <MathText text={item.question} /></legend>
         {item.options.map((option, optionIndex) => {
           const state = choice === undefined ? "" : optionIndex === item.answer ? " correct" : optionIndex === choice ? " wrong" : "";
           return <button type="button" key={optionIndex} className={"study-option" + state}
             onClick={() => setPicked((current) => ({ ...current, [index]: optionIndex }))}>
-            <span className="study-option-key" aria-hidden="true">{"ABCD"[optionIndex]}</span>{option}
+            <span className="study-option-key" aria-hidden="true">{"ABCD"[optionIndex]}</span><MathText text={option} />
             {state && <span className="sr-only">{state === " correct" ? " (đáp án đúng)" : " (bạn đã chọn)"}</span>}
           </button>;
         })}
         {choice !== undefined && <p className="study-explain" role="status">
-          <strong>{choice === item.answer ? "Đúng. " : "Chưa đúng. "}</strong>{item.explanation}
+          <strong>{choice === item.answer ? "Đúng. " : "Chưa đúng. "}</strong><MathText text={item.explanation} />
           <span className="study-source">{where(item.source)}</span>
         </p>}
       </fieldset>;
@@ -70,12 +71,12 @@ function Cards({ items }: { items: StudyResult["cards"] }) {
       <span className="flashcard-inner">
         <span className="flashcard-face flashcard-front" aria-hidden={back}>
           <span className="flashcard-side">Mặt trước</span>
-          <span className="flashcard-text">{card.front}</span>
+          <span className="flashcard-text"><MathText text={card.front} /></span>
           <span className="doc-meta">Bấm để lật thẻ</span>
         </span>
         <span className="flashcard-face flashcard-back" aria-hidden={!back}>
           <span className="flashcard-side">Mặt sau</span>
-          <span className="flashcard-text">{card.back}</span>
+          <span className="flashcard-text"><MathText text={card.back} /></span>
           <span className="study-source">{where(card.source)}</span>
         </span>
       </span>

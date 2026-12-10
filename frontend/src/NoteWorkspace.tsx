@@ -5,6 +5,7 @@ import type { Answer, Note, NoteExchange, NoteUpload, Provider } from "./api";
 import { AnswerContent } from "./AnswerContent";
 import { ActionDialog, Brand } from "./NoteManagement";
 import { StudyIcon } from "./StudyIcon";
+import { AppNav, noteHref } from "./AppNav";
 import { StudyPanel } from "./StudyPanel";
 import { ButtonLabel, LoadingStatus, Spinner } from "./Loading";
 
@@ -33,7 +34,7 @@ function exchangeMessages(exchange: NoteExchange): Message[] {
 
 const excludedKey = (noteId: string) => "notestudy:unticked:" + noteId;
 
-export function NoteWorkspace({ noteId }: { noteId: string }) {
+export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" | "study" }) {
   const [note, setNote] = useState<Note | null>(null);
   const [loadError, setLoadError] = useState("");
   const [retryKey, setRetryKey] = useState(0);
@@ -54,7 +55,6 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
   const [busy, setBusy] = useState(false);
   const [showClear, setShowClear] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const [view, setView] = useState<"chat" | "study">("chat");
   const fileInput = useRef<HTMLInputElement>(null);
   const questionInput = useRef<HTMLTextAreaElement>(null);
   const chatHistory = useRef<HTMLDivElement>(null);
@@ -214,7 +214,8 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
   return (
     <>
       <header className="app-header">
-        <div className="workspace-navigation"><Brand /><a href="#" className="back-to-notes">Tất cả NoteStudy</a></div>
+        <div className="workspace-navigation"><Brand /></div>
+        <AppNav route={{ page: "note", noteId, view }} />
         {note && <button ref={libraryToggle} type="button" className="btn btn-secondary sidebar-toggle"
           aria-controls="documentPanel" aria-expanded={libraryOpen} onClick={() => setLibraryOpen(!libraryOpen)}>
           {libraryOpen ? "Quay lại hỏi đáp" : "Thư viện"}
@@ -303,12 +304,12 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
             <div className="sheet-header">
               <div className="reading-column sheet-heading">
                 <h1>{note.name}</h1>
-                <div className="view-tabs" role="tablist" aria-label="Chế độ">
-                  <button type="button" role="tab" aria-selected={view === "chat"} className={view === "chat" ? "active" : ""}
-                    onClick={() => setView("chat")}>Hỏi đáp</button>
-                  <button type="button" role="tab" aria-selected={view === "study"} className={view === "study" ? "active" : ""}
-                    onClick={() => setView("study")}>Ôn tập</button>
-                </div>
+                <nav className="view-tabs" aria-label="Chế độ">
+                  <a href={noteHref(noteId)} aria-current={view === "chat" ? "page" : undefined}
+                    className={view === "chat" ? "active" : ""}>Hỏi đáp</a>
+                  <a href={noteHref(noteId, "study")} aria-current={view === "study" ? "page" : undefined}
+                    className={view === "study" ? "active" : ""}>Ôn tập</a>
+                </nav>
                 <div className="answer-actions">
                   <p className="scope" aria-live="polite">{scope}</p>
                   {view === "chat" && <button type="button" className="btn btn-quiet" disabled={!messages.length || busy}
@@ -326,9 +327,9 @@ export function NoteWorkspace({ noteId }: { noteId: string }) {
                   </div>
                   <h2>Bạn muốn tìm hiểu gì?</h2>
                   {uploadLoading ? <LoadingStatus label="Đang kiểm tra tài liệu" />
-                    : <p>{documents.length ? "Đặt câu hỏi và xem đoạn trích từ tài liệu."
-                      : processing ? "Bạn có thể hỏi về tài liệu sau khi tệp lập chỉ mục xong."
-                      : "Thêm PDF, DOCX hoặc PPTX để hỏi về nội dung tài liệu."}</p>}
+                    : <p>{documents.length ? "Đặt câu hỏi, câu trả lời sẽ kèm đoạn trích từ tài liệu."
+                      : processing ? "Tệp đang được xử lý. Xong là bạn hỏi được ngay."
+                      : "Thêm một tệp PDF, DOCX hoặc PPTX để bắt đầu hỏi."}</p>}
                   {documents.length > 0 && <ul className="starter-list">
                     {suggestions.map(({ icon, label, prompt }) => <li key={icon}>
                       <button type="button" className="starter" onClick={() => {

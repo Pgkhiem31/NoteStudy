@@ -134,11 +134,22 @@ export interface Mail {
   id: number; gmail_id: string; sender: string; subject: string; sent_at: string; attachments: string[];
   category: MailCategory; course: string; summary: string; tasks: MailTask[];
 }
-export interface MailAccount { email: string; senders: string[]; synced_at: string | null }
-export interface Mailbox { client_id: string | null; scope: string; account: MailAccount | null; mails: Mail[] }
+export interface MailAccount { email: string; senders: string[]; synced_at: string | null; can_send: boolean }
+export type DraftStatus = "draft" | "approved" | "sending" | "sent" | "failed" | "unknown";
+export interface MailAttachment { id: number; name: string; size: number; sha256: string }
+export interface MailDraft {
+  id: number; reply_to: number | null; recipients: string[]; subject: string; body: string; instruction: string;
+  warnings: string[]; status: DraftStatus; digest: string | null; error: string | null; gmail_id: string | null;
+  sent_at: string | null; updated_at: string; attachments: MailAttachment[];
+}
+export interface Mailbox { client_id: string | null; scope: string; account: MailAccount | null; mails: Mail[]; drafts: MailDraft[] }
 export interface MailAnswer { answer: string; sources: Pick<Mail, "id" | "gmail_id" | "sender" | "subject" | "sent_at">[] }
 
-export const getMailbox = (signal?: AbortSignal) => request<Mailbox>("/mail", { signal });
+// A server older than the page may leave out newer fields; the page reads them as empty instead of failing.
+const withFiles = (draft: MailDraft): MailDraft => ({ ...draft, attachments: draft.attachments ?? [] });
+const draftRequest = (path: string, init?: RequestInit) => request<MailDraft>(path, init).then(withFiles);
+export const getMailbox = (signal?: AbortSignal) => request<Mailbox>("/mail", { signal })
+  .then((box) => ({ ...box, drafts: (box.drafts ?? []).map(withFiles) }));
 export const connectMail = (code: string, redirectUri: string) =>
   request<MailAccount>("/mail/connect", json("POST", { code, redirect_uri: redirectUri }));
 export const setMailSenders = (senders: string[]) => request<MailAccount>("/mail/senders", json("PUT", { senders }));
@@ -146,5 +157,20 @@ export const disconnectMail = () => request<void>("/mail", { method: "DELETE" })
 export const syncMail = (chatProvider: Provider) =>
   request<{ added: number; more: boolean }>("/mail/sync", json("POST", { chat_provider: chatProvider }));
 export const setMailTasks = (id: number, tasks: MailTask[]) => request<Mail>("/mail/messages/" + id, json("PATCH", { tasks }));
+const draftPath = (id: number) => "/mail/drafts/" + id;
+/** attachments: names of the files the student will attach, so the AI can mention them. */
+export const createMailDraft = (instruction: string, replyTo: number | null, recipients: string[], attachments: string[], chatProvider: Provider) =>
+  draftRequest("/mail/drafts", json("POST", { instruction, reply_to: replyTo, recipients, attachments, chat_provider: chatProvider }));
+export const editMailDraft = (id: number, edit: Pick<MailDraft, "recipients" | "subject" | "body">) =>
+  draftRequest(draftPath(id), json("PATCH", edit));
+export const approveMailDraft = (id: number) => draftRequest(draftPath(id) + "/approve", json("POST", { confirm: true }));
+export const sendMailDraft = (id: number, digest: string) => draftRequest(draftPath(id) + "/send", json("POST", { digest }));
+export function attachMailFile(id: number, file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  return draftRequest(draftPath(id) + "/attachments", { method: "POST", body });
+}
+export const detachMailFile = (id: number, fileId: number) => draftRequest(draftPath(id) + "/attachments/" + fileId, { method: "DELETE" });
+export const deleteMailDraft = (id: number) => request<void>(draftPath(id), { method: "DELETE" });
 export const askMail = (question: string, chatProvider: Provider) =>
   request<MailAnswer>("/mail/ask", json("POST", { question, chat_provider: chatProvider }));

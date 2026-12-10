@@ -3,7 +3,7 @@ import { StudyIcon } from "../StudyIcon";
 export const MAIL_STATE = "notestudy:mail-state";
 export const MAIL_RETURN = "notestudy:mail-return";
 
-function startConnect(clientId: string, scope: string) {
+export function startConnect(clientId: string, scope: string) {
   const state = crypto.randomUUID();
   sessionStorage.setItem(MAIL_STATE, state);
   const params = new URLSearchParams({
@@ -14,9 +14,9 @@ function startConnect(clientId: string, scope: string) {
 }
 
 const steps = [
-  { icon: "mail", title: "Chọn Gmail", body: "Gmail cá nhân hoặc của trường, tài khoản nào bạn nhận thông báo học tập." },
-  { icon: "filter", title: "Chọn người gửi", body: "Chỉ thư từ LMS, giáo viên và trường được đọc. Bạn sửa danh sách bất cứ lúc nào." },
-  { icon: "calendar", title: "Nhận hạn nộp", body: "AI tóm tắt từng thư, gom hạn nộp, lịch thi và trả lời câu hỏi của bạn." },
+  { icon: "mail", title: "Chọn Gmail", body: "Gmail cá nhân hay Gmail của trường đều được, miễn là nơi bạn nhận thông báo học tập." },
+  { icon: "filter", title: "Chọn người gửi", body: "NoteStudy chỉ đọc thư từ LMS, giáo viên và trường. Danh sách này bạn sửa lúc nào cũng được." },
+  { icon: "calendar", title: "Nhận hạn nộp", body: "AI tóm tắt từng thư, gom hạn nộp và lịch thi, rồi trả lời khi bạn hỏi về thư." },
 ] as const;
 
 /** First visit: what the mailbox does, what it may read, and the button to choose a Gmail. */
@@ -29,7 +29,7 @@ export function MailConnect({ clientId, scope }: { clientId: string | null; scop
       {clientId
         ? <button type="button" className="btn btn-lg" onClick={() => startConnect(clientId, scope)}><StudyIcon name="mail" />Kết nối Gmail</button>
         : <p className="status-bar error" role="alert">Máy chủ chưa cấu hình kết nối Google. Quản trị viên cần đặt GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET.</p>}
-      <p className="mail-privacy"><StudyIcon name="shield" />Chỉ xin quyền đọc. Không gửi, không xóa thư. Ngắt kết nối là xóa sạch dữ liệu.</p>
+      <p className="mail-privacy"><StudyIcon name="shield" />NoteStudy chỉ đọc thư học tập và không xóa thư nào. Thư chỉ được gửi khi bạn đã duyệt bản nháp, không bao giờ tự gửi. Ngắt kết nối là toàn bộ dữ liệu đã lưu bị xóa.</p>
     </div>
     <ol className="mail-steps">
       {steps.map((step, index) => <li key={step.title}>

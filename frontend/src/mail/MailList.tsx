@@ -7,7 +7,7 @@ import type { ToggleTask } from "./MailDeadlines";
 const filters = ["all", "lms", "teacher", "school", "other"] as const;
 
 /** The read emails with their summary and tasks; "Học tập" hides the ones the AI put under "Khác". */
-export function MailList({ mails, email, onToggle }: { mails: Mail[]; email: string; onToggle: ToggleTask }) {
+export function MailList({ mails, email, onToggle, onReply }: { mails: Mail[]; email: string; onToggle: ToggleTask; onReply: (mail: Mail) => void }) {
   const [filter, setFilter] = useState<MailCategory | "all">("all");
   const count = (key: (typeof filters)[number]) => mails.filter((mail) => key === "all" ? mail.category !== "other" : mail.category === key).length;
   const shown = mails.filter((mail) => filter === "all" ? mail.category !== "other" : mail.category === filter);
@@ -38,6 +38,7 @@ export function MailList({ mails, email, onToggle }: { mails: Mail[]; email: str
                 <span>{task.title}{task.due && <span className="doc-meta"> · {taskKinds[task.kind]} {dueText(task.due)}</span>}</span>
               </label></li>)}</ul>}
             {mail.attachments.length > 0 && <p className="mail-files">{mail.attachments.map((name) => <span key={name}>{name}</span>)}</p>}
+            <button type="button" className="btn btn-quiet mail-reply" onClick={() => onReply(mail)}><StudyIcon name="send" />Soạn trả lời</button>
           </div>
         </li>)}</ul>}
   </section>;

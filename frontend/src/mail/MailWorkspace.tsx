@@ -1,13 +1,16 @@
+import { AppNav, mailHref } from "../AppNav";
+import type { MailView } from "../AppNav";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, connectMail, disconnectMail, getMailbox, setMailSenders, setMailTasks, syncMail } from "../api";
-import type { Mail, Mailbox, Provider } from "../api";
+import type { Mail, MailDraft, Mailbox, Provider } from "../api";
 import { ButtonLabel, LoadingStatus } from "../Loading";
 import { ActionDialog, Brand } from "../NoteManagement";
 import { StudyIcon } from "../StudyIcon";
 import { errorText, timeFormat } from "./format";
 import { MailAssistant } from "./MailAssistant";
-import { MAIL_RETURN, MailConnect } from "./MailConnect";
+import { MAIL_RETURN, MailConnect, startConnect } from "./MailConnect";
+import { COMPOSE_FIELD, MailDrafts } from "./MailDrafts";
 import { MailDeadlines } from "./MailDeadlines";
 import { MailList } from "./MailList";
 import "./mail.css";
@@ -15,7 +18,7 @@ import "./mail.css";
 export { MAIL_RETURN, MAIL_STATE } from "./MailConnect";
 
 /** The study mailbox page: loads the mailbox, finishes a Google sign-in, and lays out its parts. */
-export function MailWorkspace() {
+export function MailWorkspace({ view }: { view: MailView }) {
   const [box, setBox] = useState<Mailbox | null>(null);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -24,6 +27,7 @@ export function MailWorkspace() {
   const [senders, setSenders] = useState("");
   const [leaving, setLeaving] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const [replyTo, setReplyTo] = useState<Mail | null>(null);
 
   useEffect(() => {
     const request = new AbortController();
@@ -82,8 +86,26 @@ export function MailWorkspace() {
     }
   }
 
+  function putDraft(id: number, next: MailDraft | null) {
+    setBox((current) => current && { ...current, drafts: next === null
+      ? current.drafts.filter((draft) => draft.id !== id)
+      : current.drafts.some((draft) => draft.id === id)
+        ? current.drafts.map((draft) => draft.id === id ? next : draft) : [next, ...current.drafts] });
+  }
+
+  function reply(mail: Mail) {
+    setReplyTo(mail);
+    window.location.hash = mailHref("compose");
+  }
+
+  // Opening "Soạn thư" for a reply puts the cursor where the student says what to write.
+  useEffect(() => {
+    if (view === "compose" && replyTo) document.getElementById(COMPOSE_FIELD)?.focus();
+  }, [view, replyTo]);
+
   const header = <header className="app-header">
-    <div className="workspace-navigation"><Brand /><a href="#" className="back-to-notes">Tất cả NoteStudy</a></div>
+    <div className="workspace-navigation"><Brand /></div>
+    <AppNav route={{ page: "mail", view }} />
   </header>;
   if (!box) {
     return <>{header}<main className="mail-page">
@@ -93,6 +115,7 @@ export function MailWorkspace() {
     </main></>;
   }
   const account = box.account;
+  const waiting = box.drafts.filter((draft) => draft.status === "draft" || draft.status === "approved").length;
   return <>{header}<main className="mail-page">
     {error && <p className="mail-alert" role="alert">{error}</p>}
     {!account ? <MailConnect clientId={box.client_id} scope={box.scope} /> : <>
@@ -113,7 +136,13 @@ export function MailWorkspace() {
           </button>
         </div>
       </section>
-      <div className="mail-grid">
+      <nav className="view-tabs mail-tabs" aria-label="Chức năng hộp thư">
+        {([["inbox", "Quản lý thư"], ["compose", "Soạn thư"]] as const).map(([key, label]) =>
+          <a key={key} href={mailHref(key)} aria-current={view === key ? "page" : undefined} className={view === key ? "active" : ""}>
+            {label}{key === "compose" && waiting > 0 && <span className="mail-tabs__count" aria-label={`${waiting} thư chờ duyệt hoặc gửi`}>{waiting}</span>}
+          </a>)}
+      </nav>
+      {view === "inbox" ? <div className="mail-grid">
         <aside className="mail-side">
           <MailDeadlines mails={box.mails} onToggle={(mail, index) => void toggleTask(mail, index)} />
           <details className="mail-card mail-settings">
@@ -128,15 +157,18 @@ export function MailWorkspace() {
         </aside>
         <div className="mail-main">
           <MailAssistant email={account.email} provider={provider} />
-          <MailList mails={box.mails} email={account.email} onToggle={(mail, index) => void toggleTask(mail, index)} />
+          <MailList mails={box.mails} email={account.email} onToggle={(mail, index) => void toggleTask(mail, index)} onReply={reply} />
         </div>
-      </div>
+      </div> : <MailDrafts drafts={box.drafts} mails={box.mails} email={account.email} provider={provider} canSend={account.can_send}
+        replyTo={replyTo} onClearReply={() => setReplyTo(null)} onChange={putDraft}
+        onGrant={box.client_id ? () => startConnect(box.client_id!, box.scope) : null}
+        onSent={() => void getMailbox().then((loaded) => setBox((current) => current && { ...current, account: loaded.account })).catch(() => {})} />}
     </>}
     {leaving && <ActionDialog title="Ngắt kết nối Gmail?" danger submitLabel="Ngắt kết nối"
-      description="NoteStudy sẽ thu hồi quyền đọc Gmail và xóa mọi thư, tóm tắt và hạn nộp đã lưu."
+      description="NoteStudy sẽ thu hồi quyền truy cập Gmail và xóa mọi thư, tóm tắt, hạn nộp và thư nháp đã lưu."
       onClose={() => setLeaving(false)} onSubmit={async () => {
         await disconnectMail();
-        setBox((current) => current && { ...current, account: null, mails: [] });
+        setBox((current) => current && { ...current, account: null, mails: [], drafts: [] });
       }} />}
   </main></>;
 }
