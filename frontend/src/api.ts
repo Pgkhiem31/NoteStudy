@@ -144,6 +144,7 @@ export interface MailDraft {
 }
 export interface Mailbox { client_id: string | null; scope: string; account: MailAccount | null; mails: Mail[]; drafts: MailDraft[] }
 export interface MailAnswer { answer: string; sources: Pick<Mail, "id" | "gmail_id" | "sender" | "subject" | "sent_at">[] }
+export interface MailChatTurn { role: "user" | "assistant"; content: string }
 
 // A server older than the page may leave out newer fields; the page reads them as empty instead of failing.
 const withFiles = (draft: MailDraft): MailDraft => ({ ...draft, attachments: draft.attachments ?? [] });
@@ -175,5 +176,5 @@ export function attachMailFile(id: number, file: File) {
 }
 export const detachMailFile = (id: number, fileId: number) => draftRequest(draftPath(id) + "/attachments/" + fileId, { method: "DELETE" });
 export const deleteMailDraft = (id: number) => request<void>(draftPath(id), { method: "DELETE" });
-export const askMail = (question: string, chatProvider: Provider) =>
-  request<MailAnswer>("/mail/ask", json("POST", { question, chat_provider: chatProvider }));
+export const askMail = (question: string, chatProvider: Provider, history: MailChatTurn[] = []) =>
+  request<MailAnswer>("/mail/ask", json("POST", { question, chat_provider: chatProvider, history }));
