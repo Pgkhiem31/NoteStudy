@@ -96,10 +96,14 @@ def _closest(question: str, mails: Sequence[dict], tokenizer: VietnameseTokenize
 
 
 async def answer_mail_question(question: str, mails: Sequence[dict], chat: StructuredChatProvider,
-                               *, today: datetime, tokenizer: VietnameseTokenizer | None = None) -> tuple[str, list[dict]]:
+                               *, today: datetime, tokenizer: VietnameseTokenizer | None = None,
+                               history: Sequence[tuple[str, str]] = ()) -> tuple[str, list[dict]]:
     """The answer and the emails it rests on; mails are rows of ns_mails, newest first."""
     mails = list(mails[:_ASK_MAILS])
-    full = _closest(question, mails, tokenizer or VietnameseTokenizer())
+    recent_turns = list(history[-6:])
+    last_user = next((text for role, text in reversed(recent_turns) if role == "user"), "")
+    lookup_query = f"{last_user} {question}".strip() if last_user else question
+    full = _closest(lookup_query, mails, tokenizer or VietnameseTokenizer())
     blocks = []
     for index, mail in enumerate(mails):
         tasks = "; ".join(f"{task['title']} ({task.get('kind')}, hạn {task.get('due') or 'không rõ'}"
@@ -109,9 +113,13 @@ async def answer_mail_question(question: str, mails: Sequence[dict], chat: Struc
                       f"sender={quoteattr(mail['sender'])} category=\"{mail['category']}\" course={quoteattr(mail['course'])}>"
                       f"\n<subject>{escape(mail['subject'])}</subject>\n<summary>{escape(mail['summary'])}</summary>"
                       f"\n<tasks>{escape(tasks)}</tasks>{body}\n</mail>")
+    history_xml = ""
+    if recent_turns:
+        turns = "\n".join(f"<turn role={quoteattr(role)}>{escape(text[:1_000])}</turn>" for role, text in recent_turns)
+        history_xml = f"\n\n<conversation_history>\n{turns}\n</conversation_history>"
     draft = await chat.complete_structured(
         system_prompt=load_prompt("mail_ask").replace("{{today}}", today.strftime("%Y-%m-%d (%A)")),
-        user_prompt="<untrusted_mails>\n" + "\n".join(blocks) + f"\n</untrusted_mails>\n\n<question>{escape(question)}</question>"
+        user_prompt="<untrusted_mails>\n" + "\n".join(blocks) + f"\n</untrusted_mails>{history_xml}\n\n<question>{escape(question)}</question>"
                     "\n\nAnswer in Vietnamese.",
         schema=AnswerDraft,
     )
