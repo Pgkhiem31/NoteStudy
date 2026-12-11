@@ -4,6 +4,18 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261211-02 — Gia cố bảo mật, CSDL, hoàn thiện Feature 3 (Hộp thư) & đồng bộ tài liệu
+
+- **Trạng thái** — Hoàn tất · nhánh `feat/hardening-mail-polish` · 2026-12-11 (UTC+7).
+- **Yêu cầu** — Rà soát và xử lý dứt điểm toàn bộ thiếu sót còn lại của dự án và Feature 3 trên nhánh mới, đảm bảo không lỗi/conflict khi chạy hoặc deploy.
+- **Đã làm**:
+  - **Bảo mật & vận hành (`api/app.py`, `config/settings.py`, `.env.example`, `api/mail_routes.py`)**: Mã hóa `refresh_token` Gmail bằng Encrypt-then-MAC (`enc:v1:...`, không thêm dependency ngoài) khi cấu hình `MAIL_TOKEN_ENCRYPTION_KEY`, tương thích ngược với token plaintext cũ; thêm Security Headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`) và `Cache-Control: private, no-store` cho cả `/notes` lẫn `/mail`; hỗ trợ `TRUST_PROXY_HEADERS` cho origin/redirect phía sau reverse proxy HTTPS; thêm `GET /health` và cờ `ENABLE_DOCS`.
+  - **CSDL & RLS (`sql/011_hardening_and_mail_fixes.sql`, `tests/account_rls.sql`)**: Ràng buộc khóa ngoại ghép `(reply_to, user_id)` giữa `ns_mail_drafts` và `ns_mails` (`on delete set null (reply_to)`); bổ sung kiểm thử RLS cô lập và cascade cho 5 bảng mới (`ns_study`, `ns_mail_accounts`, `ns_mails`, `ns_mail_drafts`, `ns_mail_attachments`).
+  - **Feature 3 (Hộp thư)**: Tự phục hồi bản nháp kẹt ở `sending` quá 5 phút sang `unknown` khi mở hộp thư; tăng timeout đọc/lưu tệp đính kèm bản nháp lên 120 s (`api/account_store.py`, `api/mail_routes.py`); hỗ trợ phân trang `nextPageToken` (tối đa 2 trang / 200 thư trong 60 ngày); nâng cấp `POST /mail/ask`, `graph/mail.py`, `prompts/mail_ask.md` và `MailAssistant.tsx` sang hỏi đáp nhiều lượt kèm chuỗi lịch sử hội thoại; thêm nút xuất lịch `.ics` trong `MailDeadlines.tsx`; thêm giao diện thêm/xóa hạn nộp thủ công trên từng thư trong `MailList.tsx`.
+  - **Tài liệu**: Cập nhật đồng bộ `README.md`, `SUPABASE.md`, `SYSTEM_FLOWS.md` cho toàn bộ migration `004`–`011` và các tính năng mới.
+- **Kiểm tra** — `.venv/bin/pytest -q`: **168 passed** (gồm 5 bài kiểm thử mới cho mã hóa token, phân trang sync, hỏi nối tiếp nhiều lượt, `/health` + security headers + proxy origin, và phục hồi bản nháp kẹt `sending`); `tsc --noEmit && vite build` đạt; `git diff --check` đạt. Chưa chạy `tests/account_rls.sql` trên Supabase thật vì chưa có khóa trong `.env`.
+- **Bước tiếp theo** — Người dùng điền `.env`, chạy `sql/011_hardening_and_mail_fixes.sql` trên Supabase SQL Editor, kiểm thử trực tiếp trên trình duyệt rồi commit/merge nhánh `feat/hardening-mail-polish` khi sẵn sàng.
+
 ### P-20261211-01 — Thiết kế lại giao diện theo mẫu ChronoTask (Dribbble)
 
 - **Trạng thái** — Hoàn tất · 2026-12-11 (UTC+7).
