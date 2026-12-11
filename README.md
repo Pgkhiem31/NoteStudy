@@ -53,6 +53,9 @@ Copy-Item .env.example .env
 | `BM25_K1`, `BM25_B` | Không | Tham số BM25 |
 | `EMBEDDING_BATCH_SIZE`, `HTTP_TIMEOUT_SECONDS`, `MAX_RETRIES` | Không | Số đoạn mỗi lô embedding, thời gian chờ và số lần thử lại |
 | `MAX_UPLOAD_BYTES`, `MAX_HISTORY_TURNS`, `LOG_LEVEL` | Không | Giới hạn kích thước tệp, số tin nhắn lịch sử được xử lý và cấp log |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Không | OAuth Web Client cho **Hộp thư học tập (Gmail)**; để trống thì ẩn tính năng kết nối Gmail |
+| `MAIL_TOKEN_ENCRYPTION_KEY` | Khuyến nghị | Khóa bí mật mã hóa `refresh_token` Gmail tại tầng ứng dụng trước khi lưu vào Supabase |
+| `TRUST_PROXY_HEADERS`, `ENABLE_DOCS` | Không | Bật `TRUST_PROXY_HEADERS=true` khi chạy sau reverse proxy HTTPS; đặt `ENABLE_DOCS=false` để ẩn `/docs` |
 
 Chỉ mục SQL dùng vector 1536 chiều. Một PDF tải lại trong cùng mô hình embedding giữ bản ghi đầu tiên. Sau khi đổi mô hình embedding, tải lại PDF để tạo chỉ mục cho mô hình mới. Cả tìm kiếm vector, BM25 và danh sách tài liệu chỉ dùng chỉ mục của mô hình đang cấu hình.
 
@@ -62,7 +65,9 @@ Có thể truyền triển khai khác của `RankFusionStrategy`, `KeywordRetrie
 
 ## 3. Khởi tạo Cơ sở dữ liệu Supabase
 
-Chạy [004_account_notestudy.sql](sql/004_account_notestudy.sql) trong SQL Editor của Supabase theo [SUPABASE.md](SUPABASE.md). Script tạo bảng, RLS theo tài khoản, bucket Storage riêng tư và các hàm tìm kiếm.
+Chạy lần lượt các script SQL trong thư mục `sql/` từ `004` đến `011` trong SQL Editor của Supabase theo [SUPABASE.md](SUPABASE.md):
+- `004_account_notestudy.sql` → `006_batched_index.sql` → `005_study_history.sql` → `008_delete_account_cascade.sql` (tài khoản, Note, chỉ mục theo lô, ôn tập).
+- `007_study_mail.sql` → `009_mail_send.sql` → `010_mail_attachments.sql` → `011_hardening_and_mail_fixes.sql` (Hộp thư học tập, soạn/duyệt/gửi thư, đính kèm tệp và ràng buộc khóa ngoại ghép).
 
 ---
 
@@ -88,6 +93,8 @@ Bộ kiểm thử bao gồm:
 - `tests/test_e2e.py`: Lập chỉ mục PDF tiếng Việt có trang trống, chống trùng, hỏi nối tiếp bằng Gemini và Ollama với bộ lọc và đối chiếu trang trong trích dẫn.
 - `tests/test_account_routes.py`: Xác thực phiên Supabase, cô lập dữ liệu giữa tài khoản, tải tệp, lập chỉ mục nền, hỏi đáp, xóa tệp và Note.
 - `tests/test_notes.py`: Giới hạn câu hỏi theo tệp được nhắc tên hoặc được chọn, cả khi tra cứu và khi tổng hợp.
+- `tests/test_study.py`: Tạo quiz, flashcard, mindmap từ tài liệu chọn và lưu lịch sử ôn tập.
+- `tests/test_mail.py` & `tests/test_mail_send.py`: Đọc/phân tích Gmail, mã hóa `refresh_token`, phân trang đồng bộ, hỏi đáp hộp thư nhiều lượt, soạn–duyệt–đính kèm–gửi thư với SHA-256 digest, phục hồi trạng thái `sending`, và security headers / `/health`.
 
 ### Đánh giá chất lượng hỏi đáp (cần mô hình thật)
 
