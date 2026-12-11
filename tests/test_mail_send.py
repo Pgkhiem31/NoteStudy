@@ -29,6 +29,8 @@ def _matches(row: dict, key: str, condition: str) -> bool:
         return str(field) in value.strip("()").split(",")
     if operator == "gte":
         return field is not None and str(field) >= value
+    if operator == "lt":
+        return field is not None and str(field) < value
     raise AssertionError(condition)
 
 
@@ -291,3 +293,21 @@ async def test_an_attachment_is_approved_and_sent_with_the_draft(send_settings):
     files = list(sent[0]["message"].iter_attachments())
     assert [(file.get_filename(), file.get_content_type(), file.get_content()) for file in files] == [
         ("bao_cao.pdf", "application/pdf", report)]
+
+
+async def test_stale_sending_draft_recovers_to_unknown_when_mailbox_loads(send_settings):
+    rest = FakeRest()
+    rest.drafts.append({
+        "id": 9, "reply_to": None, "recipients": ["lan@hcmus.edu.vn"], "subject": "Thư bị treo",
+        "body": "Nội dung", "instruction": "Viết thư", "warnings": [], "status": "sending",
+        "digest": "a" * 64, "error": "", "gmail_id": None, "sent_at": None,
+        "updated_at": "2020-01-01T00:00:00+00:00",
+    })
+    service, client = await _app(send_settings, rest, _gmail([]), Chat(ComposedMail(subject="", body="")))
+    async with service, client:
+        box = (await client.get("/mail")).json()
+        assert box["drafts"][0]["status"] == "unknown"
+        assert "gián đoạn" in box["drafts"][0]["error"]
+        # Once recovered to unknown, the student can clean it up instead of being permanently locked.
+        deleted = await client.delete("/mail/drafts/9")
+        assert deleted.status_code == 204
