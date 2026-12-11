@@ -246,10 +246,10 @@ Nguồn: [study.py](graph/study.py), [StudyPanel.tsx](frontend/src/StudyPanel.ts
 
 ## 10. Kết nối Gmail
 
-**Điều kiện:** đã đăng nhập NoteStudy; backend có Google Client ID/Secret và schema hộp thư.
+**Điều kiện:** đã đăng nhập NoteStudy; backend có Google Client ID/Secret và schema hộp thư.``
 
-1. Mở `#mail` → `GET /mail` trả cấu hình kết nối, tài khoản Gmail nếu có và tối đa 200 thư đã lưu mới nhất. API không trả refresh token trong phản hồi này.
-2. Bấm kết nối → tạo OAuth `state` ngẫu nhiên, lưu trong `sessionStorage`, chuyển tới Google với scope `gmail.readonly`, `access_type=offline`, `prompt=consent select_account`, redirect là origin của ứng dụng.
+1. Mở `#mail` → `GET /mail` phục hồi các bản nháp bị treo ở trạng thái `sending` quá 5 phút sang `unknown`, rồi trả cấu hình kết nối, tài khoản Gmail nếu có, tối đa 200 thư đã lưu mới nhất và tối đa 50 bản nháp (kèm metadata tệp đính kèm). API không trả refresh token trong phản hồi này.
+2. Bấm kết nối → tạo OAuth `state` ngẫu nhiên, lưu trong `sessionStorage`, chuyển tới Google với scope `gmail.readonly` và `gmail.send` (quyền gửi là tùy chọn), `access_type=offline`, `prompt=consent select_account`, redirect là origin của ứng dụng.
 3. Người dùng chọn Gmail và cấp quyền. Google quay lại với `code` và `state`.
 4. Trước khi khởi tạo Supabase client, `main.tsx` kiểm tra state khớp, giữ code tạm, xóa state và dọn URL về `#mail`. Bước này tránh Supabase xử lý nhầm code Gmail như code đăng nhập của mình.
 5. `MailWorkspace` lấy và xóa code tạm, gọi `POST /mail/connect` với code và `redirect_uri`.
@@ -259,15 +259,15 @@ Nguồn: [study.py](graph/study.py), [StudyPanel.tsx](frontend/src/StudyPanel.ts
 
 Bộ lọc mặc định: `edu`, `edu.vn`, `classroom.google.com`, `instructure.com`. Người dùng cập nhật qua `PUT /mail/senders`, tối đa 20 mục địa chỉ/tên miền được chuẩn hóa và kiểm tra định dạng.
 
-Refresh token lưu dạng text trong bảng có RLS, chưa được mã hóa thêm ở tầng ứng dụng. RLS cho chủ tài khoản quyền đọc hàng này; việc API `/mail` không trả token không đồng nghĩa cột token bị chặn ở cấp PostgREST đối với chính chủ tài khoản.
+Refresh token được mã hóa bằng Encrypt-then-MAC (`enc:v1:...`) ở tầng ứng dụng khi đặt `MAIL_TOKEN_ENCRYPTION_KEY` trong `.env` (tương thích ngược với token cũ chưa mã hóa).
 
-Nguồn: [MailConnect.tsx](frontend/src/mail/MailConnect.tsx), [main.tsx](frontend/src/main.tsx), [mail_routes.py](api/mail_routes.py), [007_study_mail.sql](sql/007_study_mail.sql).
+Nguồn: [MailConnect.tsx](frontend/src/mail/MailConnect.tsx), [main.tsx](frontend/src/main.tsx), [mail_routes.py](api/mail_routes.py), [007_study_mail.sql](sql/007_study_mail.sql), [009_mail_send.sql](sql/009_mail_send.sql), [010_mail_attachments.sql](sql/010_mail_attachments.sql), [011_hardening_and_mail_fixes.sql](sql/011_hardening_and_mail_fixes.sql).
 
 ## 11. Đồng bộ thư và trích xuất việc học tập
 
 1. Bấm Đồng bộ → UI gọi `POST /mail/sync` với provider đã chọn.
 2. Backend lấy refresh token, đổi lấy access token Google mới.
-3. Gọi Gmail list với truy vấn `newer_than:60d from:(... OR ...)`, `maxResults=100`.
+3. Gọi Gmail list với truy vấn `newer_than:60d from:(... OR ...)`, `maxResults=100`, tự động đi qua `nextPageToken` tối đa 2 trang (200 thư mới nhất khớp bộ lọc).
 4. Đối chiếu `gmail_id` với `ns_mails`, chọn tối đa **10 thư chưa lưu** cho một request.
 5. Lấy từng thư với `format=full`; duyệt MIME, ưu tiên `text/plain`, nếu không có thì chuyển HTML thành text. Đọc người gửi, tiêu đề, ngày gửi và tên tệp đính kèm.
 6. Chuẩn hóa nội dung, giữ tối đa 8.000 ký tự body để lưu và tối đa 20 tên đính kèm. Không tải nội dung đính kèm.
@@ -277,7 +277,7 @@ Nguồn: [MailConnect.tsx](frontend/src/mail/MailConnect.tsx), [main.tsx](fronte
 10. Lưu thư bằng thao tác bỏ qua bản ghi trùng, cập nhật `synced_at`, trả `{ added, more }`.
 11. UI gọi tiếp khi `more=true`, sau đó gọi `GET /mail` để cập nhật danh sách và hạn nộp.
 
-**Giới hạn hiện tại:** backend chưa dùng `nextPageToken`, nên vòng lặp chỉ xử lý các thư chưa lưu trong trang tối đa 100 kết quả Gmail trả về. `more=false` không chứng minh toàn bộ thư khớp trong 60 ngày đã được đọc. Đổi bộ lọc không tự xóa hoặc phân tích lại thư cũ. Thư đã lưu với tóm tắt rỗng cũng không tự được phân tích lại ở lần đồng bộ sau.
+**Giới hạn hiện tại:** đồng bộ giới hạn tối đa 200 thư mới nhất khớp bộ lọc trong 60 ngày gần đây (khớp giới hạn hiển thị 200 thư của `GET /mail`). Đổi bộ lọc không tự xóa hoặc phân tích lại thư cũ. Thư đã lưu với tóm tắt rỗng cũng không tự được phân tích lại ở lần đồng bộ sau.
 
 Nguồn: [mail_routes.py](api/mail_routes.py), [mail.py](graph/mail.py), [MailWorkspace.tsx](frontend/src/mail/MailWorkspace.tsx).
 
@@ -285,16 +285,23 @@ Nguồn: [mail_routes.py](api/mail_routes.py), [mail.py](graph/mail.py), [MailWo
 
 ### Theo dõi công việc
 
-UI tổng hợp tasks từ các thư đã tải để hiển thị hạn nộp và việc cần làm. Bấm đánh dấu xong sẽ cập nhật giao diện trước, gửi toàn bộ mảng task qua `PATCH /mail/messages/{mail_id}`; lỗi thì hoàn tác trạng thái giao diện. API cho phép cập nhật mảng tasks, tối đa 12 mục; giao diện hiện tập trung vào bật/tắt `done`.
+UI tổng hợp tasks từ các thư đã tải để hiển thị hạn nộp, hỗ trợ xuất file lịch `.ics` (tương thích Google Calendar / Apple Calendar), tick hoàn thành, cũng như thêm hoặc xóa việc thủ công trên từng thư qua `PATCH /mail/messages/{mail_id}` (tối đa 12 mục mỗi thư).
 
-### Hỏi đáp và tóm tắt tuần
+### Hỏi đáp nhiều lượt và tóm tắt tuần
 
-1. Nhập câu hỏi hoặc chọn gợi ý tóm tắt tuần → `POST /mail/ask` với question/provider.
+1. Nhập câu hỏi hoặc chọn gợi ý tóm tắt tuần → `POST /mail/ask` với `question`, `chat_provider` và `history` (tối đa 6 lượt gần nhất trong phiên).
 2. Backend yêu cầu có Gmail kết nối và lấy tối đa **60 thư mới nhất đã lưu**. Chưa có thư → 400.
-3. Dùng giao nhau từ khóa để chọn tối đa 4 thư gần câu hỏi; gửi tối đa 1.500 ký tự body mỗi thư được chọn, cùng tiêu đề, tóm tắt và tasks của tập thư.
+3. Dùng giao nhau từ khóa của câu hỏi hiện tại kết hợp câu hỏi gần nhất để chọn tối đa 4 thư gần chủ đề; gửi tối đa 1.500 ký tự body mỗi thư được chọn, cùng tiêu đề, tóm tắt, tasks và `<conversation_history>`.
 4. Gán mã `M1`, `M2`… và truyền ngày hiện tại theo UTC+7; gọi mô hình sinh `answer` và `mail_ids`.
 5. Chỉ giữ mã nguồn tồn tại, loại mã nguồn lặp, bỏ mã `M...` trong văn bản trả lời; trả metadata thư nguồn để UI tạo liên kết mở Gmail.
-6. UI hiển thị đáp án và các thư nguồn. Câu hỏi/đáp án hộp thư không lưu vào `ns_exchanges`, không có lịch sử hội thoại nối tiếp phía backend.
+6. UI giữ chuỗi hội thoại nhiều lượt trong phiên (có nút "Xóa hội thoại") kèm trích dẫn từng lượt.
+
+### Soạn thư với AI, duyệt và gửi qua Gmail
+
+1. `POST /mail/drafts`: AI viết nháp thư mới (tự tìm tối đa 2 thư liên quan trong hộp thư) hoặc trả lời thư (`reply_to`), điền hồ sơ sinh viên (Họ tên, MSSV, Lớp), tự kiểm tra nếu thiếu số liệu/tệp thì viết lại 1 lần, gắn `warnings` nếu có số liệu ngoài nguồn.
+2. `PATCH /mail/drafts/{id}`, `POST/DELETE /mail/drafts/{id}/attachments`: chỉnh sửa nội dung hoặc đính kèm tối đa 5 tệp (tổng 10 MB, chặn đuôi thực thi). Mọi thay đổi tự động hủy trạng thái duyệt.
+3. `POST /mail/drafts/{id}/approve`: chặn nếu còn `[chỗ trống]`, khóa nội dung + danh sách tệp bằng SHA-256 `digest` và kiểm tra lạc quan `updated_at`.
+4. `POST /mail/drafts/{id}/send`: kiểm tra quyền `can_send`, giới hạn 20 thư/24h, đối chiếu lại SHA-256 trên cả nội dung tệp thực tế, chuyển `approved` → `sending` nguyên tử trước khi gọi Gmail API (giữ `threadId`/`In-Reply-To`), rồi cập nhật `sent`/`failed`/`unknown`. Bản nháp kẹt ở `sending` quá 5 phút được tự phục hồi sang `unknown` khi mở hộp thư.
 
 Luồng hộp thư không chạy LangGraph Hybrid RAG, không dùng embedding hay pgvector. Nút tóm tắt tuần chỉ là câu hỏi gợi ý trong cùng luồng, không tạo bản tin định kỳ. Việc kiểm tra mã nguồn thư không tự loại toàn bộ câu trả lời khi mô hình không trả nguồn hợp lệ.
 
@@ -326,6 +333,7 @@ Các đường dẫn `/notes...` và `/mail...` đều yêu cầu JWT Supabase. 
 
 | Method | Đường dẫn | Mục đích |
 | --- | --- | --- |
+| GET | `/health` | Kiểm tra trạng thái máy chủ (không lộ khóa bí mật) |
 | GET | `/auth/config` | Cấu hình đăng nhập công khai |
 | GET / POST | `/notes` | Liệt kê / tạo Note |
 | GET / PATCH / DELETE | `/notes/{note_id}` | Mở / đổi tên / xóa Note |
@@ -341,7 +349,10 @@ Các đường dẫn `/notes...` và `/mail...` đều yêu cầu JWT Supabase. 
 | PUT | `/mail/senders` | Lưu bộ lọc người gửi |
 | POST | `/mail/sync` | Đồng bộ một lô thư |
 | PATCH | `/mail/messages/{mail_id}` | Cập nhật tasks |
-| POST | `/mail/ask` | Hỏi về các thư đã lưu |
+| POST | `/mail/ask` | Hỏi đáp nhiều lượt về các thư đã lưu |
+| POST / PATCH / DELETE | `/mail/drafts`, `/mail/drafts/{id}` | Tạo / sửa / xóa thư nháp |
+| POST / DELETE | `/mail/drafts/{id}/attachments` | Đính kèm / gỡ tệp của bản nháp |
+| POST | `/mail/drafts/{id}/approve`, `/send` | Duyệt (khóa SHA-256) và gửi thư qua Gmail |
 
 API đang chạy có OpenAPI UI tại `/docs`. Schema request/response nằm trong [api/models.py](api/models.py) và [api/mail_routes.py](api/mail_routes.py).
 
@@ -369,7 +380,7 @@ Dữ liệu gửi ra ngoài phụ thuộc thao tác và cấu hình:
 - Gemini embedding nhận văn bản đoạn khi ingest và truy vấn khi tìm kiếm. Chọn Ollama cho chat vẫn không làm toàn bộ luồng tài liệu chạy offline.
 - Gemini chat hoặc Ollama nhận nội dung theo từng bước: câu hỏi/lịch sử, đoạn tài liệu, ý tóm tắt hoặc thư. Không tự chuyển sang provider khác khi provider đã chọn lỗi.
 - Cohere nhận câu hỏi và đoạn ứng viên khi được cấu hình làm reranker.
-- Trợ lý Gmail chỉ có luồng đọc và sinh nội dung; không có công cụ gửi/xóa thư hoặc ghi Google Calendar.
+- Trợ lý hỏi đáp Gmail chỉ đọc và trả lời; tính năng soạn thư chỉ tạo bản nháp và bắt buộc người dùng đọc, duyệt (khóa SHA-256) rồi mới gửi một lần qua Gmail API.
 
 Các giới hạn đáng chú ý khác: chưa OCR cho tài liệu ảnh/scan; tên đính kèm Gmail mới là metadata, chưa được nhập vào Note; chưa có đồng bộ Gmail theo lịch/webhook; chưa lưu tiến độ làm bài ôn tập; lưu DB và dọn Storage không phải giao dịch phân tán. Chi tiết cấu hình và cách chạy ở [README.md](README.md).
 
@@ -385,6 +396,6 @@ Bảng này chỉ ra bộ kiểm thử sẵn có để chạy khi sửa mã, kh�
 | Định tuyến, câu nối tiếp, phạm vi tài liệu | [test_routing.py](tests/test_routing.py), [test_notes.py](tests/test_notes.py), [test_document_scopes.py](tests/test_document_scopes.py), [test_e2e.py](tests/test_e2e.py) |
 | BM25, hợp nhất, trích dẫn | [test_tokenizer_bm25.py](tests/test_tokenizer_bm25.py), [test_fusion.py](tests/test_fusion.py), [test_citations.py](tests/test_citations.py) |
 | Quiz, flashcard, mindmap | [test_study.py](tests/test_study.py) |
-| Gmail và phân tích thư | [test_mail.py](tests/test_mail.py) |
+| Gmail, phân tích thư, soạn & gửi | [test_mail.py](tests/test_mail.py), [test_mail_send.py](tests/test_mail_send.py) |
 
 Các kiểm thử Python có thể dùng dịch vụ giả lập; kiểm tra RLS thật, Google OAuth, Gmail và chất lượng mô hình thật cần môi trường tích hợp phù hợp.

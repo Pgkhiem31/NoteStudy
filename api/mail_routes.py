@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, Re
 from pydantic import BaseModel, Field, field_validator
 
 from api.account_store import AccountStore
+from api.app import effective_origin
 from config.errors import ExternalServiceError, NoteStudyError
 from config.logging import get_logger
 from config.settings import Settings
@@ -41,6 +42,11 @@ SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 DEFAULT_SENDERS = ["edu", "edu.vn", "classroom.google.com", "instructure.com"]
 _SYNC_BATCH = 10  # emails read per sync request, so one request stays within a minute even on the local model
 _SYNC_DAYS = 60
+_SYNC_MAX_PAGES = 2
+_SYNC_MAX_MESSAGES = 200
+_STALE_SENDING_MINUTES = 5
+_ATTACH_TIMEOUT_SECONDS = 120.0
+_TOKEN_PREFIX = "enc:v1:"
 _BODY_CHARS = 8_000
 _SENDER = re.compile(r"^[a-z0-9@._+-]{2,80}$")
 _ACCOUNT_COLUMNS = "email,senders,synced_at,can_send"
@@ -83,9 +89,15 @@ class MailTasks(BaseModel):
     tasks: list[MailTask] = Field(max_length=12)
 
 
+class MailChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2_000)
+
+
 class MailAsk(BaseModel):
     question: str = Field(min_length=1, max_length=1_000)
     chat_provider: Literal["gemini", "ollama"] = "gemini"
+    history: list[MailChatTurn] = Field(default=[], max_length=12)
 
 
 def _recipients(addresses: list[str]) -> list[str]:
@@ -125,6 +137,53 @@ class DraftApprove(BaseModel):
 
 class DraftSend(BaseModel):
     digest: str = Field(min_length=64, max_length=64)
+
+
+def _keystream(enc_key: bytes, nonce: bytes, length: int) -> bytes:
+    blocks = bytearray()
+    counter = 0
+    while len(blocks) < length:
+        blocks.extend(hmac.new(enc_key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest())
+        counter += 1
+    return bytes(blocks[:length])
+
+
+def encrypt_token(token: str, secret: str | None) -> str:
+    """Encrypt a Gmail refresh token with Encrypt-then-MAC (HMAC-SHA256 CTR + tag) when a server secret is set."""
+    if not secret:
+        return token
+    key_bytes = secret.encode("utf-8")
+    enc_key = hmac.new(key_bytes, b"notestudy:mail-token:enc:v1", hashlib.sha256).digest()
+    mac_key = hmac.new(key_bytes, b"notestudy:mail-token:mac:v1", hashlib.sha256).digest()
+    nonce = secrets.token_bytes(16)
+    plain = token.encode("utf-8")
+    stream = _keystream(enc_key, nonce, len(plain))
+    cipher = bytes(a ^ b for a, b in zip(plain, stream))
+    tag = hmac.new(mac_key, b"v1" + nonce + cipher, hashlib.sha256).digest()
+    return _TOKEN_PREFIX + base64.urlsafe_b64encode(nonce + cipher + tag).decode("ascii")
+
+
+def decrypt_token(stored: str, secret: str | None) -> str:
+    """Decrypt an enc:v1 token, or return legacy plaintext tokens unchanged so existing accounts keep working."""
+    if not stored.startswith(_TOKEN_PREFIX):
+        return stored
+    if not secret:
+        raise HTTPException(409, "Khóa giải mã Gmail trên máy chủ đã thay đổi. Hãy ngắt kết nối rồi kết nối lại.")
+    try:
+        raw = base64.urlsafe_b64decode(stored.removeprefix(_TOKEN_PREFIX).encode("ascii"))
+    except ValueError:
+        raise HTTPException(409, "Kết nối Gmail không đọc được. Hãy ngắt kết nối rồi kết nối lại.") from None
+    if len(raw) < 49:  # 16-byte nonce + >=1 byte cipher + 32-byte tag
+        raise HTTPException(409, "Kết nối Gmail không đọc được. Hãy ngắt kết nối rồi kết nối lại.")
+    nonce, cipher, tag = raw[:16], raw[16:-32], raw[-32:]
+    key_bytes = secret.encode("utf-8")
+    enc_key = hmac.new(key_bytes, b"notestudy:mail-token:enc:v1", hashlib.sha256).digest()
+    mac_key = hmac.new(key_bytes, b"notestudy:mail-token:mac:v1", hashlib.sha256).digest()
+    expected = hmac.new(mac_key, b"v1" + nonce + cipher, hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, expected):
+        raise HTTPException(409, "Kết nối Gmail không hợp lệ hoặc khóa máy chủ đã đổi. Hãy ngắt kết nối rồi kết nối lại.")
+    stream = _keystream(enc_key, nonce, len(cipher))
+    return bytes(a ^ b for a, b in zip(cipher, stream)).decode("utf-8")
 
 
 def draft_digest(draft: dict) -> str:
@@ -263,7 +322,8 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
     def chat(name: str) -> StructuredChatProvider:
         return providers[name]
 
-    async def access(refresh_token: str) -> dict[str, str]:
+    async def access(stored_refresh_token: str) -> dict[str, str]:
+        refresh_token = decrypt_token(stored_refresh_token, settings.mail_token_encryption_key)
         token = await google("POST", TOKEN_URL, data={
             "refresh_token": refresh_token, "client_id": settings.google_client_id,
             "client_secret": settings.google_client_secret, "grant_type": "refresh_token"})
@@ -273,6 +333,13 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
     async def mailbox(response: Response, account: AccountStore = Depends(session)):
         response.headers["Cache-Control"] = "private, no-store"
         rows = await account.rows("ns_mail_accounts", select=_ACCOUNT_COLUMNS, limit=1)
+        if rows:
+            stale_before = (datetime.now(timezone.utc) - timedelta(minutes=_STALE_SENDING_MINUTES)).isoformat()
+            await account.write(
+                "PATCH", "ns_mail_drafts",
+                data={"status": "unknown", "error": "Quá trình gửi bị gián đoạn. Hãy xem mục Đã gửi trong Gmail."},
+                params={"status": "eq.sending", "updated_at": f"lt.{stale_before}"},
+            )
         mails = await account.rows("ns_mails", select=_MAIL_COLUMNS, order="sent_at.desc", limit=200) if rows else []
         drafts = await with_files(account, await account.rows(
             "ns_mail_drafts", select=_DRAFT_COLUMNS, order="updated_at.desc", limit=50)) if rows else []
@@ -283,7 +350,8 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
     async def connect(body: MailConnect, request: Request, account: AccountStore = Depends(session)):
         require_google()
         # Google sends the code back to this page only; a code meant for another address is refused.
-        if body.redirect_uri != str(request.base_url).rstrip("/"):
+        expected_origin = effective_origin(request, trust_proxy_headers=settings.trust_proxy_headers)
+        if body.redirect_uri != expected_origin:
             raise HTTPException(400, "Địa chỉ quay lại không khớp với trang NoteStudy.")
         token = await google("POST", TOKEN_URL, data={
             "code": body.code, "client_id": settings.google_client_id, "client_secret": settings.google_client_secret,
@@ -298,7 +366,8 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
             await account.write("DELETE", "ns_mail_accounts", params={"user_id": f"eq.{account.user_id}"})
             old = []
         # Sending is optional: a student who only allows reading keeps the mailbox without the send button.
-        row = {"email": profile["emailAddress"], "refresh_token": token["refresh_token"], "can_send": SEND_SCOPE in granted}
+        stored_token = encrypt_token(token["refresh_token"], settings.mail_token_encryption_key)
+        row = {"email": profile["emailAddress"], "refresh_token": stored_token, "can_send": SEND_SCOPE in granted}
         if old:
             await account.write("PATCH", "ns_mail_accounts", data=row, params={"user_id": f"eq.{account.user_id}"})
         else:
@@ -317,8 +386,9 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
         rows = await account.rows("ns_mail_accounts", select="refresh_token", limit=1)
         if rows:
             try:  # best effort: the saved emails are deleted even if Google cannot be reached
-                await http.post("https://oauth2.googleapis.com/revoke", data={"token": rows[0]["refresh_token"]})
-            except httpx.RequestError:
+                raw_token = decrypt_token(rows[0]["refresh_token"], settings.mail_token_encryption_key)
+                await http.post("https://oauth2.googleapis.com/revoke", data={"token": raw_token})
+            except (httpx.RequestError, HTTPException):
                 logger.warning("mail_revoke_unreachable")
             await account.write("DELETE", "ns_mail_accounts", params={"user_id": f"eq.{account.user_id}"})
         return Response(status_code=204)
@@ -329,8 +399,18 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
         row = await linked(account, "senders,refresh_token")
         auth = await access(row["refresh_token"])
         query = f"newer_than:{_SYNC_DAYS}d from:(" + " OR ".join(row["senders"]) + ")"
-        listed = await google("GET", GMAIL + "/messages", headers=auth, params={"q": query, "maxResults": 100})
-        ids = [item["id"] for item in listed.get("messages") or []]
+        ids: list[str] = []
+        page_token: str | None = None
+        for _ in range(_SYNC_MAX_PAGES):
+            params: dict[str, object] = {"q": query, "maxResults": 100}
+            if page_token:
+                params["pageToken"] = page_token
+            listed = await google("GET", GMAIL + "/messages", headers=auth, params=params)
+            ids.extend(item["id"] for item in listed.get("messages") or [])
+            page_token = listed.get("nextPageToken")
+            if not page_token or len(ids) >= _SYNC_MAX_MESSAGES:
+                break
+        ids = list(dict.fromkeys(ids))[:_SYNC_MAX_MESSAGES]
         known = set()
         for start in range(0, len(ids), 50):
             part = ids[start:start + 50]
@@ -375,7 +455,8 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
             raise HTTPException(400, "Chưa có thư nào. Hãy đồng bộ Gmail trước.")
         # Dates are compared in Vietnam's time, where the student reads them.
         today = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=7)))
-        answer, used = await answer_mail_question(body.question, mails, chat(body.chat_provider), today=today)
+        turns = [(turn.role, turn.content) for turn in body.history]
+        answer, used = await answer_mail_question(body.question, mails, chat(body.chat_provider), today=today, history=turns)
         return {"answer": answer, "sources": [{key: mail[key] for key in ("id", "gmail_id", "sender", "subject", "sent_at")}
                                               for mail in used]}
 
@@ -456,7 +537,8 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
         reopened = await reopen(account, draft_id)
         await account.write("POST", "ns_mail_attachments", data={
             "draft_id": draft_id, "name": name, "mime": mime, "size": len(content),
-            "sha256": hashlib.sha256(content).hexdigest(), "content": "\\x" + content.hex()}, params={"select": "id"})
+            "sha256": hashlib.sha256(content).hexdigest(), "content": "\\x" + content.hex()},
+            params={"select": "id"}, timeout=_ATTACH_TIMEOUT_SECONDS)
         return (await with_files(account, [reopened]))[0]
 
     @router.delete("/drafts/{draft_id}/attachments/{file_id}")
@@ -503,7 +585,8 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
             raise HTTPException(409, "Nội dung thư đã thay đổi sau khi duyệt. Hãy đọc lại và duyệt lần nữa.")
         files = []
         if draft["attachments"]:
-            stored = await account.rows("ns_mail_attachments", select="name,mime,content", draft_id=f"eq.{draft_id}", order="id.asc")
+            stored = await account.rows("ns_mail_attachments", select="name,mime,content", draft_id=f"eq.{draft_id}",
+                                        order="id.asc", timeout=_ATTACH_TIMEOUT_SECONDS)
             files = [{**file, "content": bytes.fromhex(file["content"].removeprefix("\\x"))} for file in stored]
             # The bytes sent are the bytes approved: the digest is checked again over the stored content.
             sent_digest = draft_digest({**draft, "attachments": [

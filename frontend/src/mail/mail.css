@@ -169,3 +169,16 @@
 .mail-sender > summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
 .mail-sender__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-block: 8px 4px; }
 .mail-sender__fields label { display: grid; gap: 4px; font-weight: 600; }
+
+/* Multi-turn assistant chat, calendar export, and inline task editing */
+.mail-deadlines__tools { display: flex; align-items: center; gap: 8px; }
+.mail-chat { display: grid; gap: 14px; margin-block-start: 16px; }
+.mail-chat__turn { display: grid; gap: 8px; }
+.mail-chat__q { justify-self: end; max-inline-size: 85%; padding: 8px 14px; border-radius: 16px 16px 4px 16px; background: var(--accent); color: #fff; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.mail-chat__turn .mail-answer { margin-block-start: 0; }
+.mail-task-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.mail-task-remove { padding: 0 6px; min-block-size: auto; font-size: 16px; line-height: 1.2; color: var(--muted); }
+.mail-task-remove:hover { color: var(--negative); }
+.mail-task-form { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 6px; }
+.mail-task-form input[type="text"], .mail-task-form input:not([type]) { flex: 1 1 180px; }
+.mail-item__actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

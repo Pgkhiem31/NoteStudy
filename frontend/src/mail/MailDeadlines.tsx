@@ -1,8 +1,39 @@
-import type { Mail } from "../api";
+import type { Mail, MailTask } from "../api";
 import { StudyIcon } from "../StudyIcon";
 import { daysLeft, dueText, leftText, taskKinds } from "./format";
 
 export type ToggleTask = (mail: Mail, index: number) => void;
+
+const escapeIcs = (value: string) => value.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+
+function exportDeadlinesIcs(items: { mail: Mail; task: MailTask; index: number }[]) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const events = items.map(({ mail, task, index }) => {
+    const due = task.due!;
+    const hasTime = due.length > 10;
+    const dtStart = hasTime
+      ? `DTSTART:${due.replace(/[-:]/g, "").slice(0, 13)}00`
+      : `DTSTART;VALUE=DATE:${due.replace(/-/g, "").slice(0, 8)}`;
+    const summary = `[${taskKinds[task.kind]}] ${mail.course ? mail.course + " - " : ""}${task.title}`;
+    const desc = `Từ email: ${mail.subject} (${mail.sender})`;
+    return [
+      "BEGIN:VEVENT",
+      `UID:notestudy-${mail.id}-${index}@notestudy.local`,
+      `DTSTAMP:${stamp}`,
+      dtStart,
+      `SUMMARY:${escapeIcs(summary)}`,
+      `DESCRIPTION:${escapeIcs(desc)}`,
+      "END:VEVENT",
+    ].join("\r\n");
+  });
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//NoteStudy//StudyMail//VI", ...events, "END:VCALENDAR"].join("\r\n") + "\r\n";
+  const url = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "notestudy-deadlines.ics";
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 /** Open tasks with a date, nearest first, from yesterday on; ticking one marks it done. */
 export function MailDeadlines({ mails, onToggle }: { mails: Mail[]; onToggle: ToggleTask }) {
@@ -13,7 +44,10 @@ export function MailDeadlines({ mails, onToggle }: { mails: Mail[]; onToggle: To
   return <section className="mail-card mail-deadlines" aria-labelledby="dueTitle">
     <div className="mail-card__head">
       <h2 id="dueTitle"><StudyIcon name="calendar" />Sắp đến hạn</h2>
-      {open.length > 0 && <span className="mail-count">{open.length}</span>}
+      <div className="mail-deadlines__tools">
+        {open.length > 0 && <button type="button" className="btn btn-quiet" onClick={() => exportDeadlinesIcs(open)}>Xuất lịch .ics</button>}
+        {open.length > 0 && <span className="mail-count">{open.length}</span>}
+      </div>
     </div>
     {open.length === 0
       ? <p className="mail-empty">Không có hạn nộp hay lịch thi nào sắp tới trong các thư đã đọc.</p>

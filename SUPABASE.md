@@ -65,10 +65,16 @@ Mở ứng dụng, tạo hai tài khoản thử và kiểm tra từng tài kho�
 
 Bản một người dùng (không đăng nhập) đã bị gỡ khỏi ứng dụng. Dữ liệu của nó, gồm `.notestudy/notes.sqlite3` và các bảng `documents`, `document_chunks` cũ trên Supabase, vẫn còn nhưng ứng dụng không đọc nữa. Muốn dùng tài liệu cũ, tải lại chúng vào một Note. Mã của bản cũ nằm trong lịch sử git trước commit gỡ bỏ.
 
-## Hộp thư học tập (Gmail)
+## Hộp thư học tập (Gmail) & Gia cố bảo mật
 
-1. Chạy `sql/007_study_mail.sql` trong SQL Editor (tạo `ns_mail_accounts`, `ns_mails`, RLS `own_rows`; chạy lại được).
-2. Google Cloud Console: tạo dự án, bật **Gmail API**; màn hình đồng ý OAuth ở chế độ **Testing**, thêm scope `gmail.readonly` và thêm Gmail của người dùng thử vào **Test users** (tối đa 100); tạo OAuth Client loại **Web application** với redirect URI `http://127.0.0.1:8000` và `http://127.0.0.1:5173` (không có dấu `/` cuối).
-3. Ghi `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` vào `.env` rồi khởi động lại backend. Mở mục "Hộp thư học tập" trên trang danh sách NoteStudy.
+1. Chạy lần lượt trong SQL Editor (các file đều idempotent, chạy lại an toàn):
+   - [`sql/007_study_mail.sql`](sql/007_study_mail.sql): tạo `ns_mail_accounts`, `ns_mails` và RLS `own_rows`.
+   - [`sql/008_delete_account_cascade.sql`](sql/008_delete_account_cascade.sql): sửa trigger `touch_parent` khi xóa tài khoản trên Supabase Auth.
+   - [`sql/009_mail_send.sql`](sql/009_mail_send.sql): thêm cột `can_send` và bảng `ns_mail_drafts` (duyệt bằng SHA-256 digest, gửi 1 lần).
+   - [`sql/010_mail_attachments.sql`](sql/010_mail_attachments.sql): tạo bảng `ns_mail_attachments` (tệp đính kèm bản nháp, khóa ngoại ghép theo chủ sở hữu).
+   - [`sql/011_hardening_and_mail_fixes.sql`](sql/011_hardening_and_mail_fixes.sql): ràng buộc khóa ngoại ghép `(reply_to, user_id)` giữa `ns_mail_drafts` và `ns_mails`.
+2. Google Cloud Console: tạo dự án, bật **Gmail API**; màn hình đồng ý OAuth ở chế độ **Testing**, thêm scope `gmail.readonly` và `gmail.send`, thêm Gmail người dùng thử vào **Test users** (tối đa 100); tạo OAuth Client loại **Web application** với redirect URI `http://127.0.0.1:8000` và `http://127.0.0.1:5173` (không có dấu `/` cuối).
+3. Ghi `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` và `MAIL_TOKEN_ENCRYPTION_KEY` (khuyến nghị, chuỗi ngẫu nhiên dài để mã hóa `refresh_token` khi lưu DB) vào `.env` rồi khởi động lại backend.
+4. Có thể kiểm tra toàn bộ RLS (gồm cả `ns_study` và 4 bảng mail) bằng [`tests/account_rls.sql`](tests/account_rls.sql) trên DB thử nghiệm.
 
-Ngắt kết nối sẽ thu hồi token ở Google và xóa mọi thư đã lưu (xóa `ns_mail_accounts` kéo theo `ns_mails`).
+Ngắt kết nối sẽ thu hồi token ở Google và xóa mọi thư, bản nháp và tệp đính kèm đã lưu (xóa `ns_mail_accounts` cascade toàn bộ).

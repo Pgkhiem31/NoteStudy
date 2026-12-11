@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import httpx
 
 from api.app import create_app
-from api.mail_routes import build_mail_router, parse_message
+from api.mail_routes import build_mail_router, decrypt_token, encrypt_token, parse_message
 from graph.mail import AnswerDraft, MailDraft, MailTask, MailText, answer_mail_question, read_mail
 
 OWNER = "00000000-0000-4000-8000-000000000001"
@@ -115,3 +115,129 @@ async def test_sync_reads_only_new_mail_from_the_chosen_senders_and_never_shows_
             assert wrong.status_code == 400
     assert queries == ["newer_than:60d from:(edu.vn)"]
     assert [(row["gmail_id"], row["category"], row["attachments"]) for row in inserted] == [("new", "teacher", ["de-bai.pdf"])]
+
+
+def test_token_encryption_round_trip_tamper_and_legacy_plaintext():
+    import pytest
+    from fastapi import HTTPException
+
+    secret = "test-secret-key-at-least-32-chars"
+    first = encrypt_token("refresh-abc", secret)
+    second = encrypt_token("refresh-abc", secret)
+    assert first.startswith("enc:v1:") and first != second
+    assert decrypt_token(first, secret) == "refresh-abc"
+    assert decrypt_token("legacy-plain-token", secret) == "legacy-plain-token"
+    assert encrypt_token("plain", None) == "plain"
+    with pytest.raises(HTTPException) as wrong_key:
+        decrypt_token(first, "different-secret")
+    assert wrong_key.value.status_code == 409
+    with pytest.raises(HTTPException) as missing_key:
+        decrypt_token(first, None)
+    assert missing_key.value.status_code == 409
+    tampered = first[:-2] + ("AA" if not first.endswith("AA") else "BB")
+    with pytest.raises(HTTPException) as bad_mac:
+        decrypt_token(tampered, secret)
+    assert bad_mac.value.status_code == 409
+
+
+async def test_sync_follows_next_page_token(test_settings):
+    settings = test_settings.model_copy(update={
+        "supabase_url": "https://supabase.test", "supabase_publishable_key": "sb_publishable_test",
+        "google_client_id": "cid", "google_client_secret": "secret"})
+    inserted, page_tokens = [], []
+
+    def handler(request: httpx.Request):
+        path, host = request.url.path, request.url.host
+        if host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": "at"})
+        if host == "gmail.googleapis.com":
+            if path.endswith("/messages"):
+                token = request.url.params.get("pageToken")
+                page_tokens.append(token)
+                if token is None:
+                    return httpx.Response(200, json={"messages": [{"id": "m1"}], "nextPageToken": "p2"})
+                return httpx.Response(200, json={"messages": [{"id": "m2"}]})
+            return httpx.Response(200, json=message(path.rsplit("/", 1)[1], "<p>Nội dung</p>"))
+        if path == "/auth/v1/user":
+            return httpx.Response(200, json={"id": OWNER})
+        if path == "/rest/v1/ns_mail_accounts":
+            if request.method == "PATCH":
+                return httpx.Response(200, json=[])
+            row = {"email": "sv@gmail.com", "senders": ["edu.vn"], "synced_at": None, "refresh_token": "rt", "can_send": False}
+            return httpx.Response(200, json=[{k: row[k] for k in request.url.params["select"].split(",")}])
+        if path == "/rest/v1/ns_mails":
+            if request.method == "POST":
+                inserted.extend(json.loads(request.content))
+                return httpx.Response(201, json=[])
+            return httpx.Response(200, json=[])
+        raise AssertionError(path)
+
+    chat = Chat(MailDraft(category="teacher", summary="Tóm tắt.", tasks=[]))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as service:
+        app = create_app(settings=settings, account_router=build_mail_router(settings, {"gemini": chat}, client=service))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.post("/mail/sync", json={}, headers={"Authorization": "Bearer owner"})
+            assert res.status_code == 200 and res.json() == {"added": 2, "more": False}
+    assert page_tokens == [None, "p2"]
+    assert [row["gmail_id"] for row in inserted] == ["m1", "m2"]
+
+
+async def test_mail_ask_uses_conversation_history_for_follow_up():
+    mails = [
+        {"id": 1, "gmail_id": "g1", "sender": "gv@edu.vn", "subject": "Bài tập Giải tích 2",
+         "sent_at": "2026-12-08T00:00:00Z", "category": "teacher", "course": "Giải tích 2",
+         "summary": "Hạn nộp thứ Sáu", "body": "Nộp bài qua Moodle môn Giải tích 2 trước 23:59.", "tasks": []},
+        {"id": 2, "gmail_id": "g2", "sender": "pdt@edu.vn", "subject": "Thông báo nghỉ lễ",
+         "sent_at": "2026-12-09T00:00:00Z", "category": "school", "course": "",
+         "summary": "Lịch nghỉ", "body": "Trường nghỉ lễ ngày 2/9.", "tasks": []},
+    ]
+    chat = Chat(AnswerDraft(answer="Nộp qua Moodle trước 23:59.", mail_ids=["M1"]))
+    answer, used = await answer_mail_question(
+        "Cái đó nộp ở đâu?",
+        mails,
+        chat,
+        today=datetime(2026, 12, 9),
+        history=[("user", "Bài tập Giải tích 2 có hạn khi nào?"), ("assistant", "Hạn nộp thứ Sáu.")],
+    )
+    assert answer == "Nộp qua Moodle trước 23:59." and [m["id"] for m in used] == [1]
+    user_prompt = chat.prompts[0][1]
+    assert "<conversation_history>" in user_prompt and "<body>Nộp bài qua Moodle" in user_prompt
+
+
+async def test_health_security_headers_proxy_origin_and_docs_toggle(test_settings):
+    settings = test_settings.model_copy(update={
+        "supabase_url": "https://supabase.test", "supabase_publishable_key": "sb_publishable_test",
+        "google_client_id": "cid", "google_client_secret": "secret",
+        "trust_proxy_headers": True, "enable_docs": False})
+
+    def handler(request: httpx.Request):
+        if request.url.path == "/auth/v1/user":
+            return httpx.Response(200, json={"id": OWNER})
+        if request.url.path == "/rest/v1/ns_mail_accounts":
+            return httpx.Response(200, json=[])
+        raise AssertionError(request.url.path)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as service:
+        app = create_app(settings=settings, account_router=build_mail_router(settings, {"gemini": Chat(AnswerDraft(answer="ok"))}, client=service))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://internal") as client:
+            health = await client.get("/health")
+            assert health.status_code == 200
+            assert health.json() == {"status": "ok", "supabase_configured": True, "mail_configured": True}
+            assert health.headers["x-content-type-options"] == "nosniff"
+            assert health.headers["x-frame-options"] == "DENY"
+            assert health.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+            assert (await client.get("/docs")).status_code == 404
+            # Behind an HTTPS reverse proxy, matching X-Forwarded-Proto/Host passes same-origin check.
+            ok_proxy = await client.post(
+                "/mail/connect",
+                json={"code": "c", "redirect_uri": "https://evil.example"},
+                headers={
+                    "Authorization": "Bearer owner",
+                    "Origin": "https://study.example.com",
+                    "X-Forwarded-Proto": "https",
+                    "X-Forwarded-Host": "study.example.com",
+                },
+            )
+            # Passes middleware (not 403), then fails connect's redirect_uri check (400) against https://study.example.com.
+            assert ok_proxy.status_code == 400
+            assert ok_proxy.headers["cache-control"] == "private, no-store"

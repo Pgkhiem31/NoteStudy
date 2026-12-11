@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     # Google OAuth client (Web) used to read the student's Gmail; both empty means the mailbox is off.
     google_client_id: str | None = Field(default=None)
     google_client_secret: str | None = Field(default=None, repr=False)
+    # Optional secret passphrase used to encrypt stored Gmail refresh tokens at rest.
+    mail_token_encryption_key: str | None = Field(default=None, repr=False)
 
     # Models & vector dimensions
     gemini_chat_model: str = Field(default="gemini-3.8-flash")
@@ -77,6 +79,8 @@ class Settings(BaseSettings):
     host: str = Field(default="127.0.0.1")
     port: int = Field(default=8000, ge=1, le=65535)
     log_level: str = Field(default="INFO")
+    trust_proxy_headers: bool = Field(default=False)
+    enable_docs: bool = Field(default=True)
 
     @field_validator("rerank_score_threshold", mode="before")
     @classmethod

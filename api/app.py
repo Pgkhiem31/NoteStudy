@@ -30,6 +30,16 @@ async def read_document_upload(file: UploadFile, settings: Settings) -> tuple[st
     return filename, content
 
 
+def effective_origin(request: Request, *, trust_proxy_headers: bool = False) -> str:
+    """Public origin of this request, honoring reverse-proxy headers only when explicitly configured."""
+    if trust_proxy_headers:
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+        if proto in {"http", "https"} and host and not any(ch.isspace() or ch in "/\\@" for ch in host):
+            return f"{proto}://{host}"
+    return str(request.base_url).rstrip("/")
+
+
 def create_app(*, settings: Settings | None = None, account_router: APIRouter) -> FastAPI:
     """Create the NoteStudy app around the account routes."""
     app_settings = settings or get_settings()
@@ -39,20 +49,24 @@ def create_app(*, settings: Settings | None = None, account_router: APIRouter) -
         title="NoteStudy API",
         description="Hỏi đáp tài liệu PDF, Word và PowerPoint bằng tiếng Việt với trích dẫn.",
         version="0.1.0",
-        docs_url="/docs",
+        docs_url="/docs" if app_settings.enable_docs else None,
         redoc_url=None,
     )
 
     @app.middleware("http")
     async def require_same_origin_for_browser_writes(request: Request, call_next):
         origin = request.headers.get("origin")
-        if request.method in {"POST", "PATCH", "PUT", "DELETE"} and origin and origin != str(request.base_url).rstrip("/"):
+        expected = effective_origin(request, trust_proxy_headers=app_settings.trust_proxy_headers)
+        if request.method in {"POST", "PATCH", "PUT", "DELETE"} and origin and origin != expected:
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Yêu cầu gửi từ một trang web khác đã bị từ chối.", "status_code": 403},
             )
         response = await call_next(request)
-        if request.url.path.startswith("/notes"):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if request.url.path.startswith(("/notes", "/mail")):
             response.headers["Cache-Control"] = "private, no-store"
         return response
 
@@ -97,6 +111,15 @@ def create_app(*, settings: Settings | None = None, account_router: APIRouter) -
                 "status_code": 500,
             },
         )
+
+    @app.get("/health", include_in_schema=False)
+    async def health() -> dict[str, object]:
+        """Liveness & non-secret configuration status check."""
+        return {
+            "status": "ok",
+            "supabase_configured": bool(app_settings.supabase_url and app_settings.supabase_publishable_key),
+            "mail_configured": bool(app_settings.google_client_id and app_settings.google_client_secret),
+        }
 
     @app.get("/", include_in_schema=False)
     async def serve_ui() -> FileResponse:
