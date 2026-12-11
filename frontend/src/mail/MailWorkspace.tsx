@@ -3,7 +3,7 @@ import type { MailView } from "../AppNav";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, connectMail, disconnectMail, getMailbox, setMailSenders, setMailTasks, syncMail } from "../api";
-import type { Mail, MailDraft, Mailbox, Provider } from "../api";
+import type { Mail, MailDraft, MailTask, Mailbox, Provider } from "../api";
 import { ButtonLabel, LoadingStatus } from "../Loading";
 import { ActionDialog, Brand } from "../NoteManagement";
 import { StudyIcon } from "../StudyIcon";
@@ -74,8 +74,7 @@ export function MailWorkspace({ view }: { view: MailView }) {
     }
   }
 
-  async function toggleTask(mail: Mail, index: number) {
-    const tasks = mail.tasks.map((task, at) => at === index ? { ...task, done: !task.done } : task);
+  async function saveTasks(mail: Mail, tasks: MailTask[]) {
     const put = (next: Mail) => setBox((current) => current && { ...current, mails: current.mails.map((item) => item.id === mail.id ? next : item) });
     put({ ...mail, tasks });
     try {
@@ -84,6 +83,11 @@ export function MailWorkspace({ view }: { view: MailView }) {
       setError(errorText(failure));
       put(mail);
     }
+  }
+
+  function toggleTask(mail: Mail, index: number) {
+    const tasks = mail.tasks.map((task, at) => at === index ? { ...task, done: !task.done } : task);
+    void saveTasks(mail, tasks);
   }
 
   function putDraft(id: number, next: MailDraft | null) {
@@ -157,7 +161,7 @@ export function MailWorkspace({ view }: { view: MailView }) {
         </aside>
         <div className="mail-main">
           <MailAssistant email={account.email} provider={provider} />
-          <MailList mails={box.mails} email={account.email} onToggle={(mail, index) => void toggleTask(mail, index)} onReply={reply} />
+          <MailList mails={box.mails} email={account.email} onToggle={toggleTask} onUpdateTasks={(mail, tasks) => void saveTasks(mail, tasks)} onReply={reply} />
         </div>
       </div> : <MailDrafts drafts={box.drafts} mails={box.mails} email={account.email} provider={provider} canSend={account.can_send}
         replyTo={replyTo} onClearReply={() => setReplyTo(null)} onChange={putDraft}
