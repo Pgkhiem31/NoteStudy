@@ -89,8 +89,9 @@ class AccountStore:
             return response.json()
         return response.content
 
-    async def rows(self, relation: str, **params: str | int) -> list[dict]:
-        return await self.request("GET", "/rest/v1/" + relation, params=params)
+    async def rows(self, relation: str, *, timeout: float | None = None, **params: str | int) -> list[dict]:
+        extra = {"timeout": timeout} if timeout is not None else {}
+        return await self.request("GET", "/rest/v1/" + relation, params=params, **extra)
 
     async def pages(self, relation: str, **params: str | int) -> list[dict]:
         rows = []
@@ -101,12 +102,14 @@ class AccountStore:
                 return rows
 
     async def write(self, method: str, relation: str, *, data: Any = None,
-                    params: dict | None = None, ignore_duplicate: bool = False) -> list[dict]:
+                    params: dict | None = None, ignore_duplicate: bool = False,
+                    timeout: float | None = None) -> list[dict]:
         prefer = "return=representation"
         if ignore_duplicate:
             prefer += ",resolution=ignore-duplicates"
+        extra = {"timeout": timeout} if timeout is not None else {}
         return await self.request(method, "/rest/v1/" + relation, params=params, json=data,
-                                  headers={"Prefer": prefer}) or []
+                                  headers={"Prefer": prefer}, **extra) or []
 
     def object_path(self, note_id: str, doc_id: str) -> str:
         return f"{self.user_id}/{note_id}/{doc_id}"
