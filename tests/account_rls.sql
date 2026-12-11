@@ -1,4 +1,4 @@
--- Run in a disposable Supabase database after sql/004_account_notestudy.sql.
+-- Run in a disposable Supabase database after sql/004 through sql/011.
 begin;
 insert into auth.users (id, email, raw_user_meta_data) values
     ('00000000-0000-4000-8000-000000000001', 'ns-owner@example.invalid', '{"full_name":"Owner"}'),
@@ -12,6 +12,17 @@ values ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-0000000
         repeat('a', 64), 'Private.pdf', 'test-model', 'indexing', '30000000-0000-4000-8000-000000000001');
 insert into public.ns_exchanges (note_id, question, provider, answer)
 values ('10000000-0000-4000-8000-000000000001', 'Private question', 'gemini', '{"answer":"Private answer"}');
+insert into public.ns_study (note_id, kind, result)
+values ('10000000-0000-4000-8000-000000000001', 'quiz', '{"kind":"quiz","title":"Private quiz"}');
+insert into public.ns_mail_accounts (email, refresh_token, senders, can_send)
+values ('owner@example.invalid', 'secret-refresh-token', array['edu.vn'], true);
+insert into public.ns_mails (gmail_id, sender, subject, sent_at, body, category, summary)
+values ('gmail-owner-1', 'gv@edu.vn', 'Private mail', now(), 'Body', 'teacher', 'Summary');
+insert into public.ns_mail_drafts (reply_to, recipients, subject, body)
+select id, array['gv@edu.vn'], 'Re: Private mail', 'Draft body' from public.ns_mails where gmail_id = 'gmail-owner-1';
+insert into public.ns_mail_attachments (draft_id, name, mime, size, sha256, content)
+select id, 'report.pdf', 'application/pdf', 4, repeat('b', 64), E'\\x25504446'::bytea
+from public.ns_mail_drafts where subject = 'Re: Private mail';
 insert into storage.objects (bucket_id, name)
 values ('notestudy-documents', '00000000-0000-4000-8000-000000000001/10000000-0000-4000-8000-000000000001/test.pdf');
 
@@ -49,11 +60,18 @@ end $$;
 
 select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000002', true);
 insert into public.ns_notes (name) values ('Other note');
+insert into public.ns_mail_accounts (email, refresh_token, senders, can_send)
+values ('other@example.invalid', 'other-token', array['edu.vn'], false);
 do $$
 begin
     if exists (select 1 from public.ns_notes where id = '10000000-0000-4000-8000-000000000001')
        or exists (select 1 from public.ns_files) or exists (select 1 from public.ns_chunks)
        or exists (select 1 from public.ns_exchanges)
+       or exists (select 1 from public.ns_study)
+       or exists (select 1 from public.ns_mail_accounts where email = 'owner@example.invalid')
+       or exists (select 1 from public.ns_mails)
+       or exists (select 1 from public.ns_mail_drafts)
+       or exists (select 1 from public.ns_mail_attachments)
        or exists (select 1 from public.profiles where display_name = 'Owner')
        or exists (select 1 from storage.objects where bucket_id = 'notestudy-documents')
        or exists (select 1 from public.ns_list_chunks('10000000-0000-4000-8000-000000000001',
@@ -71,6 +89,24 @@ begin
     exception when foreign_key_violation then null;
     end;
     begin
+        insert into public.ns_study (note_id, kind, result)
+        values ('10000000-0000-4000-8000-000000000001', 'quiz', '{}');
+        raise exception 'Another account attached study material to the private note';
+    exception when foreign_key_violation then null;
+    end;
+    begin
+        insert into public.ns_mail_drafts (reply_to, recipients, subject, body)
+        values (1, array['gv@edu.vn'], 'Cross-user reply', 'Bad');
+        raise exception 'Another account attached a draft reply to a foreign email';
+    exception when foreign_key_violation then null;
+    end;
+    begin
+        insert into public.ns_mail_attachments (draft_id, name, mime, size, sha256, content)
+        values (1, 'bad.pdf', 'application/pdf', 1, repeat('c', 64), E'\\x00'::bytea);
+        raise exception 'Another account attached a file to a foreign draft';
+    exception when foreign_key_violation then null;
+    end;
+    begin
         insert into storage.objects (bucket_id, name)
         values ('notestudy-documents', '00000000-0000-4000-8000-000000000002/10000000-0000-4000-8000-000000000001/test.pdf');
         raise exception 'Another account wrote a file to a foreign note';
@@ -82,11 +118,14 @@ select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000001
 -- Simulate successful Storage API deletion in this rollback-only test.
 delete from storage.objects where bucket_id = 'notestudy-documents';
 delete from public.ns_notes where id = '10000000-0000-4000-8000-000000000001';
+delete from public.ns_mail_accounts where email = 'owner@example.invalid';
 do $$
 begin
     if exists (select 1 from public.ns_files) or exists (select 1 from public.ns_chunks)
-       or exists (select 1 from public.ns_exchanges) then
-        raise exception 'Deleting the note did not cascade';
+       or exists (select 1 from public.ns_exchanges) or exists (select 1 from public.ns_study)
+       or exists (select 1 from public.ns_mails) or exists (select 1 from public.ns_mail_drafts)
+       or exists (select 1 from public.ns_mail_attachments) then
+        raise exception 'Deleting the note or mail account did not cascade';
     end if;
 end $$;
 rollback;
