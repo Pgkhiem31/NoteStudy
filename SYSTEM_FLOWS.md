@@ -5,7 +5,7 @@ Ngày đối chiếu mã nguồn: **12/12/2026 (UTC+7)**. Bản đồ kiến tr�
 Tài liệu mô tả hành vi trong workspace hiện tại: từ thao tác trên giao diện, qua API và dịch vụ xử lý, đến dữ liệu được lưu và kết quả trả về. Đây là tài liệu đọc mã nguồn; không phải biên bản kiểm thử tích hợp với các dịch vụ thật. Các giá trị cấu hình bên dưới là mặc định trong mã, có thể được thay bằng biến môi trường.
 
 
-> **Prompt theo provider (2026-12-12):** `load_prompt(name, profile)` ưu tiên `prompts/<name>.<profile>.md` nếu có, nếu không thì dùng bản chung. Graph dùng `prompt_profile` của chat provider cho các prompt trả lời và của router provider cho router/rewrite (`OllamaChatClient.prompt_profile = "ollama"`). Hiện chưa provider nào có bản riêng: quote-then-answer cho qwen3:4b đã thử và gỡ vì eval kém hơn (`reports/eval-history/README.md`).
+> **Prompt (2026-12-12):** Gemini và Ollama dùng chung một bộ prompt trong `prompts/`. Cơ chế prompt riêng theo provider (`prompts/<name>.<profile>.md`) đã gỡ vì không dùng; quote-then-answer cho qwen3:4b từng thử và bỏ vì eval kém hơn (`reports/eval-history/README.md`).
 
 ## 1. Tổng quan hệ thống
 

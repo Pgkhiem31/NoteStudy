@@ -4,6 +4,12 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261212-04 — Gỡ prompt riêng theo provider
+
+- **Trạng thái:** đã gỡ, chưa commit · 2026-12-12. Người dùng xác nhận không dùng.
+- **Đã làm:** `prompts/loader.py` về bản trên `main` (`load_prompt(name)`); bỏ `prompt_profile` ở `retrieval/ollama_client.py` và tham số `profile`/`router_profile` trong `graph/builder.py`; bỏ 2 test trong `tests/test_routing.py`; sửa `ARCHITECTURE.md`, `SYSTEM_FLOWS.md`, README eval-history. Hành vi không đổi: chưa có tệp `prompts/*.<provider>.md` nào.
+- **Kiểm tra:** `tests/record_run.py` 229 passed, frontend pass, lần chạy `20261212T142638Z`.
+
 ### P-20261212-03 — Tên frame snake_case bị vẽ thành công thức
 
 - **Trạng thái:** đã sửa, chưa commit · 2026-12-12.

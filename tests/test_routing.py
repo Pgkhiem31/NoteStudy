@@ -824,41 +824,6 @@ async def test_overview_says_which_batches_could_not_be_read(test_settings, lang
     assert words in result["coverage_note"]
 
 
-def test_a_provider_prompt_wins_over_the_shared_one_only_where_it_exists(tmp_path, monkeypatch):
-    import prompts.loader as loader
-
-    (tmp_path / "rag_answer.md").write_text("shared", encoding="utf-8")
-    (tmp_path / "rag_answer.ollama.md").write_text("for ollama", encoding="utf-8")
-    monkeypatch.setattr(loader, "_PROMPTS_DIR", tmp_path)
-    loader.load_prompt.cache_clear()
-    try:
-        assert loader.load_prompt("rag_answer", "ollama") == "for ollama"
-        assert loader.load_prompt("rag_answer") == loader.load_prompt("rag_answer", "gemini") == "shared"
-        assert loader.load_prompt("rag_answer", "../rag_answer") == "shared"  # a profile cannot leave the folder
-    finally:
-        loader.load_prompt.cache_clear()
-
-
-async def test_the_graph_asks_for_the_prompt_of_its_providers_profile(test_settings, monkeypatch):
-    import graph.builder as builder
-
-    asked = []
-    real = builder.load_prompt
-    monkeypatch.setattr(builder, "load_prompt", lambda name, profile=None: asked.append((name, profile)) or real(name))
-
-    class OllamaLike(MockStructuredChatProvider):
-        prompt_profile = "ollama"
-
-    hit = RetrievedChunk(chunk_id="k1", doc_id="d", filename="a.pdf", page_number=1, chunk_index=0,
-                         content="Nội dung kiểm thử mẫu từ tài liệu.", score=1, source="keyword")
-    service = GraphService(settings=test_settings, chat_provider=OllamaLike(), embedder=MockEmbeddingProvider(),
-                           vector_retriever=MockVectorRetriever([hit]), keyword_retriever=MockKeywordRetriever([hit]),
-                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker())
-    await service.run(question="Nội dung là gì?")
-    assert ("router", "ollama") in asked and ("rag_answer", "ollama") in asked
-
-
-
 @pytest.mark.parametrize("question", [
     "Hãy vẽ luồng xử lí hiện tại ở phần hỏi đáp từ lúc người dùng upload file cho tới khi nhận được answer",
     "Tóm tắt lịch sử toán học.",

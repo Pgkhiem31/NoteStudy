@@ -99,7 +99,6 @@ flowchart TD
 | Bước | Kỹ thuật |
 | --- | --- |
 | Định tuyến | Router model trả JSON (`route`, `mode`, `answer_language`, ≤3 câu hỏi con, bản tiếng Anh); quy tắc mã sửa lựa chọn sai: regex tóm tắt, `_is_small_talk`, ép về tài liệu khi Note có tệp, sửa ngôn ngữ |
-| Prompt theo provider | `load_prompt(name, profile)` dùng `prompts/<name>.ollama.md` nếu có (hiện chưa có tệp nào) |
 | Viết lại câu hỏi | Gọi model khi có lịch sử; lịch sử đã bỏ phần "Nguồn" và tên tệp để không thu hẹp phạm vi sai |
 | Phạm vi tệp | `resolve_document(strict=True)` cho câu gốc, `strict=False` cho câu viết lại |
 | Truy xuất đa truy vấn | Câu viết lại + câu gốc + câu hỏi con + bản tiếng Anh; vector và BM25 chạy song song trong LangGraph |

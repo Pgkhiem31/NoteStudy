@@ -57,7 +57,7 @@ Câu hỏng: baseline: S12, W03, W08, W13. p2a: W03, W08, W13.
 - Nghiêm trọng nhất: **S15** (hỏi tin nhắn có mã hóa đầu cuối không, tài liệu không nói) không còn từ chối mà trả lời "mã hóa bằng UTF-8", tức là bịa. Bắt buộc chép trích dẫn khiến mô hình luôn tìm một câu để chép.
 - 10 trong 90 trích dẫn không có nguyên văn trong đoạn nào.
 - Truy xuất giống hệt baseline, nên chênh lệch hoàn toàn do bước sinh câu trả lời.
-- **Quyết định:** xóa `rag_answer.ollama.md`, gỡ `QuotedAnswerPayload` và `_from_quoted`. Giữ cơ chế `prompts/<tên>.<provider>.md` để thử các bản riêng sau này mà không ảnh hưởng Gemini.
+- **Quyết định:** xóa `rag_answer.ollama.md`, gỡ `QuotedAnswerPayload` và `_from_quoted`. Giữ cơ chế `prompts/<tên>.<provider>.md` để thử các bản riêng sau này mà không ảnh hưởng Gemini (gỡ ngày 2026-12-12 vì không dùng).
 
 ## Mã hiện tại (2026-12-12)
 

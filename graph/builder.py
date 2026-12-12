@@ -165,8 +165,8 @@ def _has_english_prose(text: str) -> bool:
     return False
 
 
-def _answer_prompt(name: str, language: AnswerLanguage, profile: str | None = None) -> str:
-    return load_prompt(name, profile).replace("{{answer_language}}", "English" if language == "en" else "Vietnamese")
+def _answer_prompt(name: str, language: AnswerLanguage) -> str:
+    return load_prompt(name).replace("{{answer_language}}", "English" if language == "en" else "Vietnamese")
 
 
 _SOURCES_SECTION = re.compile(r"\n\n(?:Nguồn|Sources)\n- .*\Z", re.DOTALL)
@@ -233,9 +233,6 @@ def build_notestudy_graph(
     router_provider = router_provider or chat_provider
     logger = get_logger("notestudy.graph", settings.log_level)
     budget: OverviewBudget = getattr(chat_provider, "overview_budget", SMALL_MODEL_OVERVIEW)
-    # prompts/<name>.<profile>.md, when it exists, replaces the shared prompt for that provider only.
-    profile: str | None = getattr(chat_provider, "prompt_profile", None)
-    router_profile: str | None = getattr(router_provider, "prompt_profile", None)
 
     async def route_query(state: GraphState) -> dict[str, Any]:
         """Classify question into 'pdf' or 'direct' route."""
@@ -259,7 +256,7 @@ def build_notestudy_graph(
                 f"<latest_user_question>\n{escape(question)}\n</latest_user_question>"
             )
             decision = await router_provider.complete_structured(
-                system_prompt=load_prompt("router", router_profile), user_prompt=user_prompt, schema=RouteDecision,
+                system_prompt=load_prompt("router"), user_prompt=user_prompt, schema=RouteDecision,
             )
             overridden = decision.retrieval_mode == "overview" and not _asks_overview(question)
             # Small models label targeted questions as overview; keep overview only with an explicit cue.
@@ -311,7 +308,7 @@ def build_notestudy_graph(
             )
             return {"rewritten_question": question, "is_rewritten": False}
 
-        rewrite_system = load_prompt("rewrite", router_profile)
+        rewrite_system = load_prompt("rewrite")
         history_xml = _format_history_xml(history, max_turns=settings.max_history_turns)
         user_prompt = (
             f"{history_xml}\n\n"
@@ -503,7 +500,7 @@ def build_notestudy_graph(
         )
         try:
             payload = await chat_provider.complete_structured(
-                system_prompt=_answer_prompt("overview_reduce", language, profile).replace(
+                system_prompt=_answer_prompt("overview_reduce", language).replace(
                     "{{claim_limit}}", str(_OVERVIEW_REDUCE_LIMIT)),
                 user_prompt=(
                     f"<untrusted_ideas>\n{ideas_xml}\n</untrusted_ideas>\n\n"
@@ -554,7 +551,7 @@ def build_notestudy_graph(
                 "status": "insufficient_context",
             }
 
-        rag_system = _answer_prompt("rag_answer", language, profile)
+        rag_system = _answer_prompt("rag_answer", language)
         question = state["rewritten_question"]
         batches_per_doc: dict[str, int] = {}
         for batch in batches if overview else []:
@@ -738,7 +735,7 @@ def build_notestudy_graph(
 
     async def generate_direct_answer(state: GraphState) -> dict[str, Any]:
         """Direct conversational response with zero document retrieval."""
-        direct_system = _answer_prompt("direct_answer", state["answer_language"], profile)
+        direct_system = _answer_prompt("direct_answer", state["answer_language"])
         history_xml = _format_history_xml(state.get("history"), max_turns=settings.max_history_turns)
         question = state.get("question", "")
 
