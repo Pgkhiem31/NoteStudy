@@ -20,7 +20,7 @@ const dateFormat = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeSt
 
 type Message = { id: string; time?: string } & (
   | { kind: "question"; text: string }
-  | { kind: "answer"; answer: Answer }
+  | { kind: "answer"; answer: Answer; unsaved?: boolean }
   | { kind: "error"; text: string; canSwitch: boolean }
 );
 type LocalUpload = { id: number; file: File; status: "waiting" | "uploading" | "error"; error?: string };
@@ -28,7 +28,7 @@ type LocalUpload = { id: number; file: File; status: "waiting" | "uploading" | "
 function exchangeMessages(exchange: NoteExchange): Message[] {
   return [
     { kind: "question", id: exchange.id + ":question", text: exchange.question, time: exchange.asked_at },
-    { kind: "answer", id: exchange.id + ":answer", answer: exchange.answer, time: exchange.answered_at },
+    { kind: "answer", id: exchange.id + ":answer", answer: exchange.answer, time: exchange.answered_at, unsaved: exchange.id === 0 },
   ];
 }
 
@@ -184,7 +184,9 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
       const exchange = await ask(noteId, text, provider,
         used.length < documents.length ? used.map((document) => document.doc_id) : undefined);
       const [savedQuestion, answer] = exchangeMessages(exchange);
-      setMessages((items) => [...items.map((item) => item.id === id ? { ...savedQuestion, id } : item), answer]);
+      // An unsaved exchange has id 0 for every answer, so its answer takes the draft's id to stay unique.
+      setMessages((items) => [...items.map((item) => item.id === id ? { ...savedQuestion, id } : item),
+        exchange.id === 0 ? { ...answer, id: id + ":answer" } : answer]);
     } catch (error) {
       setMessages((items) => [...items, {
         id: id + ":error", kind: "error",
@@ -342,7 +344,8 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
                 </div>}
                 {messages.map((message) => <article key={message.id}
                   className={"message-card " + (message.kind === "question" ? "user-msg" : message.kind === "error" ? "assistant-msg error-msg" : "assistant-msg")}>
-                  {message.kind === "answer" ? <AnswerContent answer={message.answer} /> : <>
+                  {message.kind === "answer" ? <><AnswerContent answer={message.answer} />
+                    {message.unsaved && <p className="status-bar" role="status">Câu trả lời này chưa được lưu vào lịch sử, nên sẽ mất khi tải lại trang.</p>}</> : <>
                     <div className="message-role">{message.kind === "question" ? "Bạn" : "Chưa có câu trả lời"}</div>
                     <div className="message-text">{message.text}</div>
                     {message.kind === "error" && message.canSwitch && <button type="button" className="btn btn-quiet" onClick={() => {

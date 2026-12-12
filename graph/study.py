@@ -6,7 +6,8 @@ import asyncio
 import random
 import re
 from collections.abc import Sequence
-from typing import Literal
+from xml.sax.saxutils import escape
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -22,6 +23,8 @@ StudyKind = Literal["quiz", "flashcards", "mindmap"]
 DEFAULT_COUNT: dict[str, int] = {"quiz": 5, "flashcards": 10, "mindmap": 6}
 MAX_COUNT: dict[str, int] = {"quiz": 10, "flashcards": 20, "mindmap": 8}
 _READ_LIMIT = 400  # chunks read per file; the excerpts are then spread over the whole file
+_SECTIONS = 4  # a quiz reads each file in up to this many consecutive parts to find its concepts
+_SUPPORT = 3  # chunks shown with a concept when its question is written
 
 
 class QuizDraft(BaseModel):
@@ -46,6 +49,22 @@ class BranchDraft(BaseModel):
 
 class QuizPayload(BaseModel):
     items: list[QuizDraft]
+
+
+class ConceptDraft(BaseModel):
+    name: str
+    definition: str
+    chunk_id: str
+
+
+class ConceptsPayload(BaseModel):
+    concepts: list[ConceptDraft]
+
+
+class Concept(NamedTuple):
+    name: str
+    definition: str
+    chunk: PersistedBM25Chunk
 
 
 class CardsPayload(BaseModel):
@@ -99,6 +118,22 @@ def _clean(text: str) -> str:
     return " ".join(_CHUNK_MENTION.sub("", text).split())
 
 
+def _evidence(excerpts: Sequence[PersistedBM25Chunk], budget: OverviewBudget) -> dict[str, PersistedBM25Chunk]:
+    # One call has to fit the model's window, so a long excerpt is cut to its share of the character budget.
+    room = budget.chars // len(excerpts)
+    return {f"C{index}": chunk.model_copy(update={"content": vietnamese_names(chunk.content)[:room]})
+            for index, chunk in enumerate(excerpts, start=1)}
+
+
+# Said again after the excerpts: a small model follows the language of the text it just read.
+_IN_VIETNAMESE = "\n\nWrite every field in Vietnamese, even when the excerpts are in English."
+
+
+def _source(evidence: dict[str, PersistedBM25Chunk], chunk_id: str) -> StudySource | None:
+    chunk = evidence.get(chunk_id.strip())
+    return StudySource(filename=chunk.filename, page_number=chunk.page_number) if chunk else None
+
+
 async def _generate(
     *,
     kind: StudyKind,
@@ -106,47 +141,153 @@ async def _generate(
     chat_provider: StructuredChatProvider,
     budget: OverviewBudget,
     excerpts: Sequence[PersistedBM25Chunk],
-    rng: random.Random,
+    concepts: Sequence[Concept] = (),
 ) -> StudyResult:
-    """One model call over the given excerpts; items whose source is not one of them are dropped."""
-    # One call has to fit the model's window, so a long excerpt is cut to its share of the character budget.
-    room = budget.chars // len(excerpts)
-    evidence = {f"C{index}": chunk.model_copy(update={"content": vietnamese_names(chunk.content)[:room]})
-                for index, chunk in enumerate(excerpts, start=1)}
-    schema = {"quiz": QuizPayload, "flashcards": CardsPayload, "mindmap": MindmapPayload}[kind]
+    """Flashcards or mind map: one model call over the given excerpts; items whose source is not one of them are dropped.
+
+    With concepts, excerpts[i] is the chunk of concepts[i] and the model is told to build the deck or map around them."""
+    evidence = _evidence(excerpts, budget)
+    plan = "".join(f"C{index}: {c.name} - {c.definition}\n" for index, c in enumerate(concepts, start=1))
+    schema = {"flashcards": CardsPayload, "mindmap": MindmapPayload}[kind]
     payload = await chat_provider.complete_structured(
         system_prompt=load_prompt(f"study_{kind}").replace("{{count}}", str(count)),
-        # Said again after the excerpts: a small model follows the language of the text it just read.
-        user_prompt=_format_pdf_context_xml(evidence) + "\n\nWrite every field in Vietnamese, even when the excerpts are in English.",
+        user_prompt=(f"<concepts>\n{plan}</concepts>\n" if plan else "") + _format_pdf_context_xml(evidence) + _IN_VIETNAMESE,
         schema=schema,
     )
-
-    def source(chunk_id: str) -> StudySource | None:
-        chunk = evidence.get(chunk_id.strip())
-        return StudySource(filename=chunk.filename, page_number=chunk.page_number) if chunk else None
-
     result = StudyResult(kind=kind, excerpts=len(excerpts))
-    if isinstance(payload, QuizPayload):
-        for draft in payload.items[:count]:
-            options = [_clean(option) for option in draft.options]
-            origin = source(draft.chunk_id)
-            if not origin or not all(options) or len({option.casefold() for option in options}) < 4:
-                continue
-            order = list(range(4))
-            rng.shuffle(order)  # models tend to put the right answer in the same place
-            result.quiz.append(QuizQuestion(
-                question=_clean(draft.question), options=[options[index] for index in order],
-                answer=order.index(draft.answer), explanation=_clean(draft.explanation), source=origin))
-    elif isinstance(payload, CardsPayload):
+    if isinstance(payload, CardsPayload):
         result.cards = [Flashcard(front=_clean(draft.front), back=_clean(draft.back), source=origin)
-                        for draft in payload.items[:count] if (origin := source(draft.chunk_id))
+                        for draft in payload.items[:count] if (origin := _source(evidence, draft.chunk_id))
                         and _clean(draft.front) and _clean(draft.back)]
     else:
         result.title = _clean(payload.title)
         result.branches = [MindmapBranch(label=_clean(draft.label), points=[p for p in map(_clean, draft.points) if p],
                                          source=origin)
-                           for draft in payload.branches[:count] if (origin := source(draft.chunk_id))
+                           for draft in payload.branches[:count] if (origin := _source(evidence, draft.chunk_id))
                            and _clean(draft.label) and any(map(_clean, draft.points))]
+    return result
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w{3,}", text.casefold()))
+
+
+def _pick_concepts(found: Sequence[Concept], count: int) -> list[Concept]:
+    """Same concept named in several parts counts once and ranks higher; the pick keeps the order of the material."""
+    groups: dict[str, list[Concept]] = {}
+    for concept in found:
+        groups.setdefault(" ".join(sorted(_words(concept.name))) or concept.name.casefold(), []).append(concept)
+    ranked = sorted(groups.values(), key=lambda group: -len(group))[:count]  # stable: ties keep material order
+    chosen = [group[0] for group in ranked]
+    return sorted(chosen, key=lambda c: (c.chunk.page_number, c.chunk.chunk_index))
+
+
+def _support(concept: Concept, rows: Sequence[PersistedBM25Chunk]) -> list[PersistedBM25Chunk]:
+    """The chunk the concept came from plus the chunks of the file that share the most words with it."""
+    words = _words(f"{concept.name} {concept.definition}")
+    others = [(len(words & _words(row.content)), row) for row in rows if row.chunk_id != concept.chunk.chunk_id]
+    best = [row for score, row in sorted(others, key=lambda pair: -pair[0])[:_SUPPORT - 1] if score]
+    return sorted([concept.chunk, *best], key=lambda c: (c.page_number, c.chunk_index))
+
+
+async def _find_concepts(
+    *, rows: Sequence[PersistedBM25Chunk], count: int, chat_provider: StructuredChatProvider,
+    budget: OverviewBudget, gate: asyncio.Semaphore, avoid: Sequence[str] = (),
+) -> tuple[list[Concept], int]:
+    """Read the file part by part and name what a student must understand; returns the concepts and the chunks read."""
+    parts = max(1, min(_SECTIONS, budget.batches, len(rows) // budget.chunks))
+    size = -(-len(rows) // parts)
+    sections = [_spread(rows[start:start + size], budget.chunks) for start in range(0, len(rows), size)]
+    per_part = min(6, max(3, -(-count * 2 // len(sections))))
+    # What an earlier deck of this note already asked, so "make again" brings new material.
+    covered = "".join(f"<already_covered>{escape(item)}</already_covered>\n" for item in avoid)
+
+    async def read(excerpts: Sequence[PersistedBM25Chunk]) -> list[Concept]:
+        evidence = _evidence(excerpts, budget)
+        async with gate:
+            payload = await chat_provider.complete_structured(
+                system_prompt=load_prompt("study_concepts").replace("{{count}}", str(per_part)),
+                user_prompt=covered + _format_pdf_context_xml(evidence) + _IN_VIETNAMESE, schema=ConceptsPayload)
+        whole = {label: next(c for c in excerpts if c.chunk_id == cut.chunk_id) for label, cut in evidence.items()}
+        return [Concept(_clean(draft.name), _clean(draft.definition), whole[draft.chunk_id.strip()])
+                for draft in payload.concepts[:per_part]
+                if draft.chunk_id.strip() in whole and _clean(draft.name) and _clean(draft.definition)]
+
+    outcomes = await asyncio.gather(*(read(section) for section in sections), return_exceptions=True)
+    for outcome in outcomes:
+        if not isinstance(outcome, (list, ExternalServiceError)):
+            raise outcome  # a bug, not a model failure
+    found = [concept for outcome in outcomes if isinstance(outcome, list) for concept in outcome]
+    if not found:
+        errors = [outcome for outcome in outcomes if isinstance(outcome, ExternalServiceError)]
+        if errors:
+            raise errors[0]
+    return _pick_concepts(found, count), sum(len(section) for section in sections)
+
+
+async def _guided(
+    *, kind: StudyKind, files: Sequence[Sequence[PersistedBM25Chunk]], count: int, chat_provider: StructuredChatProvider,
+    budget: OverviewBudget, gate: asyncio.Semaphore, avoid: Sequence[str] = (),
+) -> StudyResult:
+    """Flashcards or mind map built around the concepts of the files; without any concept it reads spread excerpts."""
+    per_file = count if kind == "flashcards" else max(2, -(-count * 2 // len(files)))
+    found = await asyncio.gather(*(_find_concepts(rows=rows, count=per_file, chat_provider=chat_provider, budget=budget,
+                                                  gate=gate, avoid=avoid) for rows in files), return_exceptions=True)
+    for outcome in found:
+        if not isinstance(outcome, (tuple, ExternalServiceError)):
+            raise outcome  # a bug, not a model failure
+    # A file whose concepts could not be read still gets its deck or map from spread excerpts below.
+    concepts = [concept for outcome in found if isinstance(outcome, tuple) for concept in outcome[0]][:budget.chunks]
+    if concepts:
+        excerpts = [concept.chunk for concept in concepts]
+    else:
+        spread = max(1, budget.chunks // len(files))
+        excerpts = [chunk for rows in files for chunk in _spread(rows, spread)]
+    async with gate:
+        return await _generate(kind=kind, count=count, chat_provider=chat_provider, budget=budget,
+                               excerpts=excerpts, concepts=concepts)
+
+
+async def _quiz(
+    *, rows: Sequence[PersistedBM25Chunk], count: int, chat_provider: StructuredChatProvider,
+    budget: OverviewBudget, gate: asyncio.Semaphore, rng: random.Random, avoid: Sequence[str] = (),
+) -> StudyResult:
+    """Name the concepts of one file first, then write one question for each from the chunks that explain it."""
+    concepts, read = await _find_concepts(rows=rows, count=count, chat_provider=chat_provider, budget=budget,
+                                            gate=gate, avoid=avoid)
+    result = StudyResult(kind="quiz", excerpts=read)
+
+    async def ask(concept: Concept) -> list[QuizQuestion]:
+        evidence = _evidence(_support(concept, rows), budget)
+        related = "; ".join(other.name for other in concepts if other is not concept)
+        async with gate:
+            payload = await chat_provider.complete_structured(
+                system_prompt=load_prompt("study_quiz").replace("{{count}}", "1"),
+                user_prompt=(f"<concept>{concept.name}: {concept.definition}</concept>\n"
+                             f"<other_concepts>{related}</other_concepts>\n" + _format_pdf_context_xml(evidence) + _IN_VIETNAMESE),
+                schema=QuizPayload)
+        questions = []
+        for draft in payload.items[:1]:
+            options = [_clean(option) for option in draft.options]
+            origin = _source(evidence, draft.chunk_id)
+            if not origin or not all(options) or len({option.casefold() for option in options}) < 4:
+                continue
+            order = list(range(4))
+            rng.shuffle(order)  # models tend to put the right answer in the same place
+            questions.append(QuizQuestion(
+                question=_clean(draft.question), options=[options[index] for index in order],
+                answer=order.index(draft.answer), explanation=_clean(draft.explanation), source=origin))
+        return questions
+
+    outcomes = await asyncio.gather(*(ask(concept) for concept in concepts), return_exceptions=True)
+    for outcome in outcomes:
+        if not isinstance(outcome, (list, ExternalServiceError)):
+            raise outcome  # a bug, not a model failure
+        if isinstance(outcome, list):
+            result.quiz += outcome
+    errors = [outcome for outcome in outcomes if isinstance(outcome, ExternalServiceError)]
+    if errors and not result.quiz:
+        raise errors[0]
     return result
 
 
@@ -159,7 +300,10 @@ async def make_study(
     filters: SearchFilters,
     doc_ids: Sequence[str],
     rng: random.Random | None = None,
+    avoid: Sequence[str] = (),
 ) -> StudyResult:
+    """avoid: questions, card fronts or topics of earlier items; a quiz or a deck steers away from them."""
+    avoid = [] if kind == "mindmap" else list(avoid)[:30]  # one map must show the whole material
     count = min(count or DEFAULT_COUNT[kind], MAX_COUNT[kind])
     budget = getattr(chat_provider, "overview_budget", SMALL_MODEL_OVERVIEW)
     rng = rng or random.Random()
@@ -173,22 +317,19 @@ async def make_study(
     if not files:
         raise ExternalServiceError("Chưa có nội dung để tạo bài ôn tập từ các tài liệu đã chọn.",
                                    log_message="Study request found no chunks", status_code=422)
-    if kind == "mindmap" or len(files) == 1:
-        # One map shows the whole material; with one file there is nothing to share out.
-        per_file = max(1, budget.chunks // len(files))
-        calls = [([chunk for rows in files for chunk in _spread(rows, per_file)], count)]
-    else:
-        # One call per file with its share of the items, so a file cannot be left out of the quiz or the deck.
-        shares = [count // len(files) + (index < count % len(files)) for index in range(len(files))]
-        calls = [(_spread(rows, budget.chunks), share) for rows, share in zip(files, shares) if share]
     gate = asyncio.Semaphore(budget.parallel)
-
-    async def one(excerpts: Sequence[PersistedBM25Chunk], share: int) -> StudyResult:
-        async with gate:
-            return await _generate(kind=kind, count=share, chat_provider=chat_provider, budget=budget,
-                                   excerpts=excerpts, rng=rng)
-
-    outcomes = await asyncio.gather(*(one(*call) for call in calls), return_exceptions=True)
+    if kind == "quiz":
+        # One quiz per file with its share of the questions, so a file cannot be left out.
+        shares = [count // len(files) + (index < count % len(files)) for index in range(len(files))]
+        jobs = [_quiz(rows=rows, count=share, chat_provider=chat_provider, budget=budget, gate=gate, rng=rng, avoid=avoid)
+                for rows, share in zip(files, shares) if share]
+    else:
+        # One map shows the whole material, so all files go to one call; a deck is shared out file by file.
+        shares = [count // len(files) + (index < count % len(files)) for index in range(len(files))]
+        groups = [(files, count)] if kind == "mindmap" else [([rows], share) for rows, share in zip(files, shares) if share]
+        jobs = [_guided(kind=kind, files=group, count=share, chat_provider=chat_provider, budget=budget, gate=gate, avoid=avoid)
+                for group, share in groups]
+    outcomes = await asyncio.gather(*jobs, return_exceptions=True)
     results = [outcome for outcome in outcomes if isinstance(outcome, StudyResult)]
     errors = [outcome for outcome in outcomes if isinstance(outcome, ExternalServiceError)]
     if not results and errors:

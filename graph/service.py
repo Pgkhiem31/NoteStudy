@@ -92,11 +92,15 @@ class GraphService:
             "sources": final_state.get("citations", []),
             "coverage_note": final_state.get("coverage_note", ""),
             "status": final_state.get("status", "ok"),
+            # Where the model's context and the reranked candidates came from, best first: lets evals score
+            # retrieval apart from the answer.
+            "context_pages": [(c.filename, c.page_number) for c in final_state.get("final_chunks") or []],
+            "candidate_pages": [(c.filename, c.page_number) for c in final_state.get("reranked_results") or []],
         }
 
     async def study(self, *, kind: StudyKind, count: int | None, filters: SearchFilters,
-                    doc_ids: list[str]) -> StudyResult:
+                    doc_ids: list[str], avoid: list[str] | None = None) -> StudyResult:
         """Make a quiz, flashcards or mind map from the given files of the note."""
         assert self._corpus_reader is not None
         return await make_study(kind=kind, count=count, chat_provider=self._chat_provider,
-                                corpus_reader=self._corpus_reader, filters=filters, doc_ids=doc_ids)
+                                corpus_reader=self._corpus_reader, filters=filters, doc_ids=doc_ids, avoid=avoid or [])

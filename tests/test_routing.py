@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from config.errors import ExternalServiceError
+from config.errors import ValidationError as NoteStudyValidationError
 from graph.service import GraphService
 from graph.state import (
     ClaimItem,
@@ -18,7 +19,7 @@ from graph.state import (
 )
 from ingest.models import DocumentMetadata
 from retrieval.fusion import ReciprocalRankFusion
-from retrieval.models import PersistedBM25Chunk, RetrievedChunk, SearchFilters
+from retrieval.models import PersistedBM25Chunk, RerankedChunk, RetrievedChunk, SearchFilters
 from tests.conftest import (
     MockEmbeddingProvider,
     MockKeywordRetriever,
@@ -250,12 +251,12 @@ async def test_overview_reads_ordered_filtered_chunks_and_cites_each_batch(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("question", "language_code", "language"), [
-    ("Chào bạn, bạn làm được gì?", "vi", "Vietnamese"),
-    ("Tóm tắt lịch sử toán học.", "vi", "Vietnamese"),
-    ("Summarize the history of mathematics.", "en", "English"),
+@pytest.mark.parametrize(("question", "language_code", "language", "selected"), [
+    ("Chào bạn, bạn làm được gì?", "vi", "Vietnamese", True),  # small talk stays direct inside a notebook
+    ("Tóm tắt lịch sử toán học.", "vi", "Vietnamese", False),  # general knowledge only without a selected file
+    ("Summarize the history of mathematics.", "en", "English", False),
 ])
-async def test_routing_direct_branch_zero_retrieval(test_settings, question, language_code, language):
+async def test_routing_direct_branch_zero_retrieval(test_settings, question, language_code, language, selected):
     class DirectChat(MockStructuredChatProvider):
         async def complete_text(self, *, system_prompt, user_prompt):
             assert f"natural {language}" in system_prompt
@@ -283,7 +284,7 @@ async def test_routing_direct_branch_zero_retrieval(test_settings, question, lan
 
     res = await service.run(
         question=question,
-        filters=SearchFilters(doc_id="selected-document"),
+        filters=SearchFilters(doc_id="selected-document") if selected else SearchFilters(),
     )
 
     assert res["route"] == "direct"
@@ -786,3 +787,155 @@ async def test_keyword_only_answers_say_semantic_search_was_unavailable(test_set
     result = await service.run(question=question)
     assert result["claims"]
     assert words in result["coverage_note"]
+
+
+@pytest.mark.parametrize(("language", "words"), [("vi", "1/3 phần (1 đoạn) không đọc được"), ("en", "1/3 parts (1 excerpts) could not be read")])
+async def test_overview_says_which_batches_could_not_be_read(test_settings, language, words):
+    from retrieval.models import OverviewBudget
+
+    rows = [PersistedBM25Chunk(chunk_id=f"c{i}", doc_id="doc1", filename="tailieu.pdf", page_number=i + 1,
+                               chunk_index=0, content=f"Ý số {i + 1}.", term_freqs={"y": 1}, doc_len=1)
+            for i in range(3)]
+
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+            return rows[offset:offset + limit]
+
+    class FlakyChat(MockStructuredChatProvider):
+        overview_budget = OverviewBudget(batches=3, chunks=1, chars=10_000, parallel=1)
+
+        async def complete_structured(self, *, system_prompt, user_prompt, schema):
+            if schema is not GroundedAnswerPayload or "<overview_batch>" not in user_prompt:
+                return await super().complete_structured(system_prompt=system_prompt, user_prompt=user_prompt, schema=schema)
+            text = ElementTree.fromstring(f"<r>{user_prompt}</r>").find(".//chunk").text.strip()
+            if text == "Ý số 2.":
+                raise ExternalServiceError("timeout")
+            return GroundedAnswerPayload(claims=[ClaimItem(text=text, chunk_ids=["C1"])])
+
+    chat = FlakyChat()
+    chat.route_response = RouteDecision(route="pdf", answer_language=language, retrieval_mode="overview")
+    service = GraphService(
+        settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+        vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+        fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus(),
+    )
+    result = await service.run(question="Tóm tắt tài liệu" if language == "vi" else "Summarize the document")
+    assert [claim.text for claim in result["claims"]] == ["Ý số 1.", "Ý số 3."]
+    assert words in result["coverage_note"]
+
+
+def test_a_provider_prompt_wins_over_the_shared_one_only_where_it_exists(tmp_path, monkeypatch):
+    import prompts.loader as loader
+
+    (tmp_path / "rag_answer.md").write_text("shared", encoding="utf-8")
+    (tmp_path / "rag_answer.ollama.md").write_text("for ollama", encoding="utf-8")
+    monkeypatch.setattr(loader, "_PROMPTS_DIR", tmp_path)
+    loader.load_prompt.cache_clear()
+    try:
+        assert loader.load_prompt("rag_answer", "ollama") == "for ollama"
+        assert loader.load_prompt("rag_answer") == loader.load_prompt("rag_answer", "gemini") == "shared"
+        assert loader.load_prompt("rag_answer", "../rag_answer") == "shared"  # a profile cannot leave the folder
+    finally:
+        loader.load_prompt.cache_clear()
+
+
+async def test_the_graph_asks_for_the_prompt_of_its_providers_profile(test_settings, monkeypatch):
+    import graph.builder as builder
+
+    asked = []
+    real = builder.load_prompt
+    monkeypatch.setattr(builder, "load_prompt", lambda name, profile=None: asked.append((name, profile)) or real(name))
+
+    class OllamaLike(MockStructuredChatProvider):
+        prompt_profile = "ollama"
+
+    hit = RetrievedChunk(chunk_id="k1", doc_id="d", filename="a.pdf", page_number=1, chunk_index=0,
+                         content="Nội dung kiểm thử mẫu từ tài liệu.", score=1, source="keyword")
+    service = GraphService(settings=test_settings, chat_provider=OllamaLike(), embedder=MockEmbeddingProvider(),
+                           vector_retriever=MockVectorRetriever([hit]), keyword_retriever=MockKeywordRetriever([hit]),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker())
+    await service.run(question="Nội dung là gì?")
+    assert ("router", "ollama") in asked and ("rag_answer", "ollama") in asked
+
+
+
+@pytest.mark.parametrize("question", [
+    "Hãy vẽ luồng xử lí hiện tại ở phần hỏi đáp từ lúc người dùng upload file cho tới khi nhận được answer",
+    "Tóm tắt lịch sử toán học.",
+    "Thủ đô của nước Pháp là gì?",
+])
+async def test_inside_a_notebook_only_small_talk_is_answered_without_the_documents(test_settings, question):
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="direct", reason="about_the_assistant", answer_language="vi")
+    vector_retriever = MockVectorRetriever([])
+    service = GraphService(settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+                           vector_retriever=vector_retriever, keyword_retriever=MockKeywordRetriever([]),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker())
+    res = await service.run(question=question, filters=SearchFilters(doc_id="selected-document"))
+    assert res["route"] == "pdf" and "direct_overridden_in_notebook" in res["route_reason"]
+    assert vector_retriever.last_filters is not None  # it searched the notebook
+    assert res["insufficient_context"] and res["sources"] == []  # nothing found: says so instead of guessing
+
+
+@pytest.mark.parametrize(("question", "small_talk"), [
+    ("Xin chào, bạn giúp được tôi những gì?", True), ("chao ban", True), ("Cảm ơn nhé!", True),
+    ("Hello, what can you do?", True), ("Bạn là ai?", True),
+    ("Chào thầy, cho em hỏi hạn nộp bài tập lớn là khi nào và nộp ở đâu, gửi qua email hay nộp trên hệ thống ạ?", False),
+    ("Luồng xử lý của hệ thống là gì?", False), ("Hi-Fi là gì?", False),
+])
+def test_small_talk_is_recognized_with_or_without_accents(question, small_talk):
+    from graph.builder import _is_small_talk
+    assert _is_small_talk(question) == small_talk
+
+
+HISTORY_WITH_CITATIONS = [
+    {"role": "user", "content": "Tóm tắt giới hạn hàm hai biến"},
+    {"role": "assistant", "content": "## 1. Giải tích (Chuong 1.pdf)\n\n- Giới hạn dọc theo hai đường. [Chuong 1.pdf, trang 34]"
+                                     "\n\n## 2. Chuong 2.pdf\n\n- Đạo hàm riêng. [Chuong 2.pdf, trang 3]"
+                                     "\n\n\nNguồn\n- Chuong 1.pdf (trang 34)\n- Chuong 2.pdf (trang 3)"},
+]
+
+
+async def test_earlier_answers_reach_the_rewriter_without_file_names(test_settings):
+    prompts = []
+
+    class Recording(MockStructuredChatProvider):
+        async def complete_structured(self, *, system_prompt, user_prompt, schema):
+            if schema is RewriteResult:
+                prompts.append(user_prompt)
+            return await super().complete_structured(system_prompt=system_prompt, user_prompt=user_prompt, schema=schema)
+
+    service = GraphService(settings=test_settings, chat_provider=Recording(), embedder=MockEmbeddingProvider(),
+                           vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker())
+    await service.run(question="Còn đạo hàm thì sao?", history=HISTORY_WITH_CITATIONS)
+    assert "Giới hạn dọc theo hai đường." in prompts[0] and "Đạo hàm riêng." in prompts[0]
+    assert ".pdf" not in prompts[0] and "Nguồn" not in prompts[0]
+
+
+async def test_a_file_name_the_rewriter_adds_neither_narrows_nor_breaks_the_ticked_scope(test_settings):
+    """Seen on the app: the rewriter copied "Chuong 1.pdf" from history into "summarize the file", so a two-file
+    summary became Chuong 1 only, and with only Chuong 2 ticked the question failed with "file not found"."""
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language="vi")
+    chat.rewrite_response = RewriteResult(standalone_question="Tóm tắt các ý chính trong Chuong 1.pdf", is_rewritten=True)
+    vector_retriever = MockVectorRetriever([])
+    service = GraphService(settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+                           vector_retriever=vector_retriever, keyword_retriever=MockKeywordRetriever([]),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker())
+    chapter_two = [DocumentMetadata(doc_id="c2", filename="Chuong 2.pdf", page_count=39, chunk_count=44)]
+    result = await service.run(question="Giới hạn được định nghĩa thế nào?", history=HISTORY_WITH_CITATIONS,
+                               filters=SearchFilters(doc_ids=["c2"]), documents=chapter_two)
+    assert result["status"] in ("ok", "insufficient_context")  # no "file not found" error
+    assert vector_retriever.last_filters.doc_ids == ["c2"]
+    with pytest.raises(NoteStudyValidationError):  # a name the student typed is still checked
+        await service.run(question="Tóm tắt Chuong 1.pdf", filters=SearchFilters(doc_ids=["c2"]), documents=chapter_two)
+
+
+@pytest.mark.parametrize(("question", "summary"), [
+    ("Hãy tóm tắt những ý chính có trên file", True), ("Tóm tắt tài liệu", True), ("tóm tắt tệp này", True),
+    ("Tóm tắt những ý chính của tài liệu này", True), ("Tóm tắt chương 2 về đạo hàm", False),
+])
+def test_whole_file_summary_requests_skip_the_rewriter(question, summary):
+    from graph.builder import _document_summary_language
+    assert (_document_summary_language(question) == "vi") == summary

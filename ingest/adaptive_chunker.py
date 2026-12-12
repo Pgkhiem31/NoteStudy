@@ -53,10 +53,35 @@ def _is_heading(line: str) -> bool:
     )
 
 
+_ENUMERATOR = re.compile(r"^(?:#{1,6}\s+|(?:\d+[.):]|\d+(?:\.\d+)+\.?)\s+)")
+_PROSE = re.compile(r"[,;]$|[.!?…]\s+\S")
+
+
+def _is_heading_line(line: str) -> bool:
+    """A heading, but not a numbered sentence such as "4. Publish the result. A count is a target,"."""
+    return _is_heading(line) and not _PROSE.search(_ENUMERATOR.sub("", line, count=1))
+
+
 def is_heading_only(text: str) -> bool:
     """True for a chunk of headings alone, such as a table of contents."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return bool(lines) and all(_is_heading(line) for line in lines)
+    return bool(lines) and all(_is_heading_line(line) for line in lines)
+
+
+# A contents line: some text, then (dots or a pipe or just space) and a page number such as "3", "27" or "iv".
+_TOC_ENTRY = re.compile(r"\S(?:\s*\.{3,}\s*|\s*…+\s*|\s*\|\s*|\s+)(?:\d{1,3}|[ivxlc]{1,6})\s*$", re.IGNORECASE)
+
+
+def is_contents_page_chunk(text: str) -> bool:
+    """True for a chunk that only lists headings or "title ... page" lines: a table of contents or a list of figures.
+
+    Such a chunk matches many questions by its words but holds no fact to cite. Three lines and 80% of them
+    ending in a page number keep a short list of numbered facts from being taken for one.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return is_heading_only(text) or (
+        len(lines) >= 3 and sum(bool(_TOC_ENTRY.search(line)) for line in lines) >= 0.8 * len(lines)
+    )
 
 
 def _is_table_row(line: str) -> bool:

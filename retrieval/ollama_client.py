@@ -16,6 +16,10 @@ from retrieval.structured_json import repair_latex_escapes
 class OllamaChatClient:
     """Run chat completions through Ollama's native API."""
 
+    # Picks prompts/<name>.ollama.md over the shared prompt where one exists (none yet: quote-then-answer was tried
+    # on 2026-12-12 and lowered the eval, see reports/eval-history/README.md).
+    prompt_profile = "ollama"
+
     def __init__(self, settings: Settings, http_client: httpx.AsyncClient | None = None) -> None:
         self._settings = settings
         self._http = http_client
