@@ -17,8 +17,11 @@ def _words(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", plain))
 
 
-def resolve_document(question: str, documents: list[DocumentMetadata]) -> set[str]:
-    """Return explicitly named IDs and ask for a selection if one name identifies several files."""
+def resolve_document(question: str, documents: list[DocumentMetadata], strict: bool = True) -> set[str]:
+    """Return explicitly named IDs and ask for a selection if one name identifies several files.
+
+    strict: a file name that matches no file in scope is an error; off for text the student did not type.
+    """
     query = _words(question)
     mentions: dict[tuple[int, int], set[str]] = {}
     for document in documents:
@@ -44,7 +47,7 @@ def resolve_document(question: str, documents: list[DocumentMetadata]) -> set[st
         spans.append((start, end))
         ids.update(matched)
 
-    if not ids and _FILE_EXTENSION.search(question):
+    if strict and not ids and _FILE_EXTENSION.search(question):
         raise ValidationError("Không tìm thấy tệp đã lập chỉ mục theo tên này. Hãy chọn tệp trong thư viện.",
                               log_message="Named notebook document not ready or not found")
     return ids

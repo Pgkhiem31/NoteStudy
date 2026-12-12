@@ -208,7 +208,7 @@ def build_account_router(
         existing = await files(account, key, doc_id=f"eq.{doc_id}")
         if existing:
             row = existing[0]
-            if row["status"] == "ready" and PurePosixPath(filename).suffix.lower() in {".docx", ".pptx"}:
+            if row["status"] == "ready":  # an index made by an older chunker is rebuilt in place
                 prior = (row["document"] or {}).get("chunking_version")
                 if prior != ingest.chunking_version(filename):
                     updated = await account.write("PATCH", "ns_files", data={"status": "queued", "attempt": None},
@@ -274,7 +274,8 @@ def build_account_router(
         documents = await ready_documents(account, key, request.doc_id, request.doc_ids)
         turns = []
         if settings.max_history_turns:
-            rows = await account.rows("ns_exchanges", note_id=f"eq.{key}", provider=f"eq.{request.chat_provider}",
+            # Any provider's earlier turns count: switching Gemini/Ollama must not cut the conversation.
+            rows = await account.rows("ns_exchanges", note_id=f"eq.{key}",
                                       order="id.desc", limit=(settings.max_history_turns + 1) // 2)
             for row in reversed(rows):
                 turns.append({"role": "user", "content": row["question"]})
@@ -285,10 +286,15 @@ def build_account_router(
                                  filters=SearchFilters(doc_id=request.doc_id, doc_ids=request.doc_ids, tags=[note_tag(key)]),
                                  documents=documents)
         answer = AskResponse.model_validate({**result, "chat_provider": request.chat_provider})
-        rows = await account.write("POST", "ns_exchanges", data={
-            "note_id": key, "question": question, "provider": request.chat_provider,
-            "asked_at": asked_at.isoformat(), "answer": answer.model_dump(mode="json"),
-        })
+        try:
+            rows = await account.write("POST", "ns_exchanges", data={
+                "note_id": key, "question": question, "provider": request.chat_provider,
+                "asked_at": asked_at.isoformat(), "answer": answer.model_dump(mode="json"),
+            })
+        except NoteStudyError:
+            # The answer is already made; id 0 tells the page it was not saved to the history.
+            logger.warning("account_ask_save_failed")
+            return NoteExchange(id=0, question=question, asked_at=asked_at, answered_at=timestamp(), answer=answer)
         return rows[0]
 
     @router.get("/notes/{note_id}/study", response_model=list[StudyEntry])
@@ -312,8 +318,19 @@ def build_account_router(
         if not documents:
             raise HTTPException(400, "Hãy thêm và chọn ít nhất một tài liệu để tạo bài ôn tập.")
         graph = graph_for(request.chat_provider, AccountIndex(account, key))
+        # The earlier items of this kind: "make again" must not repeat them. Best effort: history that cannot be
+        # read only means no steering.
+        try:
+            earlier = await account.rows("ns_study", select="result", note_id=f"eq.{key}", kind=f"eq.{request.kind}",
+                                         order="id.desc", limit=2)
+        except NoteStudyError:
+            earlier = []
+        results = [row.get("result") or {} for row in earlier]
+        avoid = [item.get("question", "") for result in results for item in result.get("quiz", [])] + [
+            item.get("front", "") for result in results for item in result.get("cards", [])]
+        avoid = [text for text in avoid if text]
         result = await graph.study(kind=request.kind, count=request.count, filters=SearchFilters(tags=[note_tag(key)]),
-                                   doc_ids=[doc.doc_id for doc in documents])
+                                   doc_ids=[doc.doc_id for doc in documents], avoid=avoid)
         try:
             rows = await account.write("POST", "ns_study", data={
                 "note_id": key, "kind": result.kind, "result": result.model_dump(mode="json")})

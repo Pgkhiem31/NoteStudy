@@ -1,0 +1,13 @@
+{
+  "run": "20261211T161731Z",
+  "commit": "e6d0f55",
+  "branch": "fix/ask-history-save-failure",
+  "dirty": true,
+  "tests": "203",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "seconds": "12.453",
+  "frontend": "pass",
+  "note": "Test mới: lưu lịch sử hỏi đáp (tích hợp) và hàm thư (đơn vị); kiểm tra đột biến: bỏ bản sửa thì 8 test fail"
+}

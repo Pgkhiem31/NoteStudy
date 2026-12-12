@@ -1,0 +1,13 @@
+{
+  "run": "20261212T105546Z",
+  "commit": "e6d0f55",
+  "branch": "fix/ask-history-save-failure",
+  "dirty": true,
+  "tests": "235",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "seconds": "4.705",
+  "frontend": "pass",
+  "note": "Chunker adaptive-v3: tiêu đề không nhận IP/năm/số thập phân hay câu đánh số; mang tiêu đề sang trang sau (trừ PPTX); tiêu đề dẫn đầu văn bản embed và BM25"
+}

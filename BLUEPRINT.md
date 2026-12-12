@@ -4,15 +4,71 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
-### P-20261213-01 — Parallel Embed-Stage Indexing Pipeline (đã thử và hoàn tác 2-Stage Cross-Page Chunking)
+### P-20261212-05 — Kiểm tra lại luồng hỏi đáp
 
-- **Trạng thái** — Hoàn tất (giữ pipeline đẩy chỉ mục song song, đã hoàn tác 2-stage chunking về `main`) · nhánh `feat/two-stage-chunking-pipeline` · 2026-12-13 (UTC+7).
-- **Yêu cầu** — Giữ lại luồng lập chỉ mục song song (vừa embed vừa đẩy lô Supabase), revert 2-stage cross-page chunking về đúng `main` sau khi thử nghiệm trên PDF thật.
-- **Đã làm**:
-  - **Revert 2-Stage Chunking**: Khôi phục nguyên trạng `ingest/adaptive_chunker.py`, `tests/test_adaptive_chunker.py` và `chunking_version` (`adaptive-v2:...`) giống hệt `main` (`e6d0f55`), do thử nghiệm trên `NoteStudy_Architecture_And_Algorithms.pdf` cho thấy file nhiều sơ đồ/pseudocode kèm running header lặp lại gây 7 chỗ nối nhầm.
-  - **Giữ nguyên Parallel Embed + Stage Pipeline (`retrieval/supabase_store.py`, `ingest/service.py`, `tests/test_batched_index.py`)**: `stage_chunks_batch()`, `finish_document_index()` trên `SupabaseStore` (tương thích ngược `upsert_document_with_chunks()`) và `IngestService._pipeline_embed_and_stage()` (lô 1 `p_first=True` chạy barrier trước, lô 2..N vừa embed vừa đẩy song song 2 worker, hủy sớm fail-fast khi lỗi).
-- **Kiểm tra** — `.venv/bin/pytest -q`: **170 passed** (168 cũ + 2 test pipeline mới); `git diff main -- ingest/adaptive_chunker.py tests/test_adaptive_chunker.py` trống (khớp 100% `main`); `git diff --check` đạt.
-- **Bước tiếp theo** — Commit và push bản cập nhật lên nhánh `feat/two-stage-chunking-pipeline` khi người dùng yêu cầu.
+- **Đã đối chiếu** — Tại `74bd9f6`, nạp mới `api.main` chọn Cohere `rerank-v3.5`. Vector và BM25 lấy tối đa 20 đoạn mỗi truy vấn, RRF k=60 giữ 20, Cohere xếp lại toàn bộ ứng viên rồi lọc mục lục và chọn tối đa 8. Chưa có nhánh quay về RRF nếu Cohere lỗi sau các lần thử lại.
+- **Hoàn tất** — `pytest -q` đạt 229/229. Kiểm thử Cohere dùng phản hồi giả lập. Chưa gọi lại Cohere thật trong lượt này. Không còn bước nào trong phạm vi rà soát.
+
+### P-20261212-05 — Cohere lỗi thì dùng thứ tự RRF
+
+- **Trạng thái:** đã sửa, chưa commit · 2026-12-12.
+- **Lý do:** eval với key Cohere dùng thử: W11, W12 lỗi hẳn (`cohere_rerank rate limited after 4 attempts`) vì `rerank_candidates` không bắt lỗi.
+- **Đã làm:** `graph/builder.py` `rerank_candidates` bắt `ExternalServiceError` (429, quá thời gian chờ, 5xx sau `with_retries`), ghi log `rerank_skipped` và xếp bằng `NoOpReranker` (thứ tự RRF). Không thêm ghi chú cho người dùng: chất lượng như khi chưa có Cohere. Lỗi khác của reranker cục bộ vẫn báo lên như trước. Test `test_a_failed_reranker_falls_back_to_the_rrf_order` (hỏng khi bỏ phần bắt lỗi). `SYSTEM_FLOWS.md` 5.x bước 5, `ARCHITECTURE.md` bảng kỹ thuật.
+- **Kiểm tra:** `tests/record_run.py` 230 passed, frontend pass, lần chạy `20261212T143600Z`.
+- **Còn lại:** vẫn chờ khoảng 3–4 s cho các lần thử lại trước khi chuyển; muốn bỏ thì giảm `max_retries` riêng cho Cohere.
+
+### P-20261212-04 — Gỡ prompt riêng theo provider
+
+- **Trạng thái:** đã gỡ, chưa commit · 2026-12-12. Người dùng xác nhận không dùng.
+- **Đã làm:** `prompts/loader.py` về bản trên `main` (`load_prompt(name)`); bỏ `prompt_profile` ở `retrieval/ollama_client.py` và tham số `profile`/`router_profile` trong `graph/builder.py`; bỏ 2 test trong `tests/test_routing.py`; sửa `ARCHITECTURE.md`, `SYSTEM_FLOWS.md`, README eval-history. Hành vi không đổi: chưa có tệp `prompts/*.<provider>.md` nào.
+- **Kiểm tra:** `tests/record_run.py` 229 passed, frontend pass, lần chạy `20261212T142638Z`.
+
+### P-20261212-03 — Tên frame snake_case bị vẽ thành công thức
+
+- **Trạng thái:** đã sửa, chưa commit · 2026-12-12.
+- **Lỗi (app, exchange 153):** "(frame file_start)" hiện thành công thức nghiêng ($file_s tart$); "(frame file_end). B" bị gộp thành một công thức. Văn bản mô hình trả về không có `$`; `frontend/src/looseMath.ts` coi token có `_` là công thức vì `CODE_NAME` không nhận dấu ngoặc hoặc ngoặc kép bao quanh.
+- **Sửa:** `CODE_NAME` nhận `(`, `[`, `"`, `'` ở đầu và `)`, `]`, `"`, `'` ở cuối; phần tách bỏ các dấu đó. `(x_i)`, `a_n`, `Σ_{i=1}^m f(x_i)` vẫn là công thức.
+- **Kiểm tra:** script tự kiểm 6 ca bằng `node --experimental-strip-types` (bản cũ hỏng 3 ca, đúng như ảnh); frontend chưa có bộ test nên script để ngoài repo. `tests/record_run.py` 231 passed, frontend pass, lần chạy `20261212T141238Z`.
+
+### P-20261212-02 — Thử Cohere rerank trên chỉ mục v2
+
+- **Trạng thái:** đã đo, chưa commit · 2026-12-12. Người dùng đặt `COHERE_API_KEY` trong `.env` (app tự dùng Cohere khi có key).
+- **Đã làm:** `evals/run_eval.py` chọn reranker như `api/main.py` (trước chỉ Local/NoOp).
+- **Kết quả (Ollama `qwen3:4b`):** W 14/17 như NoOp, MRR 0,65 → 0,95; S 18/20 lượt đầu. Lặp 3 lượt: sửa W08, S10, S12; làm hỏng W09, S05 (đủ trang, chỉ đổi thứ tự ngữ cảnh). Thời gian trung vị +1,7 s. Chi tiết: `reports/eval-history/README.md`, mục Cohere.
+- **Rủi ro:** key dùng thử bị 429 sau vài câu liên tiếp; khi đó câu hỏi lỗi hẳn vì graph không quay về thứ tự RRF.
+- **Gemini trên các câu còn hỏng:** `gemini-3.1-flash-lite` + Cohere đạt W08, W09, W13, S05, S12 (2/2 mỗi câu) trên cùng ngữ cảnh: đó là lỗi của `qwen3:4b`. Còn W03 (regex chấm không nhận `\times`) và S10 (trang 6 ngoài top 8). `eval_gemini_cohere_fails_1212.jsonl`.
+- **qwen3:8b + Cohere (người dùng yêu cầu thử):** tải `qwen3:8b` vào `H:\Ollama\models`; `.env` vẫn `qwen3:4b`. W **17/17**, S **17/20** (S05 0/3, S10 0/3, S06 hỏng 1 lượt); trung vị 5,9–6,8 s; 6,2 GB VRAM. Chi tiết: README mục qwen3:8b.
+- **Bước tiếp theo (chờ người dùng):** khi Cohere lỗi thì dùng thứ tự RRF (sửa `rerank_candidates`), hoặc bỏ key; S05/W09 cần sửa prompt (giữ tên định danh, gộp chunk cùng trang).
+
+### P-20261212-01 — Chunker adaptive-v3/v4: tiêu đề mục qua trang và trong văn bản tìm kiếm
+
+- **Trạng thái:** **đã hoàn tác về `adaptive-v2`** theo yêu cầu người dùng (2026-12-12): v4 W 13/17 kém bản cũ 14/17. Giữ lại thay đổi route tải lại (PDF có chỉ mục cũ được lập lại). Phần dưới là lịch sử thử nghiệm.
+- **Lý do (dữ liệu Supabase):** S12 hỏng vì `Report Socket` p10:c0 ("Mất gói UDP…") tiếp nối mục "6. Những khó khăn gặp phải và giải pháp" ở trang 9 nhưng `section_title` = null, nên có trong 20 ứng viên mà rơi khỏi top 8. `section_title` chỉ được ghi, không nơi nào đọc. Nhận diện tiêu đề nhầm câu "192.168.73.255. Hai gói…" và nhiều câu đánh số ("1. Establish scope. Resolve…"). p5:c3 (S07) đã đạt từ chỉ mục v2, không còn là ví dụ.
+- **Đã làm:**
+  - `ingest/adaptive_chunker.py`: `_HEADING` chỉ nhận số mục ngắn (`\d{1,2}`, cấp con `.[1-9]\d?`) nên IP, năm, số thập phân đầu dòng không còn là tiêu đề; câu đánh số (không qua `_is_heading_line`) vẫn mở vùng nhưng không đặt `title`; `chunk_pages_adaptive` mang tiêu đề sang phần đầu trang sau (trừ `.pptx`).
+  - `ingest/service.py`: `_index_text` đặt tiêu đề mục lên đầu văn bản đem embed và tách từ BM25; `content` giữ nguyên cho LLM và trích dẫn. Phiên bản chỉ mục `adaptive-v3`.
+  - `tests/test_adaptive_chunker.py`: 4 test mới (IP/năm/thập phân, mang tiêu đề qua trang và không qua slide, `_index_text`, câu đánh số không thành tiêu đề).
+- **Kiểm tra:** `pytest` 235 passed; `tests/record_run.py` (pytest + tsc + vite build) đạt, lần chạy `20261212T105546Z`. Chưa chạy eval: cần lập chỉ mục lại.
+- **Lập lại chỉ mục khi tải lại (cách 2, người dùng chọn):** `api/account_routes.py` bỏ điều kiện chỉ DOCX/PPTX, nên PDF đang `ready` có phiên bản chỉ mục cũ cũng về `queued` khi tải lại. Test tải lại trong `tests/test_account_routes.py` chạy cho cả PDF và DOCX. `SYSTEM_FLOWS.md` mục 5.1, 5.4 đã sửa. `pytest` 235 passed. Rủi ro: lô ghi đầu xóa chunk cũ, lập lại lỗi thì tệp ở `error` tới khi thử lại; mỗi lần tải lại tệp cũ tốn quota embedding.
+- **Lập lại thật (2026-12-12):** người dùng tải lại `Report Socket .pdf` trong Note "Mạng máy tính" (file `257c9579…`): giữ nguyên id, `adaptive-v3`, 29 chunk (trước 30). Kiểm tra trên Supabase: p10:c0 có `section_title` "6. Những khó khăn gặp phải và giải pháp" và `term_freqs` có "khó", "khăn"; tiêu đề giả "192.168.73.255…" đã mất; p4:c0, p5:c0, p7:c0, p9:c0 nhận đúng tiêu đề mục của trang trước. Bản trong Note ";" (`0103587e…`) còn `adaptive-v2`, dùng làm mốc. Eval S01–S20 (Ollama `qwen3:4b`) trên hai dump cùng tệp, chỉ khác chunker: **v2 18/20 → v3 19/20**, recall ngữ cảnh 91% → 98%. Chạy lặp 3 lượt cho S05, S10, S12 (kết quả ổn định cả 3 lượt): S12 FAIL → pass (ctx 0,5 → 1,0), S10 FAIL → pass, **S05 pass → FAIL**. S05 ("các bước truyền tệp qua TCP") vẫn có đủ trang 8 trong ngữ cảnh, nội dung chunk bảng p8:c1 giống hệt v2; mô hình liệt kê đúng các bước nhưng bỏ cột tên frame (`file_ready`, `file_chunk`, `file_end`, `file_ack`), tức lỗi ở bước sinh câu trả lời khi thứ tự/thành phần ngữ cảnh đổi (v3: p8, p8, p6, p6, p11, p10, p7, p4; v2 có p3 thay p7). Kết quả: `reports/eval-history/eval_socket_v2_1212.jsonl`, `eval_socket_v3_1212.jsonl` và mục mới trong README.
+- **Eval WorkspaceAI (2026-12-12):** người dùng tải `WorkspaceAI_Report_Template_Cover.pdf` vào Note "Mạng máy tính" (file `72b53728…`, `adaptive-v3`, 140 chunk; dump cũ `chunks_workspace_v7.json` 122 chunk). W01–W17: **14/17 → 14/17**, recall ngữ cảnh 97% → 100%, MRR 0,65 → 0,77. Lặp 3 lượt: **W09 pass 3/3 → FAIL 3/3**, W13 0/3 → 1/3 (dao động, có lượt sai ngôn ngữ), W02/W07 như nhau. Kết quả: `eval_ws_v7_1212.jsonl`, `eval_ws_v3_1212.jsonl` và mục README.
+- **Sửa hồi quy W09 → `adaptive-v4`:** nguyên nhân do chính thay đổi v3: câu đánh số không đặt `title` nên các dòng xuống dòng sau bước đánh số thành `recursive` và bị tách khỏi dòng mở bước (122 → 140 chunk). `_partition` giữ vùng là `structural` khi `strategy == "structural"` dù không có tiêu đề; phiên bản chỉ mục `adaptive-v4`; thêm test `test_a_numbered_step_keeps_its_wrapped_lines_in_one_chunk`. `pytest` 236 passed; `tests/record_run.py` đạt, lần chạy `20261212T114359Z`. Chưa đo lại eval trên chỉ mục v4.
+- **Eval adaptive-v4 (2026-12-12):** lập lại thật trong "Mạng máy tính" (WorkspaceAI `e06c405e…` 122 chunk, mất 8 phút 16 giây; Socket `688dd1f4…` 29 chunk, 61 giây). W **13/17** (v3 14/17), recall 93%, MRR 0,80; S **19/20** như v3. Lặp 3 lượt: W09 3/3, W13 3/3, S10/S12 3/3, S05 0/3; **W04, W05 0/3 (v3 3/3)**: trang p28/p15 có trong 20 ứng viên nhưng rơi khỏi top 8 vì số chunk các trang khác đổi. Lỗi mới thấy (có từ v3): dòng chữ hoa ngắn thành tiêu đề giả rồi lan qua trang và vào văn bản tìm kiếm: "(UI)." 15 chunk, "BÁO CÁO CUỐI KỲ" 14, "APPROVED." 5. Kết quả: `eval_ws_v4_1212.jsonl`, `eval_socket_v4_1212.jsonl`, mục README.
+- **Hoàn tác (2026-12-12):** `ingest/adaptive_chunker.py` bỏ regex số mục ngắn, điều kiện `_is_heading_line` khi đặt `title`, điều kiện `strategy == "structural"` và mang tiêu đề qua trang; `ingest/service.py` bỏ `_index_text`, phiên bản về `adaptive-v2`; bỏ 5 test v3/v4; test tải lại dùng phiên bản giả `adaptive-v1`. Giữ phần có từ trước (`_is_heading_line` cho `is_heading_only`, `is_contents_page_chunk`). `pytest` 231 passed; `tests/record_run.py` đạt, lần chạy `20261212T123920Z`. Hai tệp trong "Mạng máy tính" đang ở `adaptive-v4`: tải lại sau khi khởi động lại backend sẽ lập lại về v2.
+- **Bước tiếp theo (nếu thử lại):** chỉ làm lại việc mang tiêu đề qua trang khi đã chặn tiêu đề giả chữ hoa ("(UI).", "APPROVED.", header lặp mỗi trang) và đo W04/W05. Việc khác: S05 (giữ tên định danh trong bảng ở prompt), cân nhắc bước 4 (chồng 150 + 50 ký tự ở ranh giới trang, chỉ PDF), bỏ tick/xóa bản WorkspaceAI trong "Mạng máy tính" sau eval; `SYSTEM_FLOWS.md` 7.5 còn ghi lưu lỗi làm hỏng yêu cầu.
+
+### P-20261211-03 — Giữ đáp án hỏi đáp khi lưu `ns_exchanges` lỗi
+
+- **Trạng thái:** đã sửa, chưa commit (nhánh `fix/ask-history-save-failure`).
+- **Đã làm:**
+  - `api/account_routes.py`: `POST /notes/{id}/ask` bắt `NoteStudyError` khi ghi `ns_exchanges`, ghi log `account_ask_save_failed` và trả `NoteExchange` với `id=0` (giống luồng ôn tập).
+  - `frontend/src/NoteWorkspace.tsx`: câu trả lời `id=0` lấy id nháp để không trùng khóa, kèm dòng cảnh báo chưa lưu.
+  - `tests/test_account_routes.py`: thêm ca lưu lỗi vẫn trả 200 với `id=0`.
+- **Kiểm tra:** `pytest` 168 qua; `tsc` và `vite build` qua. Chưa thử giao diện trên trình duyệt.
+- **Test mới (P-20261211-03):** `tests/test_ask_history.py` (tích hợp `/ask`: lưu được, lưu lỗi 400/403/404/500/503 vẫn trả đáp án `id=0`, lỗi graph không bị che, lịch sử cùng provider, câu hỏi trống, phiên sai); `tests/test_mail_units.py` (đơn vị: `_due`, `draft_digest`, `_file_name`, `mime_message`, `gmail_upload`). Kiểm tra đột biến: gỡ bản sửa thì 8 test thất bại, có bản sửa thì 203 test qua.
+- **Minh chứng:** `python tests/record_run.py --note "..."` chạy pytest, `tsc` và `vite build`, lưu vào `reports/test-history/<giờ UTC>_<commit>/` (junit.xml, pytest.txt, frontend.txt, summary.json) và thêm một dòng vào `reports/test-history/history.csv`. Frontend chưa có framework test, chỉ kiểm tra kiểu và build.
+- **Việc tiếp theo:** commit và mở PR.
+- **Đã áp dụng trên Supabase:** `sql/011_hardening_and_mail_fixes.sql`. Hai bảng cũ `documents`/`document_chunks` chưa xóa (thao tác bị từ chối).
 
 ### P-20261211-02 — Gia cố bảo mật, CSDL, hoàn thiện Feature 3 (Hộp thư) & đồng bộ tài liệu
 
@@ -846,3 +902,36 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
     - INFO: bảng cũ `documents` và `document_chunks` bật RLS nhưng không có policy.
     - WARN: chưa bật Leaked Password Protection trong Auth.
 - **Việc tiếp theo** — Khởi động lại `api.main`, điền "Người gửi" một lần. Có thể làm thêm nút "AI sửa theo góp ý" trên bản nháp. Chưa commit.
+
+
+## Quiz theo khái niệm (2026-12-12)
+
+- **Trạng thái** — Xong bước 1–3, chưa commit. Chưa làm bước 4 (kiểm tra đáp án bằng mô hình).
+- **Đã làm**
+  - `graph/study.py`: quiz rút khái niệm theo từng phần của tệp (`_find_concepts`), gộp và xếp hạng bằng code (`_pick_concepts`), rồi mỗi khái niệm một câu hỏi từ chunk gốc cùng chunk trùng từ (`_support`) và tên các khái niệm khác làm gợi ý đáp án nhiễu (`_quiz`). Flashcard và mindmap giữ nguyên đường cũ.
+  - `prompts/study_concepts.md` (mới), `prompts/study_quiz.md` viết lại cho một khái niệm. `SYSTEM_FLOWS.md` mục 4 đã cập nhật.
+  - `tests/test_study.py`: `Chat` giả trả khái niệm theo schema; thêm test quiz theo khái niệm.
+- **Kiểm tra** — `pytest -q` 204 passed. Chưa thử với qwen3:4b và tài liệu thật.
+- **Việc tiếp theo** — Thử trên tài liệu thật, đo thời gian (số lần gọi tăng). Thêm budget cho model 9B và bước kiểm tra `evidence`/verify nếu còn câu sai. Nếu quiz bị chậm, cho UI chọn chế độ nhanh.
+
+- **Cập nhật (cùng ngày)** — Flashcard và mindmap cũng đi theo khái niệm: `_guided` rút khái niệm từng tệp, chunk của khái niệm là nguồn, prompt nhận `<concepts>` (`study_flashcards.md` mục 6, `study_mindmap.md` mục 7). Tệp không rút được khái niệm thì dùng chunk rải đều như trước. `pytest -q` 205 passed. Chưa đụng tới hỏi đáp (`/ask`).
+
+## Kế hoạch khắc phục theo đánh giá ngoài (2026-12-12)
+
+- **Nguồn** — `Downloads/nh_gi_v_gi_i_ph_p_kh_c_ph_c_n_notestudy.md`, đã đối chiếu với mã. Trạng thái: mới lập kế hoạch, chưa làm.
+- **Đã kiểm với mã** — Đúng: lịch sử lọc theo `provider` (`api/account_routes.py:277`); `temperature=0` ở cả Gemini và Ollama nên "Tạo lại" ra bài giống nhau; không có streaming (`ollama_client.py` `stream: False`); không có `doc_lang`, không có OCR; `coverage_note` tính trước khi chạy lô (`read_overview`); điều kiện gộp `english_query` dựa vào đa số đoạn tìm được (`fuse_candidates`); tác vụ nền chạy bằng `BackgroundTasks`; `is_heading_only` chỉ gom chunk toàn đề mục, chưa có `chunk_type='toc'`. Đã có sẵn (báo cáo thiếu): tách câu hỏi nhiều chủ đề (`sub_questions` trong router).
+- **Thứ tự** — P1 đo lường nền; P2 truy xuất (TOC, cross-lingual, coverage_note); P3 quiz/tóm tắt theo khái niệm (quiz, flashcard, mindmap đã xong); P4 lịch sử không theo provider, temperature khi tạo lại; P5 streaming; P6 hàng đợi, OCR, hộp thư.
+- **P1 (2026-12-12), làm dở** — Xong: tách chỉ số truy xuất khỏi chấm câu trả lời. `graph/service.py` trả thêm `context_pages` (đoạn đưa vào mô hình) và `candidate_pages` (đoạn sau rerank); `evals/run_eval.py` có `retrieval_metrics` (Recall và MRR theo `pages` của câu hỏi, cho cả context và candidates), `summarize` in thêm hai số đó và chia các câu search hỏng thành "không tìm đúng trang" hay "tìm đúng mà trả lời sai". `pytest -q` 206 passed.
+  - Chưa làm: chạy baseline mới (Ollama chưa chạy lúc đó; Gemini tốn quota nên chờ xác nhận); LLM-as-a-Judge (faithfulness, completeness, citation); bộ mẫu cho quiz và tóm tắt; mở rộng thêm tài liệu. Bản chạy cũ trong `H:/NoteStudy_diag/eval_*.jsonl` không có `context_pages` nên không tính được Recall/MRR, cần chạy lại.
+- **Baseline Ollama (2026-12-12)** — `H:/NoteStudy_diag/eval_baseline_1212.jsonl`, qwen3:4b, 35 câu, 1 lượt, dump chunk cũ ngày 6/12: pass 31/35, ý đạt 89%, trung vị 4,8 s (chậm nhất W17 75 s, W13 36 s, S16 32 s). Truy xuất (30 lượt search): Recall context 94%, MRR 0,79; Recall candidates 100%. 4 câu hỏng: S12 (câu nhiều ý, thiếu trang trong context → truy xuất), W03, W08, W13 (đủ trang mà vẫn thiếu chi tiết → sinh câu trả lời). 6/16 lượt hỏi tài liệu WorkspaceAI có trang 2–4 (mục lục, danh mục hình, bảng) trong context.
+- **P2a (2026-12-12)** — `ingest/adaptive_chunker.py`: `is_contents_page_chunk` nhận ra chunk mục lục dạng "tiêu đề | số trang", dấu chấm dẫn, hoặc toàn đề mục (≥3 dòng, ≥80% dòng kết thúc bằng số trang); `graph/builder.py` `select_context` loại chúng khỏi hỏi đáp, còn tóm tắt/mindmap/ôn tập vẫn đọc qua `corpus_reader`. Chọn lọc lúc truy vấn thay vì thêm cột `chunk_type` lúc nạp: không cần migration hay nạp lại tài liệu cũ, hiệu quả như nhau. Quét 4 dump: bắt đúng 5 chunk mục lục mới, không bắt nhầm chunk nội dung. `pytest -q` 207 passed. Chạy lại câu W: `eval_p2a.jsonl`.
+- **Phát hiện chưa sửa** — `is_heading_only` coi cả câu thân bài một dòng bắt đầu bằng số ("4. Publish the usable result. A requested count is a target...,") là đề mục và loại khỏi context: mất nội dung thật (thấy ở trang 11 và 25 của dump WorkspaceAI).
+- **Lưu kết quả eval** — `reports/eval-history/` có `eval_baseline_1212.jsonl`, `eval_p2a.jsonl` và `README.md` (bảng tổng kết, dữ liệu dùng, ghi chú). Bản gốc vẫn ở `H:/NoteStudy_diag/`.
+- **B1–B2 (2026-12-12)** — `is_heading_only` không còn coi câu đánh số là đề mục (`ingest/adaptive_chunker.py`); `select_context` nới top-k cho câu nhiều chủ đề: +2 đoạn mỗi chủ đề thêm, tối đa 12 (`_context_limit`). Câu S: pass 17/18 không đổi, S12 Recall context 0,5→1,0. Lịch sử: `reports/test-history` (208 và 209 test), `reports/eval-history/eval_b2_topk.jsonl`.
+- **B3–B5 (2026-12-12)** — B3 (P2b `doc_lang`) bỏ qua: baseline không có lỗi truy vấn chéo ngôn ngữ (Recall candidates 100%). B4: `coverage_note` của tóm tắt nêu số lô không đọc được (`generate_grounded_answer`). B5 (P4): `/ask` đọc lịch sử không lọc provider; `/study` đọc 2 bài gần nhất cùng loại và truyền `avoid` vào bước rút khái niệm (quiz, flashcard; mindmap không) để "Tạo lại" ra nội dung khác; chưa có test cho phần route này. **B2 đã hoàn tác** vì làm W05 hỏng (router tách truy vấn phụ cho câu một chủ đề). Lịch sử: `reports/test-history` (211 test), `reports/eval-history/eval_after_b5.jsonl` (W17 lỗi do Ollama tắt).
+- **Việc tiếp theo** — Bật lại Ollama, chạy lại 35 câu để xác nhận W05 hồi phục và đo W17; P3 (tóm tắt theo khái niệm); P5 streaming cần sửa `NoteWorkspace.tsx` (đang có thay đổi chưa commit) nên chờ bạn đồng ý.
+- **Tách prompt theo provider và quote-then-answer cho qwen3:4b (2026-12-12)** — `prompts/loader.py` (`load_prompt(name, profile)`, `has_profile_prompt`), `retrieval/ollama_client.py` (`prompt_profile = "ollama"`), `graph/state.py` (`QuotedClaim`, `QuotedAnswerPayload`), `graph/builder.py` (`_from_quoted`; chỉ hỏi đáp dạng search, tóm tắt giữ prompt chung), `prompts/rag_answer.ollama.md` (bản chung đổi luật 3, thêm một ý mỗi phần hỏi). Gemini không đổi. `pytest -q` 214 passed. **Chưa eval** vì Ollama tắt: cần chạy 35 câu với Ollama (so với baseline 31/35) và vài câu Gemini để xác nhận không đổi; nếu Ollama kém đi thì xóa `rag_answer.ollama.md` là quay về như cũ.
+- **Eval quote-then-answer (2026-12-12)** — `reports/eval-history/eval_quote.jsonl`: 27/35 (baseline 31/35), S15 bịa thay vì từ chối. Đã gỡ prompt `rag_answer.ollama.md`, `QuotedAnswerPayload`, `_from_quoted`. Giữ `load_prompt(name, profile)`; `graph/builder.py` truyền `prompt_profile` của chat provider cho các prompt trả lời và của router provider cho router/rewrite; chưa provider nào có bản riêng. Mã hiện tại: `eval_current_1212.jsonl` 31/35, ý đạt 90%, câu hỏng như baseline; W05 hồi phục. `pytest -q` 213 passed.
+- **Note chỉ trả lời từ tài liệu (2026-12-12)** — `graph/builder.py`: `_is_small_talk` (gấp dấu, ≤12 từ) và trong `route_query`, khi có tài liệu/tệp đang chọn mà router chọn `direct` cho câu không phải xã giao thì chuyển sang `pdf`/`search` (`reason` thêm `direct_overridden_in_notebook`). `prompts/direct_answer.md` cấm mô tả cấu trúc bên trong NoteStudy. Sửa prompt router đã thử và hoàn tác vì làm W05, W09 hỏng. Eval Ollama 33/37 (thêm S19, S20), Gemini S18–S20 đạt. `pytest -q` 224 passed.
+- **Tóm tắt nhiều tệp mất Chuong 2 / "không tìm thấy tệp" (2026-12-12)** — Nguyên nhân: bước viết lại chép tên tệp từ trích dẫn trong lịch sử. `graph/builder.py`: `_without_sources` lọc trích dẫn, tiêu đề theo tệp và mục Nguồn khỏi lịch sử; `apply_metadata_filter` gọi `resolve_document(..., strict=False)` cho câu đã viết lại; `_VI_DOCUMENT_SUMMARY` nhận "những ý chính có trên file/tệp". `graph/document_scope.py`: tham số `strict`. Test tái hiện cả hai lỗi. `pytest -q` 231 passed; eval Ollama 33/37 như trước.
+- **Tổng quan kiến trúc theo luồng (2026-12-12)** — Thêm `ARCHITECTURE.md`: sơ đồ mermaid và bảng kỹ thuật cho kiến trúc tổng thể, lập chỉ mục, hỏi đáp Hybrid RAG, tóm tắt map-reduce, ôn tập theo khái niệm, thư Gmail, kiểm thử/eval. `SYSTEM_FLOWS.md`: cập nhật ngày, regex tóm tắt, lịch sử bỏ tên tệp, `strict=False`, lọc trang mục lục, bước dịch cho mọi định dạng, lưu hỏi đáp lỗi trả `id=0`, `coverage_note` sau lô, danh sách `avoid`. Chỉ sửa tài liệu, không đổi mã.

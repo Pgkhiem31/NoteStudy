@@ -103,3 +103,23 @@ async def test_justified_prose_is_not_split_into_table_cells():
     chunks = await _chunk(plain, layout=layout, size=800)
     assert "|" not in " ".join(chunk.content for chunk in chunks)
     assert "Students and knowledge workers" in chunks[0].content
+
+
+def test_contents_pages_are_recognized_but_numbered_facts_are_not():
+    from ingest.adaptive_chunker import is_contents_page_chunk as is_toc
+
+    assert is_toc("I. Introduction | 1\n1.1 Problem Statement | 1\n1.2 Project Objectives | 2")
+    assert is_toc("Figure 2.1. Functional decomposition. | 6\nFigure 2.2. Storage boundaries. | 8\nTable 1.1. Solutions. | 4")
+    assert is_toc("Giới thiệu ........ 5\nKiến trúc hệ thống ........ 7\nKết luận ........ 12")
+    assert is_toc("MỤC LỤC\n1. Tổng quan\n1.1 Mô hình")  # headings only, as before
+    assert not is_toc("Cổng UDP mặc định là 9999.\nChu kỳ gửi HELLO là 3 giây.\nThiết bị bị loại sau 10 giây")  # facts, one ends in a number
+    assert not is_toc("Chỉ có hai dòng | 1\nHai dòng | 2")  # too short to be sure
+    assert not is_toc("Một đoạn văn bình thường nói về hệ thống.")
+
+
+def test_a_numbered_sentence_is_body_text_not_a_heading():
+    from ingest.adaptive_chunker import is_heading_only
+
+    assert not is_heading_only("4. Publish the usable result. A requested count is a target. When there are fewer,")
+    assert not is_heading_only("3. Produce candidates. The provider proposes claims and quotations.")
+    assert is_heading_only("MỤC LỤC\n1. Tổng Quan\n1.1 Mô hình Peer-To-Peer\n2. Kiến trúc hệ thống")

@@ -30,7 +30,7 @@ from graph.state import (
     RewriteResult,
     RouteDecision,
 )
-from ingest.adaptive_chunker import is_heading_only
+from ingest.adaptive_chunker import is_contents_page_chunk
 from ingest.document_extractor import document_extension, location_unit
 from prompts.loader import load_prompt
 from retrieval.interfaces import (
@@ -43,14 +43,15 @@ from retrieval.interfaces import (
     VectorRetriever,
 )
 from retrieval.models import SMALL_MODEL_OVERVIEW, OverviewBudget, PersistedBM25Chunk, RerankedChunk, SearchFilters
+from retrieval.reranker import NoOpReranker
 
 _OVERVIEW_REDUCE_LIMIT = 16  # ideas kept per file, shared evenly by its batches
 _OVERVIEW_READ_LIMIT = 400  # chunks read per document; batches are then spread over the whole document
 # Router, rewrite and direct answers need the gist of a past answer; five summaries of ~7k chars overflow num_ctx.
 _HISTORY_ANSWER_CHARS = 1_500
 _VI_DOCUMENT_SUMMARY = re.compile(
-    r"(?:tóm tắt (?:(?:những |các |toàn bộ )?ý chính (?:trong |của )?)?tài liệu"
-    r"(?: này)?|nêu toàn bộ ý chính)[.!?]*"
+    r"(?:(?:bạn )?hãy )?(?:tóm tắt (?:(?:những |các |toàn bộ )?ý chính (?:có )?(?:trong |của |trên )?)?"
+    r"(?:tài liệu|file|tệp)(?: này)?|nêu toàn bộ ý chính)[.!?]*"
 )
 _EN_DOCUMENT_SUMMARY = re.compile(
     r"(?:summarize|summarise) (?:(?:the main (?:ideas|points)) (?:in|of) )?"
@@ -119,6 +120,19 @@ def _asks_overview(question: str) -> bool:
     return bool(_OVERVIEW_CUES.search(folded))
 
 
+_SMALL_TALK = re.compile(
+    r"^\W*(xin chao|chao|hello|hi|hey|alo|cam on|thanks?|tam biet|bye|good (morning|afternoon|evening))(?=[\s,!.?]|$)"
+    r"|ban (la ai|ten (la )?gi|giup (duoc|gi)|co the giup|lam duoc (nhung )?gi)|(giup|ho tro) (duoc )?(gi|nhung gi)"
+    r"|what can you|who are you|how can you help"
+)
+
+
+def _is_small_talk(question: str) -> bool:
+    """A greeting, thanks or "what can you do": the only questions a notebook answers without its documents."""
+    folded = "".join(c for c in normalize("NFD", question.casefold()) if not combining(c)).replace("đ", "d")
+    return len(folded.split()) <= 12 and bool(_SMALL_TALK.search(folded))
+
+
 def _is_vietnamese_text(text: str) -> bool:
     """Accented Vietnamese letters are well over 8% of the letters in Vietnamese and near 0% in English."""
     letters = [c for c in normalize("NFC", text.casefold()) if c.isalpha()]
@@ -156,6 +170,17 @@ def _answer_prompt(name: str, language: AnswerLanguage) -> str:
     return load_prompt(name).replace("{{answer_language}}", "English" if language == "en" else "Vietnamese")
 
 
+_SOURCES_SECTION = re.compile(r"\n\n(?:Nguồn|Sources)\n- .*\Z", re.DOTALL)
+_FILE_HEADING = re.compile(r"^#+ \d+\. [^\n]*\.(?:pdf|docx|pptx)[ \t]*\n?", re.IGNORECASE | re.MULTILINE)
+_FILE_TAG = re.compile(r"\s*[\[(][^\[\]()\n]*\.(?:pdf|docx|pptx)\b[^\[\]()\n]*[\])]", re.IGNORECASE)
+
+
+def _without_sources(answer: str) -> str:
+    """An earlier answer without its file citations: the rewriter copied "Chuong 1.pdf" from them into a new
+    question, which then narrowed a two-file summary to one file or named a file outside the ticked ones."""
+    return _FILE_HEADING.sub("", _FILE_TAG.sub("", _SOURCES_SECTION.sub("", answer)))
+
+
 def _format_history_xml(history: list[dict[str, str]] | None, max_turns: int = 10) -> str:
     """Format recent conversation history safely inside XML data blocks."""
     if not history or not max_turns:
@@ -166,7 +191,7 @@ def _format_history_xml(history: list[dict[str, str]] | None, max_turns: int = 1
     for turn in recent:
         user = turn.get("role") == "user"
         role = "Sinh viên" if user else "Trợ lý NoteStudy"
-        content = escape(turn.get("content", "") if user else turn.get("content", "")[:_HISTORY_ANSWER_CHARS])
+        content = escape(turn.get("content", "") if user else _without_sources(turn.get("content", ""))[:_HISTORY_ANSWER_CHARS])
         lines.append(f"{role}: {content}")
     lines.append("</untrusted_history>")
     return "\n".join(lines)
@@ -240,6 +265,13 @@ def build_notestudy_graph(
                 decision = decision.model_copy(
                     update={"retrieval_mode": "search", "reason": f"{decision.reason}; overview_overridden"}
                 )
+            # Inside a notebook, answers come from its documents (or say they lack it). The router also sends questions
+            # "about the assistant" and general knowledge to `direct`, where a model described a made-up NoteStudy
+            # architecture; only small talk stays there. Done in code: rewording the router prompt changed its
+            # sub-queries for unrelated questions and cost two eval answers.
+            if decision.route == "direct" and scope_selected and not _is_small_talk(question):
+                decision = decision.model_copy(update={"route": "pdf", "retrieval_mode": "search",
+                                                       "reason": f"{decision.reason}; direct_overridden_in_notebook"})
             # Small routers pick English when a Vietnamese question quotes English names, e.g. "Shatz (2026)".
             if decision.answer_language == "en" and _written_in_vietnamese(question):
                 decision = decision.model_copy(update={"answer_language": "vi"})
@@ -304,7 +336,8 @@ def build_notestudy_graph(
         if "documents" in state and not (filters.doc_id or filters.filename):
             ids = resolve_document(state["question"], state["documents"])
             if not ids and state.get("is_rewritten"):
-                ids = resolve_document(state["rewritten_question"], state["documents"])
+                # The student did not type this name: one outside the ticked files is ignored, not an error.
+                ids = resolve_document(state["rewritten_question"], state["documents"], strict=False)
             if len(ids) == 1:
                 filters = filters.model_copy(update={"doc_id": next(iter(ids))})
         log_stage_event(logger, "apply_metadata_filter", extra={"is_filtered": filters.has_active_filters()})
@@ -429,11 +462,12 @@ def build_notestudy_graph(
             log_stage_event(logger, "rerank_candidates", counts={"reranked_chunks": 0})
             return {"reranked_results": []}
 
-        reranked = await reranker.rerank(
-            query=query,
-            chunks=fused,
-            top_n=len(fused),
-        )
+        try:
+            reranked = await reranker.rerank(query=query, chunks=fused, top_n=len(fused))
+        except ExternalServiceError as error:
+            # Cohere out of quota or unreachable: the RRF order still answers, as it did before reranking.
+            logger.warning("rerank_skipped reason=%s", error.log_message)
+            reranked = await NoOpReranker().rerank(query=query, chunks=fused, top_n=len(fused))
         scores = [chunk.rerank_score for chunk in reranked]
         log_stage_event(
             logger,
@@ -447,8 +481,8 @@ def build_notestudy_graph(
         threshold = settings.rerank_score_threshold
         final_chunks = [
             chunk for chunk in state.get("reranked_results", [])
-            # Heading-only chunks match many queries lexically but carry no facts to cite.
-            if (threshold is None or chunk.rerank_score >= threshold) and not is_heading_only(chunk.content)
+            # Contents pages match many queries lexically but carry no facts to cite (overview and study still read them).
+            if (threshold is None or chunk.rerank_score >= threshold) and not is_contents_page_chunk(chunk.content)
         ][:settings.rerank_top_n]
         log_stage_event(logger, "select_context", counts={"final_chunks": len(final_chunks)})
         return {"final_chunks": final_chunks}
@@ -598,6 +632,16 @@ def build_notestudy_graph(
             # Every batch failed (e.g. Ollama is not running): report the error, not "the document lacks this".
             raise batch_error
 
+        # read_overview only knows what it planned to read; a batch that failed is missing from the summary.
+        coverage_note = state.get("coverage_note", "")
+        failed = [batch for batch, payload in zip(batches, results) if isinstance(payload, (ExternalServiceError, ValueError))]
+        if overview and failed:
+            lost = f"{len(failed)}/{len(batches)}"
+            coverage_note = " ".join(filter(None, [coverage_note, (
+                f"{lost} parts ({sum(map(len, failed))} excerpts) could not be read and are missing from this summary."
+                if language == "en" else
+                f"{lost} phần ({sum(map(len, failed))} đoạn) không đọc được nên chưa có trong tóm tắt này.")]))
+
         document_labels: dict[str, str] = {}
         if overview and claims:
             # Each file is summarized in its own section; one merge over several files keeps only the first file.
@@ -630,6 +674,7 @@ def build_notestudy_graph(
                 "citations": [],
                 "insufficient_context": True,
                 "status": "insufficient_context",
+                "coverage_note": coverage_note,
             }
 
         if english_chunks:
@@ -687,6 +732,7 @@ def build_notestudy_graph(
             "citations": sources,
             "insufficient_context": is_insufficient,
             "status": "ok" if not is_insufficient else "insufficient_context",
+            "coverage_note": coverage_note,
         }
 
     async def generate_direct_answer(state: GraphState) -> dict[str, Any]:

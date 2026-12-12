@@ -11,13 +11,14 @@ const MATH_WORD = new RegExp(`^(?:${OPERATORS}|d[a-zA-Z])$`);
 // A word on its own (plain letters) must be an operator or a d-word to count; inside a formula
 // token such as "f(x∗ij," short letter runs are indexes, and only runs of three or more are prose.
 const PLAIN_WORD = /^[(]?[A-Za-z]+[)]?[.,;:!?]*$/;
-// snake_case names from code ("file_name", "max_val"): a part of three or more letters that is no operator.
-const CODE_NAME = /^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+[.,;:!?]*$/;
+// snake_case names from code ("file_name", "max_val", also in brackets as "(frame file_start)."): a part of
+// three or more letters that is no operator.
+const CODE_NAME = /^[("'[]?[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+[)"'\]]?[.,;:!?]*$/;
 
 function mathy(token: string) {
   if (PROSE_LETTER.test(token)) return false;
   if (CODE_NAME.test(token)) {
-    return token.split(/[_.,;:!?]/).every((part) => part.length < 3 || MATH_WORD.test(part));
+    return token.split(/[_.,;:!?()"'[\]]/).every((part) => part.length < 3 || MATH_WORD.test(part));
   }
   if (STRONG.test(token)) return true;
   const words = token.match(PLAIN_WORD.test(token) ? /[A-Za-z]{2,}/g : /[A-Za-z]{3,}/g) ?? [];

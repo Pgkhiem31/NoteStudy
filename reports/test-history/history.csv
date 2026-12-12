@@ -1,0 +1,17 @@
+run,commit,branch,dirty,tests,failures,errors,skipped,seconds,frontend,note
+20261211T161731Z,e6d0f55,fix/ask-history-save-failure,True,203,0,0,0,12.453,pass,Test mới: lưu lịch sử hỏi đáp (tích hợp) và hàm thư (đơn vị); kiểm tra đột biến: bỏ bản sửa thì 8 test fail
+20261212T040607Z,e6d0f55,fix/ask-history-save-failure,True,208,0,0,0,3.482,skipped,B1: is_heading_only không coi câu đánh số là đề mục
+20261212T040918Z,e6d0f55,fix/ask-history-save-failure,True,209,0,0,0,9.911,skipped,B2: top-k thích ứng cho câu nhiều chủ đề
+20261212T041024Z,e6d0f55,fix/ask-history-save-failure,True,211,0,0,0,10.432,skipped,B4: coverage_note nêu lô tóm tắt bị lỗi
+20261212T041306Z,e6d0f55,fix/ask-history-save-failure,True,212,0,0,0,9.008,skipped,B5: lịch sử không lọc provider; Tạo lại tránh bài trước
+20261212T044021Z,e6d0f55,fix/ask-history-save-failure,True,211,0,0,0,4.430,skipped,Hoàn tác B2 (top-k thích ứng): làm W05 hỏng
+20261212T064616Z,e6d0f55,fix/ask-history-save-failure,True,214,0,0,0,7.533,skipped,Tách prompt theo provider; quote-then-answer cho qwen3:4b (chưa eval)
+20261212T072856Z,e6d0f55,fix/ask-history-save-failure,True,213,0,0,0,4.441,skipped,Gỡ quote-then-answer (eval kém hơn); giữ prompt theo provider
+20261212T080007Z,e6d0f55,fix/ask-history-save-failure,True,224,0,0,0,18.077,skipped,Trong note có tài liệu chỉ câu xã giao đi direct; direct_answer không mô tả nội bộ NoteStudy
+20261212T081312Z,e6d0f55,fix/ask-history-save-failure,True,231,0,0,0,4.533,skipped,Lịch sử bỏ tên tệp; tên tệp do rewriter thêm không thu hẹp/không báo lỗi; mẫu tóm tắt nhận 'trên file'
+20261212T105546Z,e6d0f55,fix/ask-history-save-failure,True,235,0,0,0,4.705,pass,Chunker adaptive-v3: tiêu đề không nhận IP/năm/số thập phân hay câu đánh số; mang tiêu đề sang trang sau (trừ PPTX); tiêu đề dẫn đầu văn bản embed và BM25
+20261212T114359Z,e6d0f55,fix/ask-history-save-failure,True,236,0,0,0,16.818,pass,Chunker adaptive-v4: dòng nối tiếp của câu đánh số không bị tách khỏi câu đó (W09)
+20261212T123920Z,e6d0f55,fix/ask-history-save-failure,True,231,0,0,0,5.101,pass,
+20261212T141238Z,e6d0f55,fix/ask-history-save-failure,True,231,0,0,0,16.525,pass,
+20261212T142638Z,2af41ea,fix/ask-history-save-failure,True,229,0,0,0,4.674,pass,
+20261212T143600Z,74bd9f6,fix/ask-history-save-failure,True,230,0,0,0,4.745,pass,

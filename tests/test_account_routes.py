@@ -175,6 +175,8 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
             return httpx.Response(200, json=list(reversed(saved)))
         if path == "/rest/v1/ns_exchanges":
             if method == "POST":
+                if saving_fails:
+                    return httpx.Response(503, json={"message": "database unavailable"})
                 data = json.loads(request.content)
                 assert data["note_id"] == NOTE
                 return httpx.Response(201, json=[{**data, "id": 1, "answered_at": stamp}])
@@ -233,6 +235,9 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
             assert (await client.delete(f"/notes/{NOTE}/study/1")).status_code == 204
             assert study_deletes == [{"id": "eq.1", "note_id": f"eq.{NOTE}"}]
             saving_fails = True  # e.g. sql/005 not run yet: the made cards are still returned, as unsaved
+            kept_answer = await client.post(f"/notes/{NOTE}/ask", json={"question": f"Nội dung {filename} là gì?"})
+            assert kept_answer.status_code == 200 and kept_answer.json()["id"] == 0  # the answer survives a failed save
+            assert kept_answer.json()["answer"]["answer"]
             unsaved = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards"})
             assert unsaved.status_code == 200 and unsaved.json()["id"] == 0 and unsaved.json()["result"]["cards"]
             saving_fails = False
@@ -243,13 +248,12 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "doc_ids": ["f" * 64]})).status_code == 400
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "poem"})).status_code == 400
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "quiz", "count": 99})).status_code == 400
-            if word:
-                version = files[0]["document"]["chunking_version"]
-                files[0]["document"]["chunking_version"] = version.removesuffix(":office-v2")
-                upgraded = await client.post(f"/notes/{NOTE}/uploads", files={"file": (filename, content)})
-                assert upgraded.json()["status"] == "queued" and files[0]["status"] == "ready"
-                assert files[0]["document"]["chunking_version"] == version
-                assert upgraded.json()["id"] == upload.json()["id"]
+            version = files[0]["document"]["chunking_version"]  # PDF and Word both rebuild an older index
+            files[0]["document"]["chunking_version"] = "adaptive-v1:800:120:0:0"
+            upgraded = await client.post(f"/notes/{NOTE}/uploads", files={"file": (filename, content)})
+            assert upgraded.json()["status"] == "queued" and files[0]["status"] == "ready"
+            assert files[0]["document"]["chunking_version"] == version
+            assert upgraded.json()["id"] == upload.json()["id"]
             duplicate = await client.post(f"/notes/{NOTE}/uploads", files={"file": (filename, content)})
             assert duplicate.json()["status"] == "ready" and len(files) == 1
 

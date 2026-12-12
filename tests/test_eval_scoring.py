@@ -1,6 +1,6 @@
 """The eval scorer must count ideas, catch fabrication and check route, mode, language and citations."""
 
-from evals.run_eval import language_of, score
+from evals.run_eval import language_of, retrieval_metrics, score
 
 QUESTION = {
     "expect": {"route": "pdf", "mode": "search", "language": "vi", "insufficient": False},
@@ -38,3 +38,15 @@ def test_min_hits_and_abstention():
 def test_language_detection():
     assert language_of("Cổng TCP mặc định là 5000.") == "vi"
     assert language_of("The default TCP port is 5000.") == "en"
+
+
+def test_retrieval_is_scored_apart_from_the_answer():
+    found = retrieval_metrics(QUESTION, result("x", context_pages=[("a.pdf", 2), ("a.pdf", 7)],
+                                               candidate_pages=[("a.pdf", 2), ("a.pdf", 7), ("a.pdf", 6)]))
+    assert found["context"] == {"recall": 0.5, "rank": 2, "mrr": 0.5}  # page 7 of the expected 6 and 7
+    assert found["candidates"] == {"recall": 1.0, "rank": 2, "mrr": 0.5}
+    missed = retrieval_metrics(QUESTION, result("x", context_pages=[("a.pdf", 1)], candidate_pages=[]))
+    assert missed["context"] == {"recall": 0.0, "rank": None, "mrr": 0.0}
+    assert retrieval_metrics({**QUESTION, "pages": []}, result("x", context_pages=[], candidate_pages=[])) is None
+    assert retrieval_metrics(QUESTION, result("x", retrieval_mode="overview", context_pages=[], candidate_pages=[])) is None
+    assert retrieval_metrics(QUESTION, result("x")) is None  # an old run without the pages

@@ -1,0 +1,13 @@
+{
+  "run": "20261212T040607Z",
+  "commit": "e6d0f55",
+  "branch": "fix/ask-history-save-failure",
+  "dirty": true,
+  "tests": "208",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "seconds": "3.482",
+  "frontend": "skipped",
+  "note": "B1: is_heading_only không coi câu đánh số là đề mục"
+}
