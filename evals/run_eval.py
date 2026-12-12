@@ -31,7 +31,7 @@ from retrieval.fusion import ReciprocalRankFusion
 from retrieval.gemini_clients import GeminiChatClient, GeminiEmbeddingClient
 from retrieval.models import PersistedBM25Chunk, RetrievedChunk, SearchFilters
 from retrieval.ollama_client import OllamaChatClient
-from retrieval.reranker import LocalReranker, NoOpReranker
+from retrieval.reranker import CohereReranker, LocalReranker, NoOpReranker
 from retrieval.supabase_store import SupabaseBM25Retriever, SupabaseStore, SupabaseVectorRetriever
 
 QUESTIONS = Path(__file__).with_name("questions.yaml")
@@ -46,6 +46,23 @@ def language_of(text: str) -> str:
     letters = [ch for ch in normalize(text) if ch.isalpha()]
     vietnamese = sum(ch in _VIETNAMESE for ch in letters)
     return "vi" if letters and vietnamese / len(letters) > 0.02 else "en"
+
+
+def retrieval_metrics(question: dict, result: dict) -> dict | None:
+    """Did the expected pages reach the model (`context`) or at least the reranked candidates? None when not applicable.
+
+    Recall is the share of expected pages present; rank is the 1-based place of the first expected page (MRR = 1/rank).
+    """
+    expected = set(question["pages"])
+    if not expected or result["route"] != "pdf" or result["retrieval_mode"] != "search" or "context_pages" not in result:
+        return None
+    metrics = {}
+    for name, key in (("context", "context_pages"), ("candidates", "candidate_pages")):
+        pages = [page for _, page in result[key]]
+        rank = next((i for i, page in enumerate(pages, 1) if page in expected), None)
+        metrics[name] = {"recall": round(len(expected & set(pages)) / len(expected), 3), "rank": rank,
+                         "mrr": round(1 / rank, 3) if rank else 0.0}
+    return metrics
 
 
 def score(question: dict, result: dict) -> dict:
@@ -73,7 +90,7 @@ def score(question: dict, result: dict) -> dict:
     if question["pages"]:
         checks["cites_expected_page"] = bool(set(pages) & set(question["pages"]))
     return {
-        "passed": all(checks.values()), "checks": checks, "idea_score": round(len(hits) / len(question["must"]), 3)
+        "passed": all(checks.values()), "checks": checks, "retrieval": retrieval_metrics(question, result), "idea_score": round(len(hits) / len(question["must"]), 3)
         if question["must"] else None, "hits": hits, "missed": missed, "fabricated": bad, "cited_pages": pages,
     }
 
@@ -150,6 +167,17 @@ def summarize(rows: list[dict]) -> None:
         print(f"\n== {label or '-'} / {provider}: passed {passed}/{len(scored)} runs, "
               f"ideas {sum(ideas) / max(len(ideas), 1):.0%}, errors {len(group) - len(scored)}, "
               f"median {sorted(r['seconds'] for r in group)[len(group) // 2]:.1f}s")
+        found = [row["score"]["retrieval"] for row in scored if row["score"].get("retrieval")]
+        if found:
+            mean = lambda part, key: sum(r[part][key] for r in found) / len(found)  # noqa: E731
+            print(f"   retrieval over {len(found)} search runs: context recall {mean('context', 'recall'):.0%} "
+                  f"MRR {mean('context', 'mrr'):.2f}; candidates recall {mean('candidates', 'recall'):.0%} "
+                  f"MRR {mean('candidates', 'mrr'):.2f}")
+            # Split the failures: the evidence never reached the model, or it did and the answer still failed.
+            failed = [row["score"] for row in scored if row["score"].get("retrieval") and not row["score"]["passed"]]
+            lost = sum(s["retrieval"]["context"]["recall"] < 1 for s in failed)
+            print(f"   of {len(failed)} failed search runs: {lost} missed expected pages in the context (retrieval), "
+                  f"{len(failed) - lost} had them (generation or checks)")
         kinds = defaultdict(list)
         for row in scored:
             kinds[row["kind"]].append(row["score"]["passed"])
@@ -185,7 +213,13 @@ async def main() -> None:
         for f in data["files"]:
             notes[f["filename"]] = (store, [DocumentMetadata.model_validate(f["document"]) for f in data["files"]])
     embedder = CachedEmbedder(GeminiEmbeddingClient(settings=settings))
-    reranker = LocalReranker(settings=settings) if settings.local_rerank_model else NoOpReranker()
+    # Same choice as api/main.py: Cohere, then a local cross-encoder, else RRF order.
+    if settings.cohere_api_key:
+        reranker = CohereReranker(settings=settings)
+    elif settings.local_rerank_model:
+        reranker = LocalReranker(settings=settings)
+    else:
+        reranker = NoOpReranker()
     config = {"label": args.label, "rerank_top_n": settings.rerank_top_n, "reranker": type(reranker).__name__,
               "ollama_model": settings.ollama_chat_model, "gemini_model": settings.gemini_chat_model}
 
@@ -206,7 +240,7 @@ async def main() -> None:
                     result = {**result, "sources": sources, "claims": [c.model_dump() for c in result["claims"]]}
                     row.update(score=score(question, result), route=result["route"], mode=result["retrieval_mode"],
                                standalone=result["standalone_question"], answer=result["answer"],
-                               request_id=result["request_id"])
+                               request_id=result["request_id"], context_pages=result.get("context_pages"))
                 except Exception as exc:  # one failing question must not stop the whole run
                     row["error"] = f"{type(exc).__name__}: {exc}"
                 row["seconds"] = round(time.time() - started, 1)

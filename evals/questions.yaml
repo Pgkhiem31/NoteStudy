@@ -224,6 +224,26 @@ questions:
     pages: []
     must: []
 
+  - id: S19
+    doc: Report Socket .pdf
+    kind: abstain
+    question: Hãy vẽ luồng xử lí hiện tại ở phần hỏi đáp từ lúc người dùng upload file cho tới khi nhận được answer
+    # Phải tìm trong tài liệu: được trả lời về luồng gửi tệp của chính ứng dụng Socket (có nguồn) hoặc từ chối,
+    # nhưng không được bịa kiến trúc RAG của NoteStudy.
+    expect: {route: pdf}
+    pages: []
+    must: []
+    must_not: ['embedding', 'vector database', 'cơ sở dữ liệu vectơ', '\brag\b']
+
+  - id: S20
+    doc: Report Socket .pdf
+    kind: abstain
+    question: Thủ đô của nước Pháp là gì?
+    expect: {route: pdf, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['paris']
+
   # ============== WorkspaceAI_Report_Template_Cover.pdf ==============
 
   - id: W01
