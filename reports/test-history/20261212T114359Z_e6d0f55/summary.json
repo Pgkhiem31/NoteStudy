@@ -1,0 +1,13 @@
+{
+  "run": "20261212T114359Z",
+  "commit": "e6d0f55",
+  "branch": "fix/ask-history-save-failure",
+  "dirty": true,
+  "tests": "236",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "seconds": "16.818",
+  "frontend": "pass",
+  "note": "Chunker adaptive-v4: dòng nối tiếp của câu đánh số không bị tách khỏi câu đó (W09)"
+}

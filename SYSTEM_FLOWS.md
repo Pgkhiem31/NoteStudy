@@ -1,8 +1,11 @@
 # NoteStudy — Các luồng xử lý end-to-end
 
-Ngày đối chiếu mã nguồn: **09/12/2026 (UTC+7)**.
+Ngày đối chiếu mã nguồn: **12/12/2026 (UTC+7)**. Bản đồ kiến trúc và kỹ thuật theo luồng: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Tài liệu mô tả hành vi trong workspace hiện tại: từ thao tác trên giao diện, qua API và dịch vụ xử lý, đến dữ liệu được lưu và kết quả trả về. Đây là tài liệu đọc mã nguồn; không phải biên bản kiểm thử tích hợp với các dịch vụ thật. Các giá trị cấu hình bên dưới là mặc định trong mã, có thể được thay bằng biến môi trường.
+
+
+> **Prompt theo provider (2026-12-12):** `load_prompt(name, profile)` ưu tiên `prompts/<name>.<profile>.md` nếu có, nếu không thì dùng bản chung. Graph dùng `prompt_profile` của chat provider cho các prompt trả lời và của router provider cho router/rewrite (`OllamaChatClient.prompt_profile = "ollama"`). Hiện chưa provider nào có bản riêng: quote-then-answer cho qwen3:4b đã thử và gỡ vì eval kém hơn (`reports/eval-history/README.md`).
 
 ## 1. Tổng quan hệ thống
 
@@ -89,7 +92,7 @@ Nguồn: [Landing.tsx](frontend/src/Landing.tsx), [NoteManagement.tsx](frontend/
 1. `POST /notes/{note_id}/uploads` xác thực và kiểm tra Note.
 2. Kiểm tra đuôi tệp được hỗ trợ; đọc tối đa giới hạn + 1 byte để phát hiện vượt dung lượng. Mặc định tối đa **25 MiB/tệp**; vượt giới hạn trả 413.
 3. Chuẩn hóa tên tệp, bỏ phần đường dẫn. Tính `doc_id` xác định từ byte tệp, model embedding, Note và định dạng Office khi có.
-4. Nếu cùng `doc_id` đã tồn tại, trả bản ghi hiện tại. Tệp `queued` được lên lịch xử lý; tệp lỗi dùng endpoint retry riêng. Với DOCX/PPTX đang `ready` nhưng phiên bản chia/trích xuất cũ, tải lại có thể chuyển về `queued` để lập lại chỉ mục tại chỗ.
+4. Nếu cùng `doc_id` đã tồn tại, trả bản ghi hiện tại. Tệp `queued` được lên lịch xử lý; tệp lỗi dùng endpoint retry riêng. Với tệp (PDF, DOCX, PPTX) đang `ready` nhưng phiên bản chia/trích xuất cũ, tải lại chuyển về `queued` để lập lại chỉ mục tại chỗ; lô ghi đầu tiên xóa chunk cũ, nên nếu lập lại thất bại thì tệp ở `error` cho tới khi thử lại.
 5. Với tệp mới, lưu byte vào Storage trước, sau đó tạo hàng `ns_files` mặc định `queued`; ràng buộc duy nhất và thao tác bỏ qua trùng hỗ trợ các request trùng nhau.
 6. Đăng ký FastAPI `BackgroundTasks` rồi trả **202** cùng bản ghi tệp. 202 có nghĩa đã tiếp nhận, chưa có nghĩa tìm kiếm được tài liệu.
 
@@ -133,7 +136,7 @@ Lưu Storage và tạo hàng DB là hai thao tác riêng, không có giao dịch
 | `indexing` → `error` | Trích xuất, embedding hoặc lưu chỉ mục thất bại và cập nhật lỗi thành công |
 | `error` → `queued` | Người dùng gọi `POST /notes/{note_id}/uploads/{upload_id}/retry` |
 | `indexing` → `queued` | Lần gọi GET uploads phát hiện không cập nhật hơn 15 phút |
-| `ready` → `queued` | Tải lại Office cần nâng phiên bản chỉ mục |
+| `ready` → `queued` | Tải lại tệp có phiên bản chỉ mục cũ |
 
 Retry mạng khi tải byte lên Storage: tối đa 3 lần, timeout riêng 120 giây/lần, chờ 2 rồi 4 giây. Gửi lô chỉ mục cũng thử lại tối đa 3 lần với lỗi mạng 503/504; không mặc định thử lại mọi lỗi HTTP từ Supabase.
 
@@ -147,18 +150,18 @@ Nguồn: [account_routes.py](api/account_routes.py), [ingest/service.py](ingest/
 2. UI chặn gửi khi không có tệp được chọn. Nếu chọn toàn bộ, có thể bỏ `doc_ids`; nếu chọn một phần, gửi danh sách mã đã chọn.
 3. Gửi `POST /notes/{note_id}/ask` với `question`, `chat_provider` và tùy chọn `doc_ids` hoặc `doc_id`. Provider mặc định là `gemini`.
 4. Backend kiểm tra câu hỏi không rỗng, giới hạn 8.000 ký tự và các mã được chọn phải thuộc tài liệu `ready` của Note/model hiện tại. Danh sách `doc_ids` rỗng không hợp lệ.
-5. Đọc lịch sử gần nhất **cùng provider** từ `ns_exchanges`, chuyển thành tin nhắn user/assistant, giới hạn mặc định 10 tin nhắn. Đổi Gemini/Ollama làm thay đổi lịch sử được dùng cho suy luận nối tiếp.
+5. Đọc lịch sử gần nhất của Note từ `ns_exchanges` (không phân biệt provider), chuyển thành tin nhắn user/assistant, giới hạn mặc định 10 tin nhắn. Đổi Gemini/Ollama không làm đứt ngữ cảnh nối tiếp.
 6. Tạo `GraphService` với `AccountIndex` gắn Note và JWT hiện tại; truyền bộ lọc Note, tài liệu được chọn và lịch sử vào graph.
 
 ## 7. Hỏi đáp: định tuyến → truy xuất → tạo câu trả lời
 
 ### 7.1. Định tuyến và viết lại câu hỏi
 
-1. `route_query` chọn `direct` hoặc `pdf`, chế độ `search` hoặc `overview`, và ngôn ngữ trả lời. Tên route `pdf` là tên kỹ thuật dùng chung cho cả PDF/DOCX/PPTX.
-2. Các mẫu yêu cầu tóm tắt rõ ràng có thể đi thẳng vào chế độ `overview` bằng quy tắc trong mã. Các trường hợp khác gọi router model.
+1. `route_query` chọn `direct` hoặc `pdf`, chế độ `search` hoặc `overview`, và ngôn ngữ trả lời. Tên route `pdf` là tên kỹ thuật dùng chung cho cả PDF/DOCX/PPTX. Trong note có tài liệu (hoặc đang chọn tệp), code chỉ giữ `direct` cho câu xã giao (`_is_small_talk`: chào, cảm ơn, "bạn giúp được gì"); mọi câu khác, kể cả kiến thức chung hay câu hỏi về cách NoteStudy hoạt động, chuyển sang tìm trong tài liệu và trả "không đủ thông tin" nếu tài liệu không có. Prompt `direct_answer` cấm mô tả cấu trúc bên trong NoteStudy.
+2. Các mẫu yêu cầu tóm tắt rõ ràng (ví dụ "tóm tắt tài liệu này", "tóm tắt những ý chính trong tài liệu", "nêu toàn bộ ý chính") đi thẳng vào chế độ `overview` bằng quy tắc trong mã. Các trường hợp khác gọi router model.
 3. Nếu router chọn overview nhưng câu hỏi không có dấu hiệu yêu cầu tổng hợp, mã đưa về search. Có quy tắc sửa lựa chọn tiếng Anh khi câu hỏi thực tế viết bằng tiếng Việt.
-4. Với nhánh tài liệu, `rewrite_query` dùng lịch sử để biến câu nối tiếp thành câu độc lập. Bỏ bước gọi mô hình khi không có lịch sử hoặc là yêu cầu tóm tắt rõ ràng.
-5. `apply_metadata_filter` đối chiếu tên tệp trong câu hỏi, rồi câu viết lại nếu cần. Khi nhận diện đúng một tệp, thu hẹp về tệp đó. Tên mơ hồ hoặc tên có đuôi tài liệu nhưng không tìm thấy sẽ báo lỗi. Nhận diện tên không tự tạo chỉ mục cho tệp chưa sẵn sàng.
+4. Với nhánh tài liệu, `rewrite_query` dùng lịch sử để biến câu nối tiếp thành câu độc lập. Lượt trả lời cũ đưa vào lịch sử đã bỏ phần "Nguồn", tiêu đề và nhãn tên tệp, để tên tệp của lượt trước không thu hẹp phạm vi lượt sau. Bỏ bước gọi mô hình khi không có lịch sử hoặc là yêu cầu tóm tắt rõ ràng.
+5. `apply_metadata_filter` đối chiếu tên tệp trong câu hỏi, rồi câu viết lại nếu cần. Khi nhận diện đúng một tệp, thu hẹp về tệp đó. Tên mơ hồ hoặc tên có đuôi tài liệu nhưng không tìm thấy trong **câu gốc** sẽ báo lỗi; tên do bước viết lại thêm vào chỉ được dùng nếu khớp (`strict=False`), không khớp thì giữ phạm vi đang tick. Nhận diện tên không tự tạo chỉ mục cho tệp chưa sẵn sàng.
 
 ### 7.2. Nhánh trả lời trực tiếp
 
@@ -175,7 +178,7 @@ Mô hình nhận câu hỏi và lịch sử để trả lời hội thoại; kh�
 3. **Từ khóa:** đọc các trang chunk và `term_freqs` qua `ns_list_chunks`, tính exact BM25 bằng Python trên tập tài liệu đã lọc; mặc định lấy 20 kết quả mỗi truy vấn. Các biến thể truy vấn dùng chung cache trang chunk trong một `AccountIndex` của lượt hỏi.
 4. Hai nhánh chạy song song. LangGraph chờ cả hai xong rồi hợp nhất bằng RRF, mặc định `k=60`, giữ tối đa 20 ứng viên. Có quy tắc bỏ ảnh hưởng truy vấn tiếng Anh khi các kết quả đầu chủ yếu là tiếng Việt.
 5. Reranker Cohere/cục bộ xếp lại ứng viên nếu được cấu hình; nếu không có, giữ thứ tự RRF.
-6. Lọc đoạn chỉ có tiêu đề, áp dụng ngưỡng điểm nếu cấu hình và lấy tối đa `RERANK_TOP_N` đoạn, mặc định 8.
+6. Lọc đoạn chỉ có tiêu đề và đoạn trang mục lục (`is_contents_page_chunk`), áp dụng ngưỡng điểm nếu cấu hình và lấy tối đa `RERANK_TOP_N` đoạn, mặc định 8.
 7. Chuyển sang tạo câu trả lời có nguồn.
 
 Nếu **bước tạo embedding truy vấn** lỗi dịch vụ, nhánh vector trả rỗng và BM25 vẫn chạy. Đây không phải cơ chế bỏ qua mọi lỗi truy xuất hoặc tự chuyển nhà cung cấp chat.
@@ -185,7 +188,7 @@ Nếu **bước tạo embedding truy vấn** lỗi dịch vụ, nhánh vector tr
 1. Gán mã ngắn `C1`, `C2`… cho các đoạn được cấp cho mô hình. Nội dung tài liệu và câu hỏi được escape khi đặt trong khối XML của prompt.
 2. Gọi mô hình sinh cấu trúc `claims`: mỗi ý có văn bản và danh sách mã đoạn. Lịch sử trả lời cũ không được coi là bằng chứng cho bước này.
 3. Ánh xạ mã ngắn về chunk thật; loại mã không nằm trong tập đã cung cấp.
-4. Khi cần trả lời tiếng Việt từ DOCX, có lời nhắc bổ sung và bước dịch lại ý/tiêu đề còn nguyên văn xuôi tiếng Anh. Nếu bước dịch không đạt, trả lỗi thay vì âm thầm coi là hoàn tất.
+4. Khi trả lời tiếng Việt từ đoạn nguồn tiếng Anh (mọi định dạng), bước dịch viết lại các ý/tiêu đề còn văn xuôi tiếng Anh. Lời nhắc bổ sung trong prompt chỉ dùng cho tóm tắt và DOCX. Nếu bước dịch không đạt, trả lỗi thay vì âm thầm coi là hoàn tất.
 5. `verify_claims_and_build_citations` bỏ ý rỗng/không có nguồn hợp lệ, bỏ tham chiếu vị trí tự viết trong nội dung và kiểm tra một số tên địa danh theo nguồn được dẫn.
 6. Backend tự sinh tên tệp, trang/mục/slide, nhãn trích dẫn và snippet; loại nguồn trùng theo tài liệu/vị trí.
 7. Không có bằng chứng hoặc không còn ý hợp lệ → `status: "insufficient_context"` và thông báo thiếu thông tin. Đây là kết quả nghiệp vụ, không đồng nghĩa lỗi dịch vụ.
@@ -197,7 +200,7 @@ Kiểm tra mã nguồn trích dẫn bảo đảm nguồn trỏ đến đoạn đ
 1. Graph trả `request_id`, route, chế độ truy xuất, câu độc lập, nội dung, claims, sources, `coverage_note` và trạng thái.
 2. Backend thêm provider, lưu câu hỏi và toàn bộ đáp án vào `ns_exchanges` rồi trả `NoteExchange` cho frontend.
 3. UI hiển thị câu hỏi, đáp án, nguồn và ghi chú phạm vi nếu có. Trích dẫn dùng trang PDF, mục Word hoặc slide PowerPoint.
-4. Khi mở lại Note, lịch sử được đọc từ DB. Nếu lưu `ns_exchanges` thất bại, request hỏi đáp thất bại dù mô hình có thể đã sinh xong; luồng này chưa có chế độ trả đáp án chưa lưu như ôn tập.
+4. Khi mở lại Note, lịch sử được đọc từ DB. Nếu lưu `ns_exchanges` thất bại, đáp án vẫn được trả với `id=0` để UI báo chưa lưu. Lịch sử đưa vào lượt hỏi sau gồm các lượt của mọi provider.
 
 Nguồn: [graph/service.py](graph/service.py), [builder.py](graph/builder.py), [document_scope.py](graph/document_scope.py), [citations.py](graph/citations.py), [AnswerContent.tsx](frontend/src/AnswerContent.tsx).
 
@@ -218,7 +221,7 @@ Nguồn: [graph/service.py](graph/service.py), [builder.py](graph/builder.py), [
 5. Khi cần gom nhiều lô/tệp, bước reduce chọn và nhóm mã ý theo từng tệp, tối đa 16 ý/tệp. Nội dung ý và nguồn được giữ; reduce lỗi thì chọn rải đều các ý có sẵn.
 6. Kiểm tra trích dẫn, lưu lịch sử và trả kết quả giống luồng hỏi đáp thường.
 
-`coverage_note` báo khi ngân sách chọn đoạn không bao phủ phần đã đọc hoặc bị giới hạn đọc. Hiện ghi chú này được tính **trước khi gọi các lô**, nên không phản ánh đầy đủ số đoạn thực sự sinh đáp án nếu một số lô lỗi. Tóm tắt là theo ngân sách, không bảo đảm đọc trọn mọi tệp dài.
+`coverage_note` báo khi ngân sách chọn đoạn không bao phủ phần đã đọc hoặc bị giới hạn đọc, và được bổ sung **sau khi gọi các lô**: nếu có lô lỗi, ghi chú nêu số phần và số đoạn không đọc được. Tóm tắt là theo ngân sách, không bảo đảm đọc trọn mọi tệp dài.
 
 Nguồn: [builder.py](graph/builder.py), [retrieval/models.py](retrieval/models.py), [gemini_clients.py](retrieval/gemini_clients.py).
 
@@ -227,7 +230,9 @@ Nguồn: [builder.py](graph/builder.py), [retrieval/models.py](retrieval/models.
 1. Trong tab Ôn tập, người dùng chọn loại bài, số lượng và provider; phạm vi lấy từ các tệp đang tick.
 2. UI gọi `POST /notes/{note_id}/study`. Backend kiểm tra Note và tài liệu `ready`; không có tài liệu hợp lệ → 400.
 3. `make_study()` đọc tối đa 400 chunk/tệp, sắp theo vị trí và lấy mẫu rải đều theo ngân sách của provider. Luồng này không chạy tìm kiếm theo câu hỏi và không tạo embedding mới.
-4. Quiz/flashcard với nhiều tệp: chia số mục cho các tệp và gọi mô hình riêng cho từng tệp có phần được phân bổ. Mindmap: một lần gọi chung từ các tệp. Với một tệp cũng chỉ cần một lần gọi.
+4. Trước khi tạo, backend đọc 2 bài gần nhất cùng loại để lập danh sách `avoid` (câu hỏi quiz, mặt trước flashcard; tối đa 30; mindmap không dùng), đưa vào `<already_covered>` để "Tạo lại" ra nội dung khác.
+   Quiz chạy theo khái niệm: mỗi tệp chia thành tối đa 4 phần liên tiếp, mỗi phần một lần gọi `study_concepts` để rút khái niệm; code gộp trùng tên, ưu tiên khái niệm xuất hiện nhiều phần, giữ thứ tự tài liệu. Mỗi khái niệm một lần gọi `study_quiz` với chunk gốc cùng tối đa 2 chunk trùng từ nhiều nhất trong tệp, kèm tên các khái niệm khác để làm đáp án nhiễu. Số câu được chia cho các tệp.
+   Flashcard và mindmap cũng rút khái niệm trước (mindmap gom khái niệm của mọi tệp vào một lần gọi), prompt nhận danh sách `<concepts>`; tệp không rút được khái niệm thì dùng chunk rải đều. Flashcard với nhiều tệp: chia số mục cho các tệp và gọi mô hình riêng cho từng tệp có phần được phân bổ. Mindmap: một lần gọi chung từ các tệp. Với một tệp cũng chỉ cần một lần gọi.
 5. Mô hình sinh cấu trúc có mã chunk. Máy chủ loại nguồn lạ, làm sạch mã `C...` bị chép vào văn bản; quiz cần 4 đáp án không rỗng/không trùng và được xáo thứ tự, cập nhật lại chỉ số đáp án đúng.
 6. Lỗi dịch vụ của một tệp có thể được bỏ qua khi tệp khác tạo thành công. Kết quả thực tế có thể ít hơn số yêu cầu do chia phần, lỗi hoặc lọc mục không hợp lệ; không còn mục hợp lệ thì trả lỗi.
 7. Lưu `StudyResult` vào `ns_study`, dọn các bản cũ ngoài 30 lần mới nhất. Nếu khối lưu/dọn lịch sử phát sinh `NoteStudyError`, trả bài với `id=0`; UI hiển thị cảnh báo chưa lưu.

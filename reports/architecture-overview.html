@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NoteStudy: kiến trúc và kỹ thuật</title>
+<meta name="claude:search" content="Bản đồ kiến trúc của một ứng dụng học tập dùng Hybrid RAG: sơ đồ tổng thể và từng luồng xử lý từ tải tài liệu, hỏi đáp có trích dẫn, tóm tắt, ôn tập đến hộp thư Gmail. Mỗi bước ghi kỹ thuật được dùng, tô màu theo loại xử lý. Giống một tài liệu kiến trúc hệ thống hoặc sơ đồ pipeline RAG.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--card:light-dark(#fff6f3,#271d19);--ink:light-dark(#1a1817,#f3e9e4);--mute:light-dark(#5b524e,#b9aca6);--teal:light-dark(#0d7680,#4fb7c0);--claret:light-dark(#990f3d,#e0668f);--line:light-dark(#1a181733,#f3e9e433)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.05;font-weight:800;margin:0 0 12px;max-width:22ch}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;font-weight:800;margin:0 0 6px}
+p{max-width:70ch}
+.lede{font-size:17px;color:var(--mute);margin:0 0 20px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 24px}
+nav a{color:var(--ink);text-decoration:none;border:1px solid var(--line);padding:8px 12px;border-radius:999px;font-size:14px;min-height:40px;display:inline-flex;align-items:center}
+nav a:hover,nav a:focus-visible{border-color:var(--teal);outline:none}
+figure{margin:0}
+figcaption{color:var(--mute);font-size:14px;margin-top:8px}
+.arch{background:var(--card);border-radius:14px;padding:16px}
+.arch svg{width:100%;height:auto;display:block;color:var(--ink)}
+section{margin-top:56px}
+.why{color:var(--mute);margin:0 0 18px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin:0 0 24px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.flow{display:grid;gap:0}
+.stage{position:relative;display:flex;flex-wrap:wrap;gap:10px}
+.stage>.n{flex:1 1 220px}.stage>.tag{flex:0 0 100%}
+.stage+.stage{margin-top:28px}
+.stage+.stage::before{content:"";position:absolute;left:50%;top:-24px;height:20px;border-left:2px solid var(--line)}
+.stage+.stage::after{content:"";position:absolute;left:calc(50% - 5px);top:-10px;border:5px solid transparent;border-top-color:var(--mute)}
+.tag{grid-column:1/-1;font-size:13px;color:var(--mute);margin-bottom:-4px}
+.n{background:var(--card);border-radius:10px;padding:12px 14px;border-left:5px solid var(--mute)}
+.n b{display:block;font-size:16px;line-height:1.3}
+.n span{display:block;font-size:14px;color:var(--mute);margin-top:4px}
+.n.llm{border-left-color:var(--claret)}.n.ret{border-left-color:var(--teal)}.n.db{border-left-color:var(--ink)}
+.n.off{opacity:.75;border-left-style:dashed}
+.n em{font-style:normal;color:var(--claret);font-weight:600}
+table{border-collapse:collapse;width:100%;margin-top:22px;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600}
+.gaps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;margin-top:16px}
+.gap{background:var(--card);border-radius:10px;padding:14px 16px}
+.gap b{display:block;color:var(--claret);margin-bottom:4px}
+.gap span{font-size:15px}
+.src{font-size:13px;color:var(--mute);margin-top:12px}
+code{font-size:.92em;overflow-wrap:anywhere}
+pre,.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+@media(min-width:900px){nav{position:sticky;top:0;background:var(--bg);padding:10px 0;z-index:2}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+<h1>NoteStudy là một Hybrid RAG có trích dẫn, điều phối bằng LangGraph trên Supabase</h1>
+<p class="lede">Bản đồ kiến trúc và kỹ thuật đang chạy trong mã, đối chiếu ngày 12/12/2026 trên nhánh <code>fix/ask-history-save-failure</code> (gồm thay đổi chưa commit). Mỗi luồng là một chuỗi bước; viền màu cho biết bước đó gọi mô hình, truy xuất/tính toán, hay đọc ghi dữ liệu.</p>
+
+<nav class="scroll" aria-label="Các phần">
+<a href="#tong-the">Tổng thể</a><a href="#ingest">Tải và lập chỉ mục</a><a href="#hoi-dap">Hỏi đáp</a><a href="#tom-tat">Tóm tắt</a><a href="#on-tap">Ôn tập</a><a href="#thu">Hộp thư</a><a href="#danh-gia">Kiểm thử, đánh giá</a><a href="#khoang-trong">Khoảng trống</a>
+</nav>
+
+<figure class="arch" id="tong-the">
+<svg viewBox="0 0 960 392" role="img" aria-label="Trình duyệt React gọi FastAPI kèm JWT; FastAPI điều phối ingest, LangGraph và luồng thư; các lớp này gọi Supabase, Gemini, Ollama, reranker và Gmail qua retrieval clients.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="currentColor" stroke-width="1.6"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.2">
+<rect x="20" y="136" width="170" height="120" rx="10"/>
+<rect x="240" y="136" width="160" height="120" rx="10"/>
+<rect x="450" y="40" width="190" height="80" rx="10" stroke="#0d7680" stroke-width="2"/>
+<rect x="450" y="156" width="190" height="80" rx="10" stroke="#990f3d" stroke-width="2"/>
+<rect x="450" y="272" width="190" height="80" rx="10" stroke="#990f3d" stroke-width="2"/>
+<rect x="720" y="20" width="220" height="56" rx="8"/>
+<rect x="720" y="94" width="220" height="56" rx="8"/>
+<rect x="720" y="168" width="220" height="56" rx="8"/>
+<rect x="720" y="242" width="220" height="56" rx="8" stroke-dasharray="5 4"/>
+<rect x="720" y="316" width="220" height="56" rx="8"/>
+<line x1="190" y1="196" x2="236" y2="196" marker-end="url(#ar)"/>
+<path d="M400 196H420V80H446" marker-end="url(#ar)"/><path d="M420 196H446" marker-end="url(#ar)"/><path d="M420 196V312H446" marker-end="url(#ar)"/>
+<path d="M640 80H680M640 196H680M640 312H680"/>
+<line x1="680" y1="48" x2="680" y2="344"/>
+<path d="M680 48H716M680 122H716M680 196H716M680 270H716M680 344H716" marker-end="url(#ar)"/>
+</g>
+<g fill="currentColor" font-family="Libre Franklin, sans-serif" font-size="13">
+<text x="105" y="180" text-anchor="middle" font-weight="600" font-size="15">React + Vite</text>
+<text x="105" y="202" text-anchor="middle">Note · Ôn tập</text><text x="105" y="220" text-anchor="middle">Mindmap · Hộp thư</text>
+<text x="213" y="186" text-anchor="middle" font-size="11">JWT</text>
+<text x="320" y="180" text-anchor="middle" font-weight="600" font-size="15">FastAPI</text>
+<text x="320" y="202" text-anchor="middle">Xác thực JWT, RLS</text><text x="320" y="220" text-anchor="middle">BackgroundTasks</text>
+<text x="545" y="74" text-anchor="middle" font-weight="600" font-size="15">ingest/</text><text x="545" y="96" text-anchor="middle">trích xuất · chia đoạn</text>
+<text x="545" y="190" text-anchor="middle" font-weight="600" font-size="15">graph/ LangGraph</text><text x="545" y="212" text-anchor="middle">hỏi đáp · tóm tắt · ôn tập</text>
+<text x="545" y="306" text-anchor="middle" font-weight="600" font-size="15">graph/mail.py</text><text x="545" y="328" text-anchor="middle">đọc, hỏi, soạn thư</text>
+<text x="688" y="36" font-size="11">retrieval/</text>
+<text x="830" y="42" text-anchor="middle" font-weight="600">Supabase</text><text x="830" y="62" text-anchor="middle">Postgres · pgvector · Storage · Auth</text>
+<text x="830" y="116" text-anchor="middle" font-weight="600">Gemini</text><text x="830" y="136" text-anchor="middle">embedding-001 · chat 3.8-flash</text>
+<text x="830" y="190" text-anchor="middle" font-weight="600">Ollama</text><text x="830" y="210" text-anchor="middle">qwen3:4b chạy cục bộ</text>
+<text x="830" y="264" text-anchor="middle" font-weight="600">Reranker</text><text x="830" y="284" text-anchor="middle">Cohere / bge, đang tắt</text>
+<text x="830" y="338" text-anchor="middle" font-weight="600">Gmail API</text><text x="830" y="358" text-anchor="middle">OAuth · đọc và gửi thư</text>
+</g>
+</svg>
+<figcaption>Trình duyệt chỉ nói chuyện với FastAPI (kèm JWT), trừ bước đăng nhập đi thẳng tới Supabase Auth bằng PKCE. Mọi lời gọi ra ngoài đi qua các client trong <code>retrieval/</code>, có thử lại lỗi tạm thời (<code>retry.with_retries</code>, tôn trọng <code>Retry-After</code>).</figcaption>
+</figure>
+
+<div class="legend" style="margin-top:22px"><span><i style="background:var(--claret)"></i>Gọi mô hình (LLM hoặc embedding)</span><span><i style="background:var(--teal)"></i>Truy xuất, tính toán trong mã</span><span><i style="background:var(--ink)"></i>Đọc ghi dữ liệu</span><span><i style="border:1px dashed var(--mute)"></i>Có trong mã, đang tắt</span></div>
+
+<section id="ingest">
+<h2>Tải tài liệu: tách văn bản, chia đoạn, lưu hai loại chỉ mục</h2>
+<p class="why">Mỗi đoạn được lưu dưới hai dạng: vector cho tìm theo nghĩa và tần suất từ cho BM25. Tệp chỉ tìm được khi chuyển sang <code>ready</code>.</p>
+<div class="flow" data-flow="ingest"></div>
+</section>
+
+<section id="hoi-dap">
+<h2>Hỏi đáp: định tuyến, tìm lai vector và BM25, gộp RRF, sinh câu trả lời có kiểm nguồn</h2>
+<p class="why">Đây là truy xuất hai tầng: tầng 1 lấy ứng viên rộng bằng hai cách rồi gộp; tầng 2 (rerank) có trong mã nhưng đang tắt, nên top 8 lấy thẳng theo thứ tự RRF.</p>
+<div class="flow" data-flow="ask"></div>
+</section>
+
+<section id="tom-tat">
+<h2>Tóm tắt: map-reduce trên các đoạn rải đều, không tìm theo câu hỏi</h2>
+<p class="why">Cùng endpoint <code>/ask</code>; router chọn chế độ <code>overview</code> khi câu hỏi có dấu hiệu tóm tắt.</p>
+<div class="flow" data-flow="overview"></div>
+<div class="scroll"><table>
+<thead><tr><th>Provider</th><th>Tối đa lô</th><th>Đoạn mỗi lô</th><th>Ký tự mỗi lô</th><th>Lô song song</th></tr></thead>
+<tbody><tr><td>Ollama (mô hình nhỏ)</td><td>10</td><td>12</td><td>7.600</td><td>1</td></tr><tr><td>Gemini</td><td>12</td><td>28</td><td>26.000</td><td>4</td></tr></tbody>
+</table></div>
+</section>
+
+<section id="on-tap">
+<h2>Ôn tập: rút khái niệm trước, sinh quiz, flashcard, mindmap sau</h2>
+<p class="why">Tách bước hiểu nội dung khỏi bước ra đề. Không tạo embedding mới, không tìm theo câu hỏi.</p>
+<div class="flow" data-flow="study"></div>
+</section>
+
+<section id="thu">
+<h2>Hộp thư: đồng bộ Gmail, trích việc cần làm, hỏi và soạn thư</h2>
+<p class="why">Luồng thư không dùng LangGraph, embedding hay pgvector; chọn thư liên quan bằng độ trùng từ khóa.</p>
+<div class="flow" data-flow="mail"></div>
+</section>
+
+<section id="danh-gia">
+<h2>Kiểm thử và đánh giá: 231 test đạt, eval 33/37 câu với qwen3:4b</h2>
+<p class="why">Eval gọi graph thật, chấm bằng regex và đo chất lượng ngữ cảnh để tách lỗi truy xuất khỏi lỗi sinh câu trả lời.</p>
+<div class="flow" data-flow="eval"></div>
+<p class="src">Nguồn số liệu: <code>reports/test-history/history.csv</code> (lần chạy 12/12, 231 passed) và <code>reports/eval-history/README.md</code> (Ollama 33/37, ý đạt 89%, Recall ngữ cảnh 94%, MRR 0,80; câu hỏng S12 do truy xuất, W03, W08, W13 do sinh câu trả lời).</p>
+</section>
+
+<section id="khoang-trong">
+<h2>Bốn chỗ mã hiện tại chưa làm, đáng xử lý tiếp</h2>
+<div class="gaps">
+<div class="gap"><b>Rerank đang tắt</b><span><code>COHERE_API_KEY</code> trống, không có <code>LOCAL_RERANK_MODEL</code>, nên dùng <code>NoOpReranker</code>. bge-reranker-v2-m3 đã thử ở P-20261206-05, kết quả lẫn lộn.</span></div>
+<div class="gap"><b>Tiêu đề mục không vào embedding</b><span><code>section_title</code> chỉ lưu metadata; vector tạo từ <code>chunk.content</code> thuần (<code>ingest/service.py:139</code>).</span></div>
+<div class="gap"><b>Tiêu đề không mang qua trang</b><span><code>_partition</code> đặt lại <code>title</code> ở mỗi trang, nên đoạn ở trang sau mất mục cha nếu tiêu đề nằm ở trang trước.</span></div>
+<div class="gap"><b>Không chồng đoạn qua ranh giới trang</b><span>Overlap 120 ký tự chỉ trong một trang; câu bị cắt ở cuối trang vẫn bị cắt (<code>page_end = page_number</code>).</span></div>
+</div>
+<p class="src">SYSTEM_FLOWS.md mục 7.5 còn ghi lưu lịch sử thất bại thì request lỗi; mã hiện tại trả đáp án với <code>id=0</code> (<code>api/account_routes.py:297</code>).</p>
+</section>
+</main>
+<script>
+{
+const F={
+ingest:[
+ {n:[["io","Upload PDF, DOCX, PPTX","POST /uploads · tối đa 25 MiB · doc_id = hash byte tệp + model + Note, chống trùng · trả 202"]]},
+ {n:[["db","Lưu Storage, ns_files ở trạng thái queued","BackgroundTasks trong tiến trình FastAPI · attempt UUID · heartbeat 300 giây · treo quá 15 phút thì xếp lại"]]},
+ {n:[["ret","Trích xuất văn bản","pypdf theo trang + pdf_math dựng lại LaTeX · DOCX theo mục và bảng · PPTX theo slide, cả biểu đồ"]]},
+ {n:[["ret","Chia đoạn thích ứng","structural theo tiêu đề · table · recursive · fixed cho mã/log · 800 ký tự, overlap 120, trong một trang"],["llm","Chia theo ngữ nghĩa","embedding câu, cắt nơi cosine giảm · tối đa 80 câu mỗi tài liệu · lỗi thì quay về recursive"]],t:"Chọn chiến lược theo từng vùng"},
+ {n:[["ret","Tách từ tiếng Việt","regex, không dùng thư viện NLP · term_freqs, doc_len cho BM25"],["llm","Gemini embedding","gemini-embedding-001, 1536 chiều, taskType DOCUMENT · lô 32, 4 lô song song"]],t:"Chạy song song"},
+ {n:[["db","Ghi chỉ mục Supabase","RPC ns_stage_chunks 25 đoạn mỗi lô, thử lại 503/504 · ns_finish_index chuyển tệp sang ready"]]}
+],
+ask:[
+ {n:[["io","Câu hỏi, tệp đang tick, 10 tin lịch sử","Kiểm tra ≤8.000 ký tự, doc_ids thuộc tệp ready · lịch sử bỏ trích dẫn và tên tệp"]]},
+ {n:[["llm","route_query","Regex tóm tắt đi thẳng overview · router trả JSON: route, mode, ngôn ngữ, ≤3 câu hỏi con, bản tiếng Anh · luật mã sửa lựa chọn sai"]]},
+ {n:[["llm","Trả lời trực tiếp","Chỉ cho câu xã giao, hoặc Note không có tài liệu · không tra cứu, không nguồn"],["llm","rewrite_query, apply_metadata_filter","Viết câu độc lập từ lịch sử · tên tệp trong câu hỏi thu hẹp phạm vi"]],t:"Rẽ nhánh"},
+ {n:[["ret","Vector search","Gemini embed các truy vấn, taskType QUERY · ns_search_vector cosine · 20 kết quả mỗi truy vấn"],["ret","Keyword search","Exact BM25 trong Python, k1 1,5, b 0,75 · 20 kết quả mỗi truy vấn"]],t:"Song song, nhiều truy vấn: câu viết lại, câu gốc, câu hỏi con, bản tiếng Anh. Embed lỗi thì vẫn còn BM25."},
+ {n:[["ret","fuse_candidates","Reciprocal Rank Fusion k = 60, giữ ≤20 · bỏ ảnh hưởng truy vấn tiếng Anh khi kết quả đầu chủ yếu tiếng Việt"]]},
+ {n:[["ret off","rerank_candidates","Cohere rerank-v3.5 → bge-reranker-v2-m3 cục bộ → <em>NoOp, đang dùng</em>"]]},
+ {n:[["ret","select_context","Bỏ đoạn chỉ có tiêu đề và trang mục lục · lấy top 8"]]},
+ {n:[["llm","generate_grounded_answer","Đoạn đặt trong XML đã escape, mã C1…Cn · mô hình trả claims kèm mã · glossary tên Việt · dịch ý còn tiếng Anh"]]},
+ {n:[["ret","verify_claims_and_build_citations","Chỉ nhận mã đã cấp · bỏ ý có trang, số liệu, địa danh không có trong đoạn · không còn ý thì insufficient_context"]]},
+ {n:[["db","Lưu ns_exchanges, trả về UI","Nguồn do máy chủ dựng: tệp, trang, mục, slide · lưu lỗi thì vẫn trả đáp án với id = 0"]]}
+],
+overview:[
+ {n:[["db","read_overview","Đọc ≤400 đoạn mỗi tệp theo thứ tự trang · mỗi tệp đọc riêng"]]},
+ {n:[["ret","Chia lô, chọn đoạn rải đều","Ngân sách theo provider · một lô không trộn tệp"]]},
+ {n:[["llm","Lô 1 → ý chính",""],["llm","Lô 2 → ý chính",""],["llm","Lô n → ý chính","lô lỗi được bỏ qua"]],t:"Map, song song theo ngân sách"},
+ {n:[["llm","overview_reduce","Gom và chọn ý theo từng tệp, ≤16 ý mỗi tệp · reduce lỗi thì chọn ý rải đều"]]},
+ {n:[["ret","Kiểm nguồn như hỏi đáp, ghi coverage_note","Báo số đoạn đã đọc, số lô lỗi khi không bao phủ hết"]]}
+],
+study:[
+ {n:[["db","Đọc 2 bài cũ cùng loại","Danh sách avoid ≤30 mục để “Tạo lại” ra nội dung khác"]]},
+ {n:[["db","Đọc ≤400 đoạn mỗi tệp","Theo thứ tự trang, chia mỗi tệp thành ≤4 phần liên tiếp"]]},
+ {n:[["llm","study_concepts mỗi phần","Rút khái niệm, kèm already_covered"],["ret","_pick_concepts","Gộp trùng, ưu tiên khái niệm xuất hiện nhiều phần, giữ thứ tự"]],t:"Rút khái niệm"},
+ {n:[["llm","Quiz","Mỗi khái niệm một lần gọi · đoạn gốc + 2 đoạn trùng từ nhiều nhất · khái niệm khác làm đáp án nhiễu"],["llm","Flashcard","Khối concepts · mỗi tệp một lần gọi"],["llm","Mindmap","Gom khái niệm mọi tệp, một lần gọi"]],t:"Rẽ nhánh theo loại bài"},
+ {n:[["ret","Làm sạch, xáo đáp án","Bỏ nguồn lạ · 4 đáp án khác nhau · xáo ở máy chủ"]]},
+ {n:[["db","Lưu ns_study","Giữ 30 bài mới nhất · lưu lỗi thì trả id = 0"]]}
+],
+mail:[
+ {n:[["io","Kết nối Gmail","OAuth state trong sessionStorage · scope gmail.readonly, gmail.send · refresh token mã hóa Encrypt-then-MAC"]]},
+ {n:[["io","Đồng bộ thư","newer_than:60d theo bộ lọc người gửi · ≤200 thư, ≤10 thư mới mỗi lần · MIME ưu tiên text/plain"]]},
+ {n:[["llm","read_mail","Body trong khối dữ liệu không tin cậy · loại, môn, tóm tắt, ≤8 việc cần làm"]]},
+ {n:[["ret","Hạn nộp","Gom tasks, xuất .ics"],["llm","mail_ask","60 thư mới nhất · chọn ≤4 thư bằng trùng từ khóa · mã M1…Mn"],["llm","Soạn thư","Nháp AI → duyệt khóa SHA-256 → gửi, ≤20 thư mỗi 24 giờ"]],t:"Ba cách dùng"}
+],
+eval:[
+ {n:[["ret","pytest qua tests/record_run.py","Ghi mỗi lần chạy vào reports/test-history"],["ret","evals/run_eval.py","37 câu trong questions.yaml: nhóm S, W, follow-up, từ chối"]],t:"Hai bộ kiểm tra"},
+ {n:[["ret","Chấm điểm","Regex must, must_not, ideas · Recall và MRR của ngữ cảnh"]]},
+ {n:[["db","reports/eval-history/*.jsonl","So với baseline để biết lỗi do truy xuất hay do sinh câu trả lời"]]}
+]};
+const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const node=([k,t,s])=>`<div class="n ${k}"><b>${esc(t)}</b>${s?`<span>${k.includes("off")?s:esc(s)}</span>`:""}</div>`;
+for(const el of document.querySelectorAll("[data-flow]")){
+ el.innerHTML=F[el.dataset.flow].map(st=>`<div class="stage">${st.t?`<div class="tag">${esc(st.t)}</div>`:""}${st.n.map(node).join("")}</div>`).join("");
+}
+}
+</script>
+</body>
+</html>

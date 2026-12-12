@@ -1,0 +1,13 @@
+{
+  "run": "20261212T064616Z",
+  "commit": "e6d0f55",
+  "branch": "fix/ask-history-save-failure",
+  "dirty": true,
+  "tests": "214",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "seconds": "7.533",
+  "frontend": "skipped",
+  "note": "Tách prompt theo provider; quote-then-answer cho qwen3:4b (chưa eval)"
+}

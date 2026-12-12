@@ -1,0 +1,13 @@
+{
+  "run": "20261212T072856Z",
+  "commit": "e6d0f55",
+  "branch": "fix/ask-history-save-failure",
+  "dirty": true,
+  "tests": "213",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "seconds": "4.441",
+  "frontend": "skipped",
+  "note": "Gỡ quote-then-answer (eval kém hơn); giữ prompt theo provider"
+}
