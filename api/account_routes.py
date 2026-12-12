@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from fastapi.responses import StreamingResponse
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -264,7 +266,8 @@ def build_account_router(
         return Response(status_code=204)
 
     @router.post("/notes/{note_id}/ask", response_model=NoteExchange)
-    async def ask(note_id: UUID, request: NoteAskRequest, account: AccountStore = Depends(session)):
+    async def ask(note_id: UUID, request: NoteAskRequest, account: AccountStore = Depends(session),
+                  stream: bool = False):
         key = str(note_id)
         asked_at = timestamp()
         await require_note(account, key)
@@ -282,22 +285,69 @@ def build_account_router(
                 if row["answer"]["answer"]:
                     turns.append({"role": "assistant", "content": row["answer"]["answer"][:30_000]})
         graph = graph_for(request.chat_provider, AccountIndex(account, key))
-        result = await graph.run(question=question, history=turns[-settings.max_history_turns:],
-                                 filters=SearchFilters(doc_id=request.doc_id, doc_ids=request.doc_ids, tags=[note_tag(key)]),
-                                 documents=documents)
-        answer = AskResponse.model_validate({**result, "chat_provider": request.chat_provider})
-        try:
-            rows = await account.write("POST", "ns_exchanges", data={
-                "note_id": key, "question": question, "provider": request.chat_provider,
-                "asked_at": asked_at.isoformat(), "answer": answer.model_dump(mode="json"),
-            })
-        except NoteStudyError:
-            # The answer is already made; id 0 tells the page it was not saved to the history.
-            logger.warning("account_ask_save_failed")
-            return NoteExchange(id=0, question=question, asked_at=asked_at, answered_at=timestamp(), answer=answer)
-        return rows[0]
 
-    @router.get("/notes/{note_id}/study", response_model=list[StudyEntry])
+        async def make_answer(emit=None):
+            def progress(label):
+                emit({"type": "stage", "text": label})
+
+            result = await graph.run(question=question, history=turns[-settings.max_history_turns:],
+                                     filters=SearchFilters(doc_id=request.doc_id, doc_ids=request.doc_ids, tags=[note_tag(key)]),
+                                     documents=documents, **({"progress": progress} if emit else {}))
+            answer = AskResponse.model_validate({**result, "chat_provider": request.chat_provider})
+            # Only validated claims leave the server, before waiting for history persistence.
+            if emit:
+                if answer.claims:
+                    for claim in answer.claims:
+                        emit({"type": "part", "text": (claim.text + " " + claim.inline_tag).strip()})
+                else:
+                    emit({"type": "part", "text": answer.answer})
+            try:
+                rows = await account.write("POST", "ns_exchanges", data={
+                    "note_id": key, "question": question, "provider": request.chat_provider,
+                    "asked_at": asked_at.isoformat(), "answer": answer.model_dump(mode="json"),
+                })
+            except NoteStudyError:
+                # The answer is already made; id 0 tells the page it was not saved to the history.
+                logger.warning("account_ask_save_failed")
+                return NoteExchange(id=0, question=question, asked_at=asked_at, answered_at=timestamp(), answer=answer)
+            return rows[0]
+
+        if not stream:
+            return await make_answer()
+
+        async def events():
+            queue = asyncio.Queue()
+
+            async def run():
+                try:
+                    exchange = NoteExchange.model_validate(await make_answer(queue.put_nowait))
+                    queue.put_nowait({"type": "done", "exchange": exchange.model_dump(mode="json")})
+                except NoteStudyError as exc:
+                    queue.put_nowait({"type": "error", "status": exc.status_code, "text": exc.user_message})
+                except Exception:
+                    logger.error("account_stream_failed")
+                    queue.put_nowait({"type": "error", "status": 500, "text": "Không thể hoàn tất câu trả lời."})
+
+            task = asyncio.create_task(run())
+            try:
+                yield json.dumps({"type": "stage", "text": "Đang phân tích câu hỏi"}) + "\n"
+                while True:
+                    try:
+                        event = await asyncio.wait_for(queue.get(), timeout=10)
+                    except asyncio.TimeoutError:
+                        yield "\n"
+                        continue
+                    yield json.dumps(event, ensure_ascii=False) + "\n"
+                    if event["type"] in ("done", "error"):
+                        break
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        return StreamingResponse(events(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @router.get("/notes/{note_id}/study", response_model=list[StudyEntry], response_model_exclude_none=True)
     async def list_study(note_id: UUID, account: AccountStore = Depends(session)):
         key = str(note_id)
         await require_note(account, key)
@@ -310,7 +360,7 @@ def build_account_router(
         await account.write("DELETE", "ns_study", params={"id": f"eq.{entry_id}", "note_id": f"eq.{key}"})
         return Response(status_code=204)
 
-    @router.post("/notes/{note_id}/study", response_model=StudyEntry)
+    @router.post("/notes/{note_id}/study", response_model=StudyEntry, response_model_exclude_none=True)
     async def study(note_id: UUID, request: StudyRequest, account: AccountStore = Depends(session)):
         key = str(note_id)
         await require_note(account, key)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -61,6 +62,7 @@ class GraphService:
         history: list[dict[str, str]] | None = None,
         filters: SearchFilters | None = None,
         documents: list[DocumentMetadata] | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """Execute a student query and return structured answers, claims, and verified citations."""
         initial_state: GraphState = {
@@ -74,7 +76,20 @@ class GraphService:
         rid = uuid4().hex[:12]
         token = request_id.set(rid)
         try:
-            final_state = await self.app.ainvoke(initial_state)
+            if progress is None:
+                final_state = await self.app.ainvoke(initial_state)
+            else:
+                sent = set()
+                async for state in self.app.astream(initial_state, stream_mode="values"):
+                    final_state = state
+                    for field, label in (("route", "Đang xử lý câu hỏi"),
+                                         ("rewritten_question", "Đang tìm trong tài liệu"),
+                                         ("merged_results", "Đang xếp hạng đoạn trích"),
+                                         ("overview_batches", "Đang tổng hợp các phần"),
+                                         ("final_chunks", "Đang soạn và kiểm tra nguồn")):
+                        if field in state and field not in sent:
+                            sent.add(field)
+                            progress(label)
         finally:
             request_id.reset(token)
 
@@ -95,7 +110,11 @@ class GraphService:
             # Where the model's context and the reranked candidates came from, best first: lets evals score
             # retrieval apart from the answer.
             "context_pages": [(c.filename, c.page_number) for c in final_state.get("final_chunks") or []],
+            "context_pages_spans": [[c.page_number, c.page_end or c.page_number]
+                                    for c in final_state.get("final_chunks") or []],
             "candidate_pages": [(c.filename, c.page_number) for c in final_state.get("reranked_results") or []],
+            "candidate_pages_spans": [[c.page_number, c.page_end or c.page_number]
+                                    for c in final_state.get("reranked_results") or []],
         }
 
     async def study(self, *, kind: StudyKind, count: int | None, filters: SearchFilters,

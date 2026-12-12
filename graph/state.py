@@ -76,6 +76,8 @@ class SourceCitation(BaseModel):
     doc_id: str
     filename: str
     page_number: int
+    page_end: int | None = None
+    passages: dict[str, str] = Field(default_factory=dict)
     chunk_id: str
     snippet: str
 

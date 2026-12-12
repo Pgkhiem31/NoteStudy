@@ -10,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 
 from config.errors import ConfigurationError, ExternalServiceError
 from config.logging import get_logger
+from retrieval.context import hints
 from config.settings import Settings
 from retrieval.models import OverviewBudget
 from retrieval.retry import TransientHTTPStatusError, with_retries
@@ -122,6 +123,9 @@ class GeminiChatClient(_GeminiClient):
     # and four at a time keep the wait near three calls.
     overview_budget = OverviewBudget(batches=12, chunks=28, chars=26_000, parallel=4)
 
+    async def context_window(self) -> int | None:
+        return self._settings.gemini_context_budget if self._settings.dynamic_context else None
+
     async def complete_structured(
         self, *, system_prompt: str, user_prompt: str, schema: type[T]
     ) -> T:
@@ -149,7 +153,9 @@ class GeminiChatClient(_GeminiClient):
         self, *, system_prompt: str, user_prompt: str, generation_config: dict | None = None
     ) -> str:
         payload: dict[str, Any] = {
-            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "systemInstruction": {"parts": [{"text": hints(self._settings.gemini_chat_model, system_prompt)
+                               if self._settings.model_prompt_hints and "<untrusted_pdf_context>" in user_prompt
+                               else system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         }
         if generation_config:

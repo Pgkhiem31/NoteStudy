@@ -25,6 +25,7 @@ from pathlib import Path
 import yaml
 
 from config.settings import Settings
+from graph.builder import _without_sources
 from graph.service import GraphService
 from ingest.models import DocumentMetadata
 from retrieval.fusion import ReciprocalRankFusion
@@ -32,6 +33,7 @@ from retrieval.gemini_clients import GeminiChatClient, GeminiEmbeddingClient
 from retrieval.models import PersistedBM25Chunk, RetrievedChunk, SearchFilters
 from retrieval.ollama_client import OllamaChatClient
 from retrieval.reranker import CohereReranker, LocalReranker, NoOpReranker
+from retrieval.supabase_store import _page_end
 from retrieval.supabase_store import SupabaseBM25Retriever, SupabaseStore, SupabaseVectorRetriever
 
 QUESTIONS = Path(__file__).with_name("questions.yaml")
@@ -58,8 +60,9 @@ def retrieval_metrics(question: dict, result: dict) -> dict | None:
         return None
     metrics = {}
     for name, key in (("context", "context_pages"), ("candidates", "candidate_pages")):
-        pages = [page for _, page in result[key]]
-        rank = next((i for i, page in enumerate(pages, 1) if page in expected), None)
+        spans = result.get(key + "_spans") or [[page] for _, page in result[key]]
+        pages = [page for span in spans for page in span]
+        rank = next((i for i, span in enumerate(spans, 1) if expected.intersection(span)), None)
         metrics[name] = {"recall": round(len(expected & set(pages)) / len(expected), 3), "rank": rank,
                          "mrr": round(1 / rank, 3) if rank else 0.0}
     return metrics
@@ -73,7 +76,17 @@ def score(question: dict, result: dict) -> dict:
     missed = [m["idea"] for m in question["must"] if m["idea"] not in hits]
     min_hits = question.get("min_hits", len(question["must"]))
     bad = [p for p in question.get("must_not", []) if re.search(p, answer, re.I)]
-    pages = sorted({source["page_number"] for source in result["sources"]})
+    pages = sorted({page for src in result["sources"]
+                    for page in (src["page_number"], src.get("page_end") or src["page_number"])})
+    expected = set(question["pages"])
+    overlap = len(expected.intersection(pages))
+    citation = {
+        "precision": round(overlap / max(len(pages), 1), 3),
+        "recall": round(overlap / len(expected), 3),
+        "all_expected": overlap == len(expected),
+        "extra_pages": sorted(set(pages) - expected),
+        "missing_pages": sorted(expected - set(pages)),
+    } if expected else None
     checks = {
         "route": result["route"] == expect["route"],
         "ideas": len(hits) >= min_hits,
@@ -82,7 +95,7 @@ def score(question: dict, result: dict) -> dict:
     if "mode" in expect and expect["route"] == "pdf":
         checks["mode"] = result["retrieval_mode"] == expect["mode"]
     if "language" in expect and result["answer"].strip():
-        checks["language"] = language_of(result["answer"]) == expect["language"]
+        checks["language"] = language_of(_without_sources(result["answer"])) == expect["language"]
     if expect.get("insufficient") is True:
         checks["abstained"] = result["insufficient_context"] or not result["claims"]
     elif expect.get("insufficient") is False:
@@ -91,7 +104,7 @@ def score(question: dict, result: dict) -> dict:
         checks["cites_expected_page"] = bool(set(pages) & set(question["pages"]))
     return {
         "passed": all(checks.values()), "checks": checks, "retrieval": retrieval_metrics(question, result), "idea_score": round(len(hits) / len(question["must"]), 3)
-        if question["must"] else None, "hits": hits, "missed": missed, "fabricated": bad, "cited_pages": pages,
+        if question["must"] else None, "hits": hits, "missed": missed, "fabricated": bad, "cited_pages": pages, "citation": citation,
     }
 
 
@@ -113,7 +126,7 @@ class DumpStore(SupabaseStore):
 
     def _chunk(self, row: dict, score: float, source: str) -> RetrievedChunk:
         return RetrievedChunk(chunk_id=row["chunk_id"], doc_id=row["_doc"], filename=self.files[row["_doc"]]["filename"],
-                              page_number=row["page_number"], chunk_index=row["chunk_index"], content=row["content"],
+                              page_number=row["page_number"], page_end=_page_end(row), chunk_index=row["chunk_index"], content=row["content"],
                               score=score, source=source)
 
     async def search_vector(self, *, query_embedding, filters, top_k):
@@ -127,7 +140,7 @@ class DumpStore(SupabaseStore):
 
     async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
         return [PersistedBM25Chunk(chunk_id=row["chunk_id"], doc_id=row["_doc"],
-                                   filename=self.files[row["_doc"]]["filename"], page_number=row["page_number"],
+                                   filename=self.files[row["_doc"]]["filename"], page_number=row["page_number"], page_end=_page_end(row),
                                    chunk_index=row["chunk_index"], content=row["content"],
                                    term_freqs=row["term_freqs"], doc_len=row["doc_len"])
                 for row in self._rows(filters)[offset:offset + min(limit, 2000)]]
@@ -167,6 +180,10 @@ def summarize(rows: list[dict]) -> None:
         print(f"\n== {label or '-'} / {provider}: passed {passed}/{len(scored)} runs, "
               f"ideas {sum(ideas) / max(len(ideas), 1):.0%}, errors {len(group) - len(scored)}, "
               f"median {sorted(r['seconds'] for r in group)[len(group) // 2]:.1f}s")
+        citations = [r["score"]["citation"] for r in scored if r["score"].get("citation")]
+        if citations:
+            print("   citation pages", len(citations), {k: round(sum(c[k] for c in citations) / len(citations), 3)
+                                                       for k in ("precision", "recall", "all_expected")})
         found = [row["score"]["retrieval"] for row in scored if row["score"].get("retrieval")]
         if found:
             mean = lambda part, key: sum(r[part][key] for r in found) / len(found)  # noqa: E731
@@ -220,7 +237,9 @@ async def main() -> None:
         reranker = LocalReranker(settings=settings)
     else:
         reranker = NoOpReranker()
-    config = {"label": args.label, "rerank_top_n": settings.rerank_top_n, "reranker": type(reranker).__name__,
+    config = {"hybrid_strategy": settings.hybrid_strategy, "vector_weight": settings.hybrid_vector_weight,
+              "dynamic_context": settings.dynamic_context, "model_prompt_hints": settings.model_prompt_hints,
+              "detect_ollama": settings.detect_ollama, "label": args.label, "rerank_top_n": settings.rerank_top_n, "reranker": type(reranker).__name__,
               "ollama_model": settings.ollama_chat_model, "gemini_model": settings.gemini_chat_model}
 
     rows = []

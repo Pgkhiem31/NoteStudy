@@ -50,6 +50,14 @@ class Settings(BaseSettings):
     ollama_timeout_seconds: float = Field(default=240.0, ge=1.0, le=600.0)
 
     # PDF chunking & Vietnamese tokenizer tunables
+    pdf_bridge: bool = Field(default=False)
+    hybrid_strategy: Literal["rrf", "weighted"] = "rrf"
+    hybrid_vector_weight: float = Field(default=0.65, ge=0, le=1)
+    dynamic_context: bool = True
+    gemini_context_budget: int = Field(default=32768, ge=2048)
+    model_prompt_hints: bool = False
+    detect_ollama: bool = False
+
     chunk_size: int = Field(default=800, ge=100, le=8000)
     chunk_overlap: int = Field(default=120, ge=0, le=2000)
     tokenizer_fold_accents: bool = Field(default=False)

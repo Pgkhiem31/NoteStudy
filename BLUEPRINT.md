@@ -4,6 +4,18 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### NS4-10-VERIFY — 13/12/2026
+
+- M0–1 · main sạch tại 468b866, baseline 230/230. Dry-run 33, sao lưu original.zip tại reports/ns4-enhanced, áp dụng và đối chiếu 33/33 với NS4_work trước khi chỉnh riêng. Tiếp theo rà soát, kiểm thử và đo offline.
+- M2–4 · Gói 249/249. Đã sửa fallback weighted, nhận biết cột sau số trang và ngân sách context. 253/253, Node 5/5, tsc và build đạt. Smoke HTTP 200/200, ask 401 khi thiếu phiên. BM25 từ PDF và cache cùng kết quả 29 → 30/33 đủ trang. M5 đang đo Qwen bổ sung với Bridge.
+- Hoàn tất M5 và kiểm tra cuối · Qwen3.5 9B GPU 8192, 42 lượt BM25 + generation, baseline 10/14, mặc định 10/14, Bridge 12/14. Sửa nhận diện ngôn ngữ LS33 bị tên PDF chi phối, kiểm tra lưu NDJSON và đoạn cắt. Cuối cùng pytest 255/255. Đã dọn bản sao model và dừng máy chủ thử. Bảy báo cáo tại [reports/ns4-enhanced](reports/ns4-enhanced/IMPLEMENTATION_REPORT.md). Có thể freeze demo offline, còn RLS, OAuth, UI và Hybrid live cần môi trường và quyền riêng. Không commit.
+
+### NS4-10 — Mười cải tiến trước khi chốt bản báo cáo
+
+- Dựa trên 468b866. Đã thêm lọc thẻ, đánh giá trích dẫn, giới hạn ngữ cảnh, phân bổ bài học, dò Ollama, weighted fusion, truyền tiến độ và ý đã kiểm tra, lưu tiến độ học, mở trích dẫn và gợi ý prompt. Giữ Gemini Embedding, RRF mặc định, luồng Gmail và cấu trúc database.
+- Mặc định tắt PDF_BRIDGE, DETECT_OLLAMA và MODEL_PROMPT_HINTS. Cờ PDF chỉ tác động khi lập chỉ mục. Không lập lại chỉ mục cho tài liệu cũ lúc khởi động.
+- Kiểm thử độc lập đạt 249/249 Python, 5/5 Node và frontend build. So với baseline 230/230. Trên 33 câu có trang chuẩn của PDF Lịch sử 12, BM25 lấy đủ trang ở 29 câu khi tắt và 30 câu khi bật PDF_BRIDGE. Loại được nối sai giữa hai cột ở trang 41–42. Chưa đánh giá sinh câu trả lời trực tuyến, trình duyệt thật hoặc Supabase thật trên bản này.
+
 ### P-20261212-05 — Kiểm tra lại luồng hỏi đáp
 
 - **Đã đối chiếu** — Tại `74bd9f6`, nạp mới `api.main` chọn Cohere `rerank-v3.5`. Vector và BM25 lấy tối đa 20 đoạn mỗi truy vấn, RRF k=60 giữ 20, Cohere xếp lại toàn bộ ứng viên rồi lọc mục lục và chọn tối đa 8. Chưa có nhánh quay về RRF nếu Cohere lỗi sau các lần thử lại.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from difflib import SequenceMatcher
 import random
 import re
 from collections.abc import Sequence
@@ -16,7 +17,8 @@ from graph.builder import _format_pdf_context_xml, _spread
 from graph.glossary import vietnamese_names
 from prompts.loader import load_prompt
 from retrieval.interfaces import BM25CorpusReader, StructuredChatProvider
-from retrieval.models import SMALL_MODEL_OVERVIEW, OverviewBudget, PersistedBM25Chunk, SearchFilters
+from retrieval.context import overview_budget
+from retrieval.models import OverviewBudget, PersistedBM25Chunk, SearchFilters
 
 StudyKind = Literal["quiz", "flashcards", "mindmap"]
 # Items asked for when the request names no count, and the most a request may ask for.
@@ -79,6 +81,7 @@ class MindmapPayload(BaseModel):
 class StudySource(BaseModel):
     filename: str
     page_number: int
+    page_end: int | None = None
 
 
 class QuizQuestion(BaseModel):
@@ -105,6 +108,7 @@ class StudyResult(BaseModel):
     kind: StudyKind
     title: str = ""
     excerpts: int  # how many excerpts the model read, spread over the chosen files
+    requested_count: int | None = None
     quiz: list[QuizQuestion] = Field(default_factory=list)
     cards: list[Flashcard] = Field(default_factory=list)
     branches: list[MindmapBranch] = Field(default_factory=list)
@@ -121,8 +125,12 @@ def _clean(text: str) -> str:
 def _evidence(excerpts: Sequence[PersistedBM25Chunk], budget: OverviewBudget) -> dict[str, PersistedBM25Chunk]:
     # One call has to fit the model's window, so a long excerpt is cut to its share of the character budget.
     room = budget.chars // len(excerpts)
-    return {f"C{index}": chunk.model_copy(update={"content": vietnamese_names(chunk.content)[:room]})
-            for index, chunk in enumerate(excerpts, start=1)}
+    evidence = {}
+    for index, chunk in enumerate(excerpts, start=1):
+        text = vietnamese_names(chunk.content)
+        evidence[f"C{index}"] = chunk.model_copy(update={"content": text[:room],
+                                                        "page_end": chunk.page_end if len(text) <= room else None})
+    return evidence
 
 
 # Said again after the excerpts: a small model follows the language of the text it just read.
@@ -131,7 +139,42 @@ _IN_VIETNAMESE = "\n\nWrite every field in Vietnamese, even when the excerpts ar
 
 def _source(evidence: dict[str, PersistedBM25Chunk], chunk_id: str) -> StudySource | None:
     chunk = evidence.get(chunk_id.strip())
-    return StudySource(filename=chunk.filename, page_number=chunk.page_number) if chunk else None
+    return StudySource(filename=chunk.filename, page_number=chunk.page_number, page_end=chunk.page_end) if chunk else None
+
+
+def _card_text(value: str) -> str:
+    # Preserve operators in maths and code (C, C# and C++ are different).
+    return " ".join(value.casefold().split()).strip(" .?!,;:")
+
+
+def _valid_cards(drafts: Sequence[CardDraft], evidence: dict[str, PersistedBM25Chunk], count: int) -> list[Flashcard]:
+    seen: set[str] = set()
+    cards = []
+    for draft in drafts:
+        source = _source(evidence, draft.chunk_id)
+        front, back = _clean(draft.front), _clean(draft.back)
+        a, b = _card_text(front), _card_text(back)
+        if not source or not a or not b or a in seen or a == b:
+            continue
+        if max(len(a), len(b)) > 2000 or SequenceMatcher(None, a, b).ratio() >= 0.9:
+            continue
+        seen.add(a)
+        cards.append(Flashcard(front=front, back=back, source=source))
+        if len(cards) >= count:
+            break
+    return cards
+
+
+def _study_shares(files: Sequence[Sequence[PersistedBM25Chunk]], count: int) -> list[int]:
+    # Estimate one item per 150 non-duplicate characters, at least one per usable file.
+    capacity = [max(1, (sum(map(len, {row.content.strip() for row in rows})) + 149) // 150) for rows in files]
+    shares = [0] * len(files)
+    for _ in range(count):
+        available = [i for i, limit in enumerate(capacity) if shares[i] < limit]
+        if not available:
+            break
+        shares[min(available, key=shares.__getitem__)] += 1
+    return shares
 
 
 async def _generate(
@@ -156,9 +199,7 @@ async def _generate(
     )
     result = StudyResult(kind=kind, excerpts=len(excerpts))
     if isinstance(payload, CardsPayload):
-        result.cards = [Flashcard(front=_clean(draft.front), back=_clean(draft.back), source=origin)
-                        for draft in payload.items[:count] if (origin := _source(evidence, draft.chunk_id))
-                        and _clean(draft.front) and _clean(draft.back)]
+        result.cards = _valid_cards(payload.items, evidence, count)
     else:
         result.title = _clean(payload.title)
         result.branches = [MindmapBranch(label=_clean(draft.label), points=[p for p in map(_clean, draft.points) if p],
@@ -200,10 +241,14 @@ async def _find_concepts(
     sections = [_spread(rows[start:start + size], budget.chunks) for start in range(0, len(rows), size)]
     per_part = min(6, max(3, -(-count * 2 // len(sections))))
     # What an earlier deck of this note already asked, so "make again" brings new material.
-    covered = "".join(f"<already_covered>{escape(item)}</already_covered>\n" for item in avoid)
+    covered = ""
+    for item in avoid:
+        line = f"<already_covered>{escape(item)}</already_covered>\n"
+        if len(covered) + len(line) <= budget.chars // 4:
+            covered += line
 
     async def read(excerpts: Sequence[PersistedBM25Chunk]) -> list[Concept]:
-        evidence = _evidence(excerpts, budget)
+        evidence = _evidence(excerpts, budget._replace(chars=budget.chars - len(covered)))
         async with gate:
             payload = await chat_provider.complete_structured(
                 system_prompt=load_prompt("study_concepts").replace("{{count}}", str(per_part)),
@@ -305,7 +350,7 @@ async def make_study(
     """avoid: questions, card fronts or topics of earlier items; a quiz or a deck steers away from them."""
     avoid = [] if kind == "mindmap" else list(avoid)[:30]  # one map must show the whole material
     count = min(count or DEFAULT_COUNT[kind], MAX_COUNT[kind])
-    budget = getattr(chat_provider, "overview_budget", SMALL_MODEL_OVERVIEW)
+    budget = await overview_budget(chat_provider)
     rng = rng or random.Random()
     files: list[list[PersistedBM25Chunk]] = []
     for doc_id in dict.fromkeys(doc_ids):
@@ -318,15 +363,14 @@ async def make_study(
         raise ExternalServiceError("Chưa có nội dung để tạo bài ôn tập từ các tài liệu đã chọn.",
                                    log_message="Study request found no chunks", status_code=422)
     gate = asyncio.Semaphore(budget.parallel)
+    shares = _study_shares(files, count)
     if kind == "quiz":
         # One quiz per file with its share of the questions, so a file cannot be left out.
-        shares = [count // len(files) + (index < count % len(files)) for index in range(len(files))]
         jobs = [_quiz(rows=rows, count=share, chat_provider=chat_provider, budget=budget, gate=gate, rng=rng, avoid=avoid)
                 for rows, share in zip(files, shares) if share]
     else:
         # One map shows the whole material, so all files go to one call; a deck is shared out file by file.
-        shares = [count // len(files) + (index < count % len(files)) for index in range(len(files))]
-        groups = [(files, count)] if kind == "mindmap" else [([rows], share) for rows, share in zip(files, shares) if share]
+        groups = [(files, sum(shares))] if kind == "mindmap" else [([rows], share) for rows, share in zip(files, shares) if share]
         jobs = [_guided(kind=kind, files=group, count=share, chat_provider=chat_provider, budget=budget, gate=gate, avoid=avoid)
                 for group, share in groups]
     outcomes = await asyncio.gather(*jobs, return_exceptions=True)
@@ -337,7 +381,7 @@ async def make_study(
     for outcome in outcomes:
         if not isinstance(outcome, (StudyResult, ExternalServiceError)):
             raise outcome  # a bug, not a model failure
-    merged = StudyResult(kind=kind, title=results[0].title if results else "", excerpts=sum(r.excerpts for r in results))
+    merged = StudyResult(kind=kind, requested_count=count, title=results[0].title if results else "", excerpts=sum(r.excerpts for r in results))
     for result in results:
         merged.quiz += result.quiz
         merged.cards += result.cards

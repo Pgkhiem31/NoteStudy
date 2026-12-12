@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from time import monotonic
 from typing import Any
 
 import httpx
@@ -9,6 +11,7 @@ from pydantic import ValidationError
 
 from config.errors import ExternalServiceError
 from config.settings import Settings
+from retrieval.context import hints
 from retrieval.interfaces import TModel
 from retrieval.structured_json import repair_latex_escapes
 
@@ -19,6 +22,45 @@ class OllamaChatClient:
     def __init__(self, settings: Settings, http_client: httpx.AsyncClient | None = None) -> None:
         self._settings = settings
         self._http = http_client
+        self._lock = asyncio.Lock()
+        self._expires = 0.0
+        self._window = settings.ollama_num_ctx
+        self._thinking = settings.ollama_chat_model.startswith("qwen3")
+
+    async def _detect(self) -> None:
+        if not self._settings.detect_ollama or monotonic() < self._expires:
+            return
+        async with self._lock:
+            if monotonic() < self._expires:
+                return
+            url = self._settings.ollama_base_url + "/api/show"
+            model = self._settings.ollama_chat_model
+            try:
+                async def show(client):
+                    response = await client.post(url, json={"model": model}, timeout=2)
+                    response.raise_for_status()
+                    return response.json()
+
+                if self._http is None:
+                    async with httpx.AsyncClient(trust_env=False) as client:
+                        data = await show(client)
+                else:
+                    data = await show(self._http)
+                info = data.get("model_info") or {}
+                lengths = [n for key, n in info.items() if key.endswith(".context_length")
+                           and isinstance(n, int) and n >= 512]
+                self._window = min([self._settings.ollama_num_ctx, *lengths])
+                if isinstance(data.get("capabilities"), list):
+                    self._thinking = "thinking" in data["capabilities"]
+                self._expires = monotonic() + 600
+            except (httpx.HTTPError, ValueError, AttributeError, TypeError):
+                self._expires = monotonic() + 60  # keep the last known capabilities when /api/show is unavailable
+
+    async def context_window(self) -> int | None:
+        if not self._settings.dynamic_context:
+            return None
+        await self._detect()
+        return self._window
 
     async def complete_structured(
         self, *, system_prompt: str, user_prompt: str, schema: type[TModel]
@@ -47,7 +89,9 @@ class OllamaChatClient:
         format_schema: dict[str, Any] | None = None,
     ) -> str:
         model = self._settings.ollama_chat_model
-        is_qwen3 = model.startswith("qwen3")  # qwen3, qwen3.5, qwen3-coder…
+        await self._detect()
+        if self._settings.model_prompt_hints and "<untrusted_pdf_context>" in user_prompt:
+            system_prompt = hints(model, system_prompt)
         payload: dict[str, Any] = {
             "model": model,
             "messages": [
@@ -55,15 +99,15 @@ class OllamaChatClient:
                 {"role": "user", "content": user_prompt},
             ],
             "stream": False,
-            "options": {"num_ctx": self._settings.ollama_num_ctx},
+            "options": {"num_ctx": self._window},
         }
-        if is_qwen3:
+        if self._thinking:
             payload["think"] = False
         if format_schema is not None:
             payload["format"] = format_schema
             payload["options"]["temperature"] = 0
             # Bounds a run-away repetition loop; the longest real answer is under 2,000 tokens.
-            payload["options"]["num_predict"] = 3072
+            payload["options"]["num_predict"] = min(3072, self._window // 2)
 
         try:
             if self._http is None:
@@ -102,7 +146,7 @@ class OllamaChatClient:
             body = response.json()
             message = body.get("message") if isinstance(body, dict) else None
             content = message.get("content") if isinstance(message, dict) else None
-            if is_qwen3 and isinstance(content, str):
+            if model.startswith("qwen3") and isinstance(content, str):
                 # Qwen3 can emit a closing thinking tag inside content even with thinking disabled.
                 _, marker, final = content.partition("</think>")
                 if marker:

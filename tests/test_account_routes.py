@@ -108,6 +108,7 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
     chunks = []
     staged = []
     saved = []
+    exchanges = []
     study_deletes = []
     saving_fails = False
     word = filename.endswith(".docx")
@@ -175,6 +176,7 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
             return httpx.Response(200, json=list(reversed(saved)))
         if path == "/rest/v1/ns_exchanges":
             if method == "POST":
+                exchanges.append(json.loads(request.content))
                 if saving_fails:
                     return httpx.Response(503, json={"message": "database unavailable"})
                 data = json.loads(request.content)
@@ -223,6 +225,14 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
             answer = await client.post(f"/notes/{NOTE}/ask", json={"question": f"Nội dung {filename} là gì?"})
             assert answer.status_code == 200
             assert {source["filename"] for source in answer.json()["answer"]["sources"]} == {filename}
+            streamed = await client.post(f"/notes/{NOTE}/ask?stream=true",
+                                         json={"question": f"Nội dung {filename} là gì?"})
+            events = [json.loads(line) for line in streamed.text.splitlines() if line]
+            assert [e["type"] for e in events].count("done") == 1
+            assert events[0]["type"] == "stage" and events[-1]["type"] == "done"
+            assert any(e["type"] == "part" for e in events)
+            assert events[-1]["exchange"]["answer"]["sources"] == answer.json()["answer"]["sources"]
+            assert len(exchanges) == 2  # one JSON request, one stream
             outside = await client.post(f"/notes/{NOTE}/ask", json={"question": "Hỏi", "doc_ids": ["f" * 64]})
             assert outside.status_code == 400  # a file of another note
             cards = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "count": 3})
@@ -238,6 +248,11 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
             kept_answer = await client.post(f"/notes/{NOTE}/ask", json={"question": f"Nội dung {filename} là gì?"})
             assert kept_answer.status_code == 200 and kept_answer.json()["id"] == 0  # the answer survives a failed save
             assert kept_answer.json()["answer"]["answer"]
+            streamed = await client.post(f"/notes/{NOTE}/ask?stream=true",
+                                         json={"question": f"Nội dung {filename} là gì?"})
+            last = json.loads(streamed.text.strip().splitlines()[-1])
+            assert last["type"] == "done" and last["exchange"]["id"] == 0
+            assert last["exchange"]["answer"]["answer"]
             unsaved = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards"})
             assert unsaved.status_code == 200 and unsaved.json()["id"] == 0 and unsaved.json()["result"]["cards"]
             saving_fails = False

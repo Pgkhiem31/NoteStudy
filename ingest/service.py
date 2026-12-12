@@ -71,6 +71,8 @@ class IngestService:
     def chunking_version(self, filename: str) -> str:
         if require_supported_document(filename) in {".docx", ".pptx"}:
             return self._chunking_version + ":office-v2"
+        if self._settings.pdf_bridge and filename.lower().endswith(".pdf"):
+            return self._chunking_version + ":bridge-v1"
         return self._chunking_version
 
     async def ingest_document(
@@ -124,6 +126,7 @@ class IngestService:
             chunk_size=self._settings.chunk_size,
             chunk_overlap=self._settings.chunk_overlap,
             embed_starts=self._embed_in_batches,
+            bridge=self._settings.pdf_bridge,
         )
         if not chunks:
             raise ValidationError(

@@ -71,7 +71,7 @@ export function Mindmap({ result }: { result: StudyResult }) {
                 onClick={() => setShown(shown.map((value, at) => at === index ? !value : value))}>
                 <span className="mm-number" aria-hidden="true">{index + 1}</span>
                 <span className="mm-label"><MathText text={branch.label} /></span>
-                <small title={branch.source.filename}><span className="mm-file">{branch.source.filename}</span><span>, {documentLocationUnit(branch.source.filename)} {branch.source.page_number}</span></small>
+                <small title={branch.source.filename}><span className="mm-file">{branch.source.filename}</span><span>, {documentLocationUnit(branch.source.filename)} {branch.source.page_number}{branch.source.page_end && branch.source.page_end > branch.source.page_number ? "–" + branch.source.page_end : ""}</span></small>
               </button>
               {open && <ul className="mm-leaves">
                 {branch.points.map((point, at) => <li key={at} className="mm-leaf" ref={node(`p${index}.${at}`)}><MathText text={point} /></li>)}

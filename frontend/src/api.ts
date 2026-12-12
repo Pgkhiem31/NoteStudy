@@ -1,3 +1,4 @@
+import { readAnswerStream } from "./answerStream";
 import { accessToken } from "./auth";
 
 export type Provider = "gemini" | "ollama";
@@ -20,8 +21,8 @@ export interface Answer {
   answer: string;
   chat_provider: Provider;
   coverage_note?: string;
-  claims: { text: string; inline_tag?: string; heading?: string; document?: string }[];
-  sources: { filename: string; page_number: number; snippet?: string | null }[];
+  claims: { text: string; chunk_ids?: string[]; inline_tag?: string; heading?: string; document?: string }[];
+  sources: { filename: string; page_number: number; page_end?: number | null; passages?: Record<string, string>; snippet?: string | null }[];
 }
 
 export interface Note {
@@ -61,7 +62,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchResponse(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
   const token = await accessToken();
   if (token) headers.set("Authorization", "Bearer " + token);
@@ -70,6 +71,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await response.json().catch(() => null);
     throw new ApiError(typeof body?.detail === "string" ? body.detail : "Không thể kết nối đến NoteStudy.", response.status);
   }
+  return response;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetchResponse(path, init);
   return response.status === 204 ? undefined as T : response.json();
 }
 
@@ -102,13 +108,21 @@ export function deleteUpload(id: string, uploadId: string) {
 }
 
 /** docIds: the ticked documents, or undefined for all of them. */
-export function ask(id: string, question: string, chatProvider: Provider, docIds?: string[]) {
-  return request<NoteExchange>(notePath(id) + "/ask", json("POST", { question, chat_provider: chatProvider, doc_ids: docIds }));
+export type AnswerUpdate = { type: "stage" | "part"; text: string };
+
+export async function ask(id: string, question: string, chatProvider: Provider, docIds?: string[],
+                          update?: (event: AnswerUpdate) => void, signal?: AbortSignal): Promise<NoteExchange> {
+  const init = json("POST", { question, chat_provider: chatProvider, doc_ids: docIds });
+  const response = await fetchResponse(notePath(id) + (update ? "/ask?stream=true" : "/ask"), { ...init, signal });
+  if (!response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
+  if (!response.body) throw new ApiError("Không nhận được câu trả lời.", 502);
+  return readAnswerStream(response.body, (text, status) => new ApiError(text, status), update);
 }
 
 export type StudyKind = "quiz" | "flashcards" | "mindmap";
-export interface StudySource { filename: string; page_number: number }
+export interface StudySource { filename: string; page_number: number; page_end?: number | null }
 export interface StudyResult {
+  requested_count?: number | null;
   kind: StudyKind;
   title: string;
   excerpts: number;

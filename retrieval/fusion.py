@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ingest.tokenizer import VietnameseTokenizer
 from retrieval.models import RetrievedChunk
 
 
@@ -61,6 +62,7 @@ class ReciprocalRankFusion:
                 doc_id=entry.chunk.doc_id,
                 filename=entry.chunk.filename,
                 page_number=entry.chunk.page_number,
+                page_end=entry.chunk.page_end,
                 chunk_index=entry.chunk.chunk_index,
                 content=entry.chunk.content,
                 score=entry.rrf_score,
@@ -70,3 +72,29 @@ class ReciprocalRankFusion:
             )
             for entry in ordered[:max_results]
         ]
+
+
+def weighted_fusion(queries: list[str], vectors: list[list[RetrievedChunk]], keywords: list[list[RetrievedChunk]],
+                    weight: float, limit: int, tokenizer: VietnameseTokenizer) -> list[RetrievedChunk]:
+    """Keep each chunk's best single-query score. Raw BM25 and cosine scores have different units."""
+    best: dict[str, RetrievedChunk] = {}
+    for i, query in enumerate(queries):
+        terms = set(tokenizer.tokenize(query).tokens)
+        vec = {c.chunk_id: (rank, c) for rank, c in enumerate(vectors[i] if i < len(vectors) else [], 1)}
+        key = {c.chunk_id: (rank, c) for rank, c in enumerate(keywords[i] if i < len(keywords) else [], 1)}
+        for cid in vec.keys() | key.keys():
+            vr, v = vec.get(cid, (None, None))
+            kr, k = key.get(cid, (None, None))
+            item = v or k
+            assert item is not None
+            cosine = max(0, min(1, v.score)) if v else 0
+            coverage = len(terms.intersection(tokenizer.tokenize(item.content).tokens)) / max(1, len(terms)) if k else 0
+            if not vec or not key:
+                # Keep the surviving retriever's order, even at weight 0 or 1.
+                score = 1 / (vr or kr)
+            else:
+                score = weight * cosine + (1 - weight) * coverage
+            if cid not in best or score > best[cid].score:
+                best[cid] = item.model_copy(update={"source": "weighted", "score": score,
+                                                     "vector_rank": vr, "keyword_rank": kr})
+    return sorted(best.values(), key=lambda c: (-c.score, c.chunk_id))[:max(0, limit)]

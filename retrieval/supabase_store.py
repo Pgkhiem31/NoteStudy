@@ -49,6 +49,13 @@ def _format_pgvector(vector: list[float]) -> str:
     return "[" + ",".join(f"{value:.8g}" for value in vector) + "]"
 
 
+def _page_end(row: dict) -> int | None:
+    start = int(row["page_number"])
+    if row.get("page_end") == start + 1 or row["chunk_id"].endswith(f":to{start + 1}"):
+        return start + 1
+    return None
+
+
 class SupabaseStore:
     """Async Supabase REST/RPC repository + pgvector + exact BM25 store."""
 
@@ -173,6 +180,7 @@ class SupabaseStore:
                 doc_id=row["doc_id"],
                 filename=row["filename"],
                 page_number=int(row["page_number"]),
+                page_end=_page_end(row),
                 chunk_index=int(row["chunk_index"]),
                 content=row["content"],
                 score=float(row["similarity"]),
@@ -209,6 +217,7 @@ class SupabaseStore:
                 doc_id=row["doc_id"],
                 filename=row["filename"],
                 page_number=int(row["page_number"]),
+                page_end=_page_end(row),
                 chunk_index=int(row["chunk_index"]),
                 content=row["content"],
                 term_freqs={str(k): int(v) for k, v in (row.get("term_freqs") or {}).items()},

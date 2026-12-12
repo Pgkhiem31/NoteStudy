@@ -34,7 +34,7 @@ function exchangeMessages(exchange: NoteExchange): Message[] {
 
 const excludedKey = (noteId: string) => "notestudy:unticked:" + noteId;
 
-export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" | "study" }) {
+export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId: string; view: "chat" | "study" }) {
   const [note, setNote] = useState<Note | null>(null);
   const [loadError, setLoadError] = useState("");
   const [retryKey, setRetryKey] = useState(0);
@@ -62,6 +62,10 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
   const nextId = useRef(0);
   const uploadRevision = useRef(0);
   const asking = useRef(false);
+  const controller = useRef<AbortController | null>(null);
+  const [stage, setStage] = useState("");
+  const [parts, setParts] = useState<string[]>([]);
+  useEffect(() => () => controller.current?.abort(), []);
 
   useEffect(() => {
     const request = new AbortController();
@@ -117,7 +121,7 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
 
   useLayoutEffect(() => {
     if (chatHistory.current) chatHistory.current.scrollTop = chatHistory.current.scrollHeight;
-  }, [messages, busy]);
+  }, [messages, busy, parts]);
 
   function replaceUpload(upload: NoteUpload) {
     uploadRevision.current++;
@@ -176,13 +180,20 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
       return;
     }
     const id = "draft:" + nextId.current++;
+    controller.current = new AbortController();
+    setStage("Đang gửi câu hỏi");
+    setParts([]);
     asking.current = true;
     setBusy(true);
     setQuestion("");
     setMessages((items) => [...items, { id, kind: "question", text, time: new Date().toISOString() }]);
     try {
       const exchange = await ask(noteId, text, provider,
-        used.length < documents.length ? used.map((document) => document.doc_id) : undefined);
+        used.length < documents.length ? used.map((document) => document.doc_id) : undefined,
+        (event) => {
+          if (event.type === "stage") setStage(event.text);
+          else setParts((current) => [...current, event.text]);
+        }, controller.current.signal);
       const [savedQuestion, answer] = exchangeMessages(exchange);
       // An unsaved exchange has id 0 for every answer, so its answer takes the draft's id to stay unique.
       setMessages((items) => [...items.map((item) => item.id === id ? { ...savedQuestion, id } : item),
@@ -354,7 +365,10 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
                   </>}
                   {message.time && <time className="message-time" dateTime={message.time}>{dateFormat.format(new Date(message.time))}</time>}
                 </article>)}
-                {busy && <LoadingStatus className="message-card assistant-msg answer-loading" label="Đang tìm câu trả lời" />}
+                {busy && (parts.length ? <article className="message-card assistant-msg" aria-live="polite">
+                  {parts.map((text, index) => <p key={index}>{text}</p>)}
+                  <small>Đang lưu vào lịch sử…</small>
+                </article> : <LoadingStatus className="message-card assistant-msg answer-loading" label={stage} />)}
               </div>
             </div>
 
@@ -379,7 +393,7 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
                 </div>
               </form>
             </div>
-            <StudyPanel noteId={noteId} provider={provider} onProvider={setProvider} documentCount={used.length}
+            <StudyPanel userId={userId} noteId={noteId} provider={provider} onProvider={setProvider} documentCount={used.length}
               hidden={view !== "study"}
               docIds={used.length < documents.length ? used.map((document) => document.doc_id) : undefined} />
           </main>

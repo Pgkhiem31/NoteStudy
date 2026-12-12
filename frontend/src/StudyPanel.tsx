@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import { progressKey, readProgress, saveProgress } from "./progress";
 import { ApiError, deleteStudy, documentLocationUnit, listStudy, study } from "./api";
 import type { Provider, StudyEntry, StudyKind, StudyResult, StudySource } from "./api";
 import { ButtonLabel, LoadingStatus } from "./Loading";
@@ -13,7 +14,7 @@ const kinds: { kind: StudyKind; label: string; hint: string; counts: number[] }[
   { kind: "mindmap", label: "Mindmap", hint: "Sơ đồ các chủ đề chính", counts: [] },
 ];
 
-const where = ({ filename, page_number }: StudySource) => `${filename}, ${documentLocationUnit(filename)} ${page_number}`;
+const where = ({ filename, page_number, page_end }: StudySource) => `${filename}, ${documentLocationUnit(filename)} ${page_number}${page_end && page_end > page_number ? "–" + page_end : ""}`;
 const dateFormat = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 const FLIP_MS = 600;
 
@@ -24,11 +25,15 @@ function describe(result: StudyResult) {
   return `${size} · ${files} tệp`;
 }
 
-function Quiz({ items }: { items: StudyResult["quiz"] }) {
-  const [picked, setPicked] = useState<Record<number, number>>({});
+function Quiz({ items, storage }: { storage: string; items: StudyResult["quiz"] }) {
+  const [picked, setPicked] = useState(() => readProgress(storage, items.length, 4));
+  useEffect(() => saveProgress(storage, items.length, picked), [storage, items.length, picked]);
   const done = Object.keys(picked).length === items.length;
   const right = items.filter((item, index) => picked[index] === item.answer).length;
   return <div className="study-quiz">
+    <p className="doc-meta">Đã trả lời {Object.keys(picked).length}/{items.length}
+      {!done && Object.keys(picked).length > 0 && <button type="button" className="btn btn-quiet" onClick={() => setPicked({})}>Làm lại</button>}
+    </p>
     {items.map((item, index) => {
       const choice = picked[index];
       return <fieldset key={index} className="study-question" disabled={choice !== undefined}>
@@ -52,8 +57,11 @@ function Quiz({ items }: { items: StudyResult["quiz"] }) {
   </div>;
 }
 
-function Cards({ items }: { items: StudyResult["cards"] }) {
-  const [index, setIndex] = useState(0);
+function Cards({ items, storage }: { storage: string; items: StudyResult["cards"] }) {
+  const [index, setIndex] = useState(() => readProgress(storage && storage + ":position", items.length, items.length)[0] ?? 0);
+  const [known, setKnown] = useState(() => readProgress(storage, items.length, 2));
+  useEffect(() => saveProgress(storage, items.length, known), [storage, items.length, known]);
+  useEffect(() => saveProgress(storage && storage + ":position", items.length, { 0: index }), [storage, items.length, index]);
   const [back, setBack] = useState(false);
   const pending = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(pending.current), []);
@@ -82,6 +90,12 @@ function Cards({ items }: { items: StudyResult["cards"] }) {
       </span>
     </button>
     <div className="study-cards-nav">
+      <button type="button" className="btn btn-secondary" aria-pressed={!!known[index]}
+        onClick={() => setKnown({ ...known, [index]: known[index] ? 0 : 1 })}>{known[index] ? "Đã nhớ ✓" : "Đánh dấu đã nhớ"}</button>
+      <span className="doc-meta">Đã nhớ {Object.values(known).filter(Boolean).length}/{items.length}</span>
+      <button type="button" className="btn btn-quiet" onClick={() => { setKnown({}); go(0); }}>Học lại</button>
+    </div>
+    <div className="study-cards-nav">
       <button type="button" className="btn btn-secondary" disabled={index === 0} onClick={() => go(index - 1)}>Thẻ trước</button>
       <span className="doc-meta">{index + 1} / {items.length}</span>
       <button type="button" className="btn btn-secondary" disabled={index === items.length - 1} onClick={() => go(index + 1)}>Thẻ sau</button>
@@ -89,8 +103,8 @@ function Cards({ items }: { items: StudyResult["cards"] }) {
   </div>;
 }
 
-export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount, hidden }: {
-  noteId: string; provider: Provider; onProvider: (provider: Provider) => void; docIds?: string[]; documentCount: number;
+export function StudyPanel({ userId, noteId, provider, onProvider, docIds, documentCount, hidden }: {
+  userId: string; noteId: string; provider: Provider; onProvider: (provider: Provider) => void; docIds?: string[]; documentCount: number;
   hidden: boolean;
 }) {
   const [kind, setKind] = useState<StudyKind>("quiz");
@@ -119,6 +133,9 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
   const count = counts[kind] ?? current.counts[1];
   const ofKind = entries.filter((entry) => entry.result.kind === kind);
   const shown = ofKind.find((entry) => entry.id === picked[kind]) ?? ofKind[0];
+
+  const storage = shown ? progressKey(userId, noteId, shown) : "";
+  const produced = shown ? shown.result.quiz.length + shown.result.cards.length + shown.result.branches.length : 0;
 
   async function generate() {
     setBusy(true);
@@ -180,15 +197,20 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
       {busy && <LoadingStatus className="message-card assistant-msg answer-loading" label={"Đang tạo " + current.label} />}
       {shown && !busy && <section className="message-card assistant-msg study-result" aria-label={current.label}>
         {shown.id < 0 && <p className="status-bar error" role="status">Bài này chưa được lưu vào lịch sử nên sẽ mất khi bạn tải lại trang. Hãy thử tạo lại sau.</p>}
-        {kind === "quiz" && <Quiz key={shown.id} items={shown.result.quiz} />}
-        {kind === "flashcards" && <Cards key={shown.id} items={shown.result.cards} />}
+        {kind === "quiz" && <Quiz key={shown.id} storage={storage} items={shown.result.quiz} />}
+        {kind === "flashcards" && <Cards key={shown.id} storage={storage} items={shown.result.cards} />}
         {kind === "mindmap" && <Mindmap key={shown.id} result={shown.result} />}
+        {shown.result.requested_count && produced < shown.result.requested_count &&
+          <p role="status">Đã tạo {produced}/{shown.result.requested_count} mục có nguồn hợp lệ.</p>}
         <p className="doc-meta">Tạo từ {shown.result.excerpts} đoạn rải đều trong các tài liệu đã chọn.</p>
       </section>}
     </div>
     {removing && <ActionDialog title="Xóa bài ôn tập này?" description={"Bài tạo lúc " + dateFormat.format(new Date(removing.created_at)) + " (" + describe(removing.result) + ") sẽ bị xóa khỏi lịch sử."}
       danger submitLabel="Xóa" onClose={() => setRemoving(null)} onSubmit={async () => {
         await deleteStudy(noteId, removing.id);
+        const key = progressKey(userId, noteId, removing);
+        saveProgress(key, 0, {});
+        saveProgress(key + ":position", 0, {});
         setEntries((all) => all.filter((entry) => entry.id !== removing.id));
       }} />}
   </div>;

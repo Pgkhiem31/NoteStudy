@@ -122,9 +122,9 @@ def insufficient_context_message(language: AnswerLanguage) -> str:
     return DETERMINISTIC_INSUFFICIENT_CONTEXT_MESSAGE
 
 
-def _citation_location(filename: str, number: int, language: AnswerLanguage) -> str:
+def _citation_location(filename: str, number: int, language: AnswerLanguage, end: int | None = None) -> str:
     unit = location_unit(filename)
-    return f"{_EN_LOCATION_UNITS[unit] if language == 'en' else unit} {number}"
+    return f"{_EN_LOCATION_UNITS[unit] if language == 'en' else unit} {number}" + (f"–{end}" if end and end > number else "")
 
 
 def verify_claims_and_build_citations(
@@ -177,7 +177,7 @@ def verify_claims_and_build_citations(
         citation_labels: dict[str, None] = {}
         for cid in valid_chunk_ids:
             chunk = allowlist[cid]
-            location = _citation_location(chunk.filename, chunk.page_number, language)
+            location = _citation_location(chunk.filename, chunk.page_number, language, chunk.page_end)
             citation_labels[f"{chunk.filename}, {location}"] = None
             if cid not in used_chunk_ids:
                 used_chunk_ids.append(cid)
@@ -202,13 +202,13 @@ def verify_claims_and_build_citations(
 
     # Build deduplicated sources list in order of appearance
     sources: list[SourceCitation] = []
-    seen_sources: set[tuple[str, int]] = set()
+    seen_sources: dict[tuple[str, int, int | None], SourceCitation] = {}
     for cid in used_chunk_ids:
         chunk = allowlist[cid]
-        key = (chunk.doc_id, chunk.page_number)
+        key = (chunk.doc_id, chunk.page_number, chunk.page_end)
         if key in seen_sources:
+            seen_sources[key].passages[cid] = chunk.content
             continue
-        seen_sources.add(key)
         # Extract short preview snippet (first 160 characters)
         snippet = chunk.content[:160].strip().replace("\n", " ")
         if len(chunk.content) > 160:
@@ -218,10 +218,14 @@ def verify_claims_and_build_citations(
                 doc_id=chunk.doc_id,
                 filename=chunk.filename,
                 page_number=chunk.page_number,
+                page_end=chunk.page_end,
+                passages={cid: chunk.content},
                 chunk_id=chunk.chunk_id,
                 snippet=snippet,
             )
         )
+
+        seen_sources[key] = sources[-1]
 
     # Format final combined text answer
     claim_paragraphs = []
@@ -238,7 +242,7 @@ def verify_claims_and_build_citations(
     answer_body = "\n\n".join(claim_paragraphs)
 
     source_lines = [
-        f"- {src.filename} ({_citation_location(src.filename, src.page_number, language)})"
+        f"- {src.filename} ({_citation_location(src.filename, src.page_number, language, src.page_end)})"
         for src in sources
     ]
     sources_heading = "Sources" if language == "en" else "Nguồn"

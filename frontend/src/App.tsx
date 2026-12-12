@@ -78,7 +78,7 @@ export function App() {
 
   if (ready && session && route.page === "mail") return <MailWorkspace key={session.user.id} view={route.view} />;
   if (ready && session && route.page === "note") {
-    return <NoteWorkspace key={session.user.id + route.noteId} noteId={route.noteId} view={route.view} />;
+    return <NoteWorkspace userId={session.user.id} key={session.user.id + route.noteId} noteId={route.noteId} view={route.view} />;
   }
   if (ready && session && route.page === "notes") {
     return <>

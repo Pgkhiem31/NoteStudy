@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { createContext, Suspense, useContext, useRef } from "react";
 import type { PropsWithChildren } from "react";
 import Markdown from "react-markdown";
 import type { Answer, Provider } from "./api";
@@ -12,11 +12,17 @@ function AnswerHeading({ children }: PropsWithChildren) {
   return <h4>{children}</h4>;
 }
 
+const ShowSources = createContext<((ids: string[]) => void) | null>(null);
+
 function ClaimText({ claim }: { claim: Answer["claims"][number] }) {
+  const show = useContext(ShowSources);
   return (
     <>
       <MathText text={claim.text} />
-      {claim.inline_tag && <span className="citation-tag">{claim.inline_tag}</span>}
+      {claim.inline_tag && (show && claim.chunk_ids?.length
+        ? <button type="button" className="citation-tag" onClick={() => show(claim.chunk_ids!)}
+            title="Xem đoạn trích gốc">{claim.inline_tag}</button>
+        : <span className="citation-tag">{claim.inline_tag}</span>)}
     </>
   );
 }
@@ -65,6 +71,21 @@ function AnswerMarkdown({ text }: { text: string }) {
 }
 
 export function AnswerContent({ answer }: { answer: Answer }) {
+  const tray = useRef<HTMLDivElement>(null);
+  function show(ids: string[]) {
+    let first: HTMLElement | undefined;
+    tray.current?.querySelectorAll<HTMLElement>("[data-chunk]").forEach((item) => {
+      const active = ids.includes(item.dataset.chunk!);
+      item.classList.toggle("cited-passage", active);
+      if (active) {
+        const details = item.closest("details");
+        if (details) details.open = true;
+        first ??= item;
+      }
+    });
+    first?.focus({ preventScroll: true });
+    first?.scrollIntoView({ block: "nearest" });
+  }
   return (
     <>
       <div className="message-role">
@@ -73,20 +94,25 @@ export function AnswerContent({ answer }: { answer: Answer }) {
       <h3 className="answer-title">Câu trả lời</h3>
       {answer.coverage_note && <p className="answer-coverage">{answer.coverage_note}</p>}
       <div className="answer-body">
-        {answer.claims?.length ? <GroundedAnswer claims={answer.claims} /> : (
+        {answer.claims?.length ? <ShowSources.Provider value={answer.sources?.some(s => Object.keys(s.passages ?? {}).length) ? show : null}>
+            <GroundedAnswer claims={answer.claims} />
+          </ShowSources.Provider> : (
           <AnswerMarkdown text={answer.answer || "Không có câu trả lời."} />
         )}
       </div>
       {answer.sources?.length > 0 && (
-        <div className="sources-tray">
+        <div className="sources-tray" ref={tray}>
           <h4 className="sources-title">Nguồn trong tài liệu</h4>
           {answer.sources.map((source, index) => {
             const unit = documentLocationUnit(source.filename);
-            const label = <><span className="page-marker">{unit[0].toUpperCase() + unit.slice(1)} {source.page_number}</span><span>{source.filename}</span></>;
+            const label = <><span className="page-marker">{unit[0].toUpperCase() + unit.slice(1)} {source.page_number}{source.page_end && source.page_end > source.page_number ? "–" + source.page_end : ""}</span><span>{source.filename}</span></>;
             return source.snippet ? (
               <details className="source-item" key={index}>
                 <summary className="source-summary">{label}</summary>
-                <blockquote className="source-snippet"><MathText text={source.snippet} block /></blockquote>
+                {Object.keys(source.passages ?? {}).length ? Object.entries(source.passages!).map(([id, text]) =>
+                  <blockquote key={id} data-chunk={id} tabIndex={-1} className="source-snippet">
+                    <MathText text={text} block />
+                  </blockquote>) : <blockquote className="source-snippet"><MathText text={source.snippet} block /></blockquote>}
               </details>
             ) : (
               <div className="source-item" key={index}><div className="source-summary">{label}</div></div>

@@ -808,3 +808,9 @@ summary.source-summary::after {
 body .katex { font-size: 1.08em; }
 .katex .base:has(.mfrac) { margin-block: 0.35em; }
 .katex .mfrac { margin-inline: 0.1em; }
+
+button.citation-tag { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.source-snippet.cited-passage { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 4px; }
+.source-snippet[data-chunk] { overflow-wrap: anywhere; white-space: pre-wrap; }
+.study-cards-nav { flex-wrap: wrap; }
+.study-cards-nav button[aria-pressed="true"] { color: #086651; background: #dcfce7; }

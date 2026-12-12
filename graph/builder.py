@@ -30,6 +30,9 @@ from graph.state import (
     RewriteResult,
     RouteDecision,
 )
+from ingest.tokenizer import VietnameseTokenizer
+from retrieval.context import evidence_chars, overview_budget
+from retrieval.fusion import weighted_fusion
 from ingest.adaptive_chunker import is_contents_page_chunk
 from ingest.document_extractor import document_extension, location_unit
 from prompts.loader import load_prompt
@@ -70,6 +73,12 @@ def _pack_overview_batches(chunks: Sequence[PersistedBM25Chunk],
     batch_chars = 0
     for chunk in chunks:
         size = len(escape(chunk.content)) + len(chunk.filename) + 64
+        if size > budget.chars:
+            content = chunk.content[:max(1, budget.chars - len(chunk.filename) - 64)]
+            while len(content) > 1 and len(escape(content)) + len(chunk.filename) + 64 > budget.chars:
+                content = content[:max(1, len(content) * 3 // 4)]
+            chunk = chunk.model_copy(update={"content": content, "page_end": None})
+            size = len(escape(content)) + len(chunk.filename) + 64
         if batch and (batch_chars + size > budget.chars or len(batch) == budget.chunks):
             batches.append(batch)
             batch, batch_chars = [], 0
@@ -210,7 +219,9 @@ def _format_pdf_context_xml(chunks: Mapping[str, EvidenceChunk], use_vietnamese_
     for citation_id, chunk in chunks.items():
         lines.append(
             f'<chunk id={quoteattr(citation_id)} file={quoteattr(chunk.filename)} '
-            f'page="{chunk.page_number}" unit={quoteattr(location_unit(chunk.filename))}>\n'
+            f'page="{chunk.page_number}"'
+            + (f' page_end="{chunk.page_end}"' if chunk.page_end else "")
+            + f' unit={quoteattr(location_unit(chunk.filename))}>\n'
             f"{escape(vietnamese_names(chunk.content) if use_vietnamese_names else chunk.content)}\n"
             f"</chunk>"
         )
@@ -233,7 +244,15 @@ def build_notestudy_graph(
     """Compile and return the executable LangGraph pipeline."""
     router_provider = router_provider or chat_provider
     logger = get_logger("notestudy.graph", settings.log_level)
-    budget: OverviewBudget = getattr(chat_provider, "overview_budget", SMALL_MODEL_OVERVIEW)
+    default_budget: OverviewBudget = getattr(chat_provider, "overview_budget", SMALL_MODEL_OVERVIEW)
+
+    async def history_for(state, provider):
+        history = list(state.get("history") or [])[-settings.max_history_turns:]
+        room = await evidence_chars(provider, escape(state["question"]))
+        if room is not None:
+            while history and len(_format_history_xml(history, settings.max_history_turns)) > room:
+                history.pop(0)
+        return _format_history_xml(history, settings.max_history_turns)
 
     async def route_query(state: GraphState) -> dict[str, Any]:
         """Classify question into 'pdf' or 'direct' route."""
@@ -247,7 +266,7 @@ def build_notestudy_graph(
                 route="pdf", reason="document_summary", retrieval_mode="overview", answer_language=summary_language,
             )
         else:
-            history_xml = _format_history_xml(state.get("history"), max_turns=settings.max_history_turns)
+            history_xml = await history_for(state, router_provider)
             # A notebook with documents is itself the selected material; without this, questions about the
             # documented system ("Are messages encrypted?") were answered directly from general knowledge.
             scope_selected = filters.has_active_filters() or bool(state.get("documents"))
@@ -310,7 +329,7 @@ def build_notestudy_graph(
             return {"rewritten_question": question, "is_rewritten": False}
 
         rewrite_system = load_prompt("rewrite")
-        history_xml = _format_history_xml(history, max_turns=settings.max_history_turns)
+        history_xml = await history_for(state, router_provider)
         user_prompt = (
             f"{history_xml}\n\n"
             f"<latest_user_question>\n{escape(question)}\n</latest_user_question>"
@@ -368,6 +387,7 @@ def build_notestudy_graph(
                 per_doc.setdefault(chunk.doc_id, []).append(chunk)
         docs = sorted(per_doc.values(), key=lambda chunks: (chunks[0].filename.casefold(), chunks[0].doc_id))
         ordered = [sorted(chunks, key=lambda chunk: (chunk.page_number, chunk.chunk_index)) for chunks in docs]
+        budget = await overview_budget(chat_provider, escape(state["question"]))
         shares = _share_overview_batches([len(_pack_overview_batches(chunks, budget)) for chunks in ordered],
                                          budget.batches)
         # Batches never mix files; a file larger than its share is sampled evenly from its start to its end.
@@ -403,9 +423,16 @@ def build_notestudy_graph(
         """Dense embedding search with shared metadata filters, one ranked list per search query."""
         filters = state["metadata_filter"]
         queries = search_queries(state)
+        embeddings = None
         try:
             embeddings = await embedder.embed_queries(queries)
+            results = await asyncio.gather(*(
+                vector_retriever.search(query_embedding=embedding, filters=filters, top_k=settings.vector_top_k)
+                for embedding in embeddings
+            ))
         except ExternalServiceError as error:
+            if embeddings is not None and settings.hybrid_strategy != "weighted":
+                raise
             # Keyword search still answers when the embedding service is down or out of quota.
             logger.warning("vector_search_skipped reason=%s", error.log_message)
             # Keyword-only excerpts fit the question less well; say so, since a small model guesses more on them.
@@ -414,43 +441,59 @@ def build_notestudy_graph(
                     "Lượt này chỉ tìm theo từ khóa vì tìm kiếm theo ngữ nghĩa đang tạm ngừng (có thể đã hết hạn "
                     "mức trong ngày). Câu trả lời có thể thiếu ý hoặc kém chính xác hơn.")
             return {"vector_results": [[] for _ in queries], "coverage_note": note}
-        results = await asyncio.gather(*(
-            vector_retriever.search(query_embedding=embedding, filters=filters, top_k=settings.vector_top_k)
-            for embedding in embeddings
-        ))
         log_stage_event(logger, "vector_search", counts={"vector_results": sum(map(len, results)), "queries": len(results)})
         return {"vector_results": list(results)}
 
     async def keyword_search(state: GraphState) -> dict[str, Any]:
         """Lexical exact BM25 search with shared metadata filters, one ranked list per search query."""
         filters = state["metadata_filter"]
-        results = await asyncio.gather(*(
-            keyword_retriever.search(query_text=query, filters=filters, top_k=settings.keyword_top_k)
-            for query in search_queries(state)
-        ))
+        try:
+            results = await asyncio.gather(*(
+                keyword_retriever.search(query_text=query, filters=filters, top_k=settings.keyword_top_k)
+                for query in search_queries(state)
+            ))
+        except ExternalServiceError as error:
+            if settings.hybrid_strategy != "weighted":
+                raise
+            logger.warning("keyword_search_skipped reason=%s", error.log_message)
+            # An empty outer list distinguishes failure from a successful search with no hits.
+            return {"bm25_results": []}
         log_stage_event(logger, "keyword_search", counts={"keyword_results": sum(map(len, results)), "queries": len(results)})
         return {"bm25_results": list(results)}
 
     async def fuse_candidates(state: GraphState) -> dict[str, Any]:
-        """Reciprocal Rank Fusion k=60 joining vector and keyword branches."""
+        """Combine candidates with configured RRF or weighted fusion."""
         vector_results = state.get("vector_results") or []
         keyword_results = state.get("bm25_results") or []
-        queries = search_queries(state)
+        queries = list(search_queries(state))
         english = state.get("english_query")
         if english in queries and len(vector_results) == len(keyword_results) == len(queries):
             # The English rendering finds English material; on Vietnamese material it only crowds out good matches.
             index = queries.index(english)
             first_hits = [chunk.content for chunk in (vector_results[0][:5] + keyword_results[0][:5])]
             if first_hits and sum(map(_is_vietnamese_text, first_hits)) * 2 > len(first_hits):
+                queries.pop(index)
                 vector_results = vector_results[:index] + vector_results[index + 1:]
                 keyword_results = keyword_results[:index] + keyword_results[index + 1:]
 
-        fused = fusion_strategy.fuse(
-            vector_results=vector_results,
-            keyword_results=keyword_results,
-            max_results=settings.rrf_max_results,
-        )[:settings.rrf_max_results]
+        if settings.hybrid_strategy == "weighted":
+            if not keyword_results and not any(vector_results):
+                raise ExternalServiceError("Không thể tìm trong tài liệu.", log_message="No retrieval fallback")
+            tokenizer = VietnameseTokenizer(fold_accents=settings.tokenizer_fold_accents,
+                                            include_bigrams=settings.tokenizer_include_bigrams)
+            fused = weighted_fusion(queries, vector_results, keyword_results, settings.hybrid_vector_weight,
+                                    settings.rrf_max_results, tokenizer)
+        else:
+            fused = fusion_strategy.fuse(
+                vector_results=vector_results,
+                keyword_results=keyword_results,
+                max_results=settings.rrf_max_results,
+            )[:settings.rrf_max_results]
         log_stage_event(logger, "fuse_candidates", counts={"fused_results": len(fused)})
+        if settings.hybrid_strategy == "weighted" and not keyword_results:
+            note = ("Keyword search unavailable. Using semantic search only." if state["answer_language"] == "en"
+                    else "Tìm kiếm từ khóa tạm ngừng. Lượt này chỉ tìm theo ngữ nghĩa.")
+            return {"merged_results": fused, "coverage_note": note}
         return {"merged_results": fused}
 
     async def rerank_candidates(state: GraphState) -> dict[str, Any]:
@@ -465,7 +508,7 @@ def build_notestudy_graph(
         try:
             reranked = await reranker.rerank(query=query, chunks=fused, top_n=len(fused))
         except ExternalServiceError as error:
-            # Cohere out of quota or unreachable: the RRF order still answers, as it did before reranking.
+            # Cohere out of quota or unreachable: the fusion order still answers, as it did before reranking.
             logger.warning("rerank_skipped reason=%s", error.log_message)
             reranked = await NoOpReranker().rerank(query=query, chunks=fused, top_n=len(fused))
         scores = [chunk.rerank_score for chunk in reranked]
@@ -477,13 +520,36 @@ def build_notestudy_graph(
         )
         return {"reranked_results": reranked}
 
-    def select_context(state: GraphState) -> dict[str, list[RerankedChunk]]:
+    async def select_context(state: GraphState) -> dict[str, list[RerankedChunk]]:
         threshold = settings.rerank_score_threshold
         final_chunks = [
             chunk for chunk in state.get("reranked_results", [])
             # Contents pages match many queries lexically but carry no facts to cite (overview and study still read them).
             if (threshold is None or chunk.rerank_score >= threshold) and not is_contents_page_chunk(chunk.content)
         ][:settings.rerank_top_n]
+        room = await evidence_chars(chat_provider, escape(state.get("rewritten_question") or state["question"]))
+        if room is not None:
+            selected = []
+            use_vi = state.get("answer_language") == "vi"
+            for chunk in final_chunks:
+                size = len(_format_pdf_context_xml({"C20": chunk}, use_vi))
+                if size <= room:
+                    selected.append(chunk)
+                    room -= size
+                elif not selected and room > 256:
+                    # Fit the first passage even for a small window. A cut must not credit page two.
+                    lo, hi = 0, len(chunk.content)
+                    while lo < hi:
+                        mid = (lo + hi + 1) // 2
+                        piece = chunk.model_copy(update={"content": chunk.content[:mid], "page_end": None})
+                        if len(_format_pdf_context_xml({"C20": piece}, use_vi)) <= room:
+                            lo = mid
+                        else:
+                            hi = mid - 1
+                    if lo:
+                        selected.append(chunk.model_copy(update={"content": chunk.content[:lo], "page_end": None}))
+                        break
+            final_chunks = selected
         log_stage_event(logger, "select_context", counts={"final_chunks": len(final_chunks)})
         return {"final_chunks": final_chunks}
 
@@ -500,6 +566,9 @@ def build_notestudy_graph(
             f"<idea id={quoteattr(idea_id)} heading={quoteattr(claim.heading)}>{escape(claim.text)}</idea>"
             for idea_id, claim in ideas.items()
         )
+        room = await evidence_chars(chat_provider, escape(question))
+        if room is not None and len(ideas_xml) > room:
+            return _spread(claims, _OVERVIEW_REDUCE_LIMIT), ""
         try:
             payload = await chat_provider.complete_structured(
                 system_prompt=_answer_prompt("overview_reduce", language).replace(
@@ -562,7 +631,7 @@ def build_notestudy_graph(
         seen_text: set[str] = set()
         batch_error: ExternalServiceError | ValueError | None = None
         answered_batches = 0
-        calls = asyncio.Semaphore(budget.parallel if overview else 1)
+        calls = asyncio.Semaphore(default_budget.parallel if overview else 1)
 
         def max_ideas_of(batch: Sequence[EvidenceChunk]) -> int:
             # Each batch adds only its share of the file's ideas, so the summary spans the whole file.
@@ -738,7 +807,7 @@ def build_notestudy_graph(
     async def generate_direct_answer(state: GraphState) -> dict[str, Any]:
         """Direct conversational response with zero document retrieval."""
         direct_system = _answer_prompt("direct_answer", state["answer_language"])
-        history_xml = _format_history_xml(state.get("history"), max_turns=settings.max_history_turns)
+        history_xml = await history_for(state, chat_provider)
         question = state.get("question", "")
 
         user_prompt = (

@@ -273,6 +273,35 @@ def _topic_groups(sentences: list[str], vectors: list[list[float]]) -> list[str]
     return [" ".join(sentences[start:end]) for start, end in zip(starts, ends)]
 
 
+def _bridge(left: ChunkInput, right: ChunkInput, size: int) -> None:
+    """Copy just a finished continuation. Keep the original next page searchable."""
+    if right.page_number != left.page_number + 1 or right.chunk_index != 0:
+        return
+    if "fixed" in (left.chunk_strategy, right.chunk_strategy):
+        return
+    tail = left.content.rstrip()
+    head = re.sub(rf"^{right.page_number}[ \t]*\n", "", right.content).strip()
+    if not tail or not head or not tail[-1].isalpha() or not head[0].islower():
+        return
+    last = tail.splitlines()[-1]
+    if len(last.split()) < 3 or _is_heading(last) or is_contents_page_chunk(tail):
+        return
+    # A short continuation must fit intact. Do not borrow a heading, list, code or table.
+    end = re.search(r"[.!?…](?=\s|$)", head)
+    if not end or end.end() > min(280, size - len(tail) - 1):
+        return
+    part = head[:end.end()]
+    if any(len(line.split()) < 3 for line in part.splitlines()[:-1]):
+        return  # a short vertical label can appear before the real continuation
+    if any(_is_heading(line) or _is_table_row(line) or re.search(r"[|{}$=<>]|\t|^\s*[-*•#]", line)
+           for line in [last.lstrip("•- "), *part.splitlines()]) or "\n\n" in part:
+        return
+    left.content = tail + " " + " ".join(part.split())
+    left.page_end = right.page_number
+    # Existing vector/BM25 RPCs return chunk_id but omit the stored page_end.
+    left.chunk_id += f":to{right.page_number}"
+
+
 async def chunk_pages_adaptive(
     pages: list[ExtractedPage],
     *,
@@ -280,9 +309,10 @@ async def chunk_pages_adaptive(
     filename: str,
     chunk_size: int = 800,
     chunk_overlap: int = 120,
+    bridge: bool = False,
     embed_starts: Callable[[list[str]], Awaitable[list[list[float]]]] | None = None,
 ) -> list[ChunkInput]:
-    """Chunk mixed PDF regions while retaining single-page citation metadata."""
+    """Chunk mixed PDF regions with optional two-page citation metadata."""
     if chunk_size <= 0 or not 0 <= chunk_overlap < chunk_size:
         raise ValueError("Expected a positive chunk size and an overlap in [0, chunk_size)")
 
@@ -334,5 +364,18 @@ async def chunk_pages_adaptive(
                     )
                 )
                 chunk_index += 1
+    if bridge and filename.lower().endswith(".pdf"):
+        edges = {}
+        for page in pages:
+            lines = [line.strip() for line in (page.layout_text or "").splitlines()
+                     if line.strip() and line.strip() != str(page.page_number)]
+            # Layout extraction can insert spaces inside Vietnamese words. Only trust
+            # the trailing columns if they match the actual last line's words.
+            last = lines[-1] if lines and lines[-1].split() == page.text.strip().split("\n")[-1].split() else ""
+            edges[page.page_number] = (lines[0] if lines else "", re.sub(r"^[o•-]\s+", "", last))
+        for left, right in zip(chunks, chunks[1:]):
+            if (right.chunk_index == 0 and not _is_table_row(edges[right.page_number][0])
+                    and not _is_table_row(edges[left.page_number][1])):
+                _bridge(left, right, chunk_size)
     return chunks
 
