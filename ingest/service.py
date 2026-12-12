@@ -60,7 +60,7 @@ class IngestService:
         )
         self._logger = get_logger("notestudy.ingest", settings.log_level)
         self._chunking_version = (
-            f"adaptive-v3:{settings.chunk_size}:{settings.chunk_overlap}:"
+            f"adaptive-v2:{settings.chunk_size}:{settings.chunk_overlap}:"
             f"{int(self._tokenizer.fold_accents)}:{int(self._tokenizer.include_bigrams)}"
         )
 
@@ -127,7 +127,6 @@ class IngestService:
             chunk_size=self._settings.chunk_size,
             chunk_overlap=self._settings.chunk_overlap,
             embed_starts=self._embed_in_batches,
-            enable_cross_page=safe_filename.lower().endswith(".pdf"),
         )
         if not chunks:
             raise ValidationError(
