@@ -49,6 +49,22 @@ def _format_pgvector(vector: list[float]) -> str:
     return "[" + ",".join(f"{value:.8g}" for value in vector) + "]"
 
 
+def _serialize_chunk(chunk: ChunkInput) -> dict[str, Any]:
+    # The token list is not stored: BM25 reads term_freqs only, and it would add about a tenth to every request.
+    return {
+        "chunk_id": chunk.chunk_id,
+        "page_number": chunk.page_number,
+        "chunk_index": chunk.chunk_index,
+        "content": chunk.content,
+        "page_end": chunk.page_end or chunk.page_number,
+        "section_title": chunk.section_title,
+        "chunk_strategy": chunk.chunk_strategy,
+        "embedding": _format_pgvector(chunk.embedding),
+        "term_freqs": chunk.term_freqs,
+        "doc_len": chunk.doc_len,
+    }
+
+
 class SupabaseStore:
     """Async Supabase REST/RPC repository + pgvector + exact BM25 store."""
 
@@ -95,7 +111,12 @@ class SupabaseStore:
             return None
         return _row_to_document_metadata(rows[0])
 
-    async def upsert_document_with_chunks(
+    async def stage_chunks_batch(self, *, doc_id: str, chunks: list[ChunkInput], first: bool) -> None:
+        """Stage one batch of enriched chunks; first=True clears stale chunks for this document."""
+        serialized = [_serialize_chunk(chunk) for chunk in chunks]
+        await self._stage_batch(doc_id, serialized, first=first)
+
+    async def finish_document_index(
         self,
         *,
         doc_id: str,
@@ -104,29 +125,9 @@ class SupabaseStore:
         tags: list[str],
         page_count: int,
         blank_pages: list[int],
-        chunks: list[ChunkInput],
         chunking_version: str,
     ) -> tuple[DocumentMetadata, bool]:
-        # The token list is not stored: BM25 reads term_freqs only, and it would add about a tenth to every request.
-        serialized_chunks = [
-            {
-                "chunk_id": chunk.chunk_id,
-                "page_number": chunk.page_number,
-                "chunk_index": chunk.chunk_index,
-                "content": chunk.content,
-                "page_end": chunk.page_end or chunk.page_number,
-                "section_title": chunk.section_title,
-                "chunk_strategy": chunk.chunk_strategy,
-                "embedding": _format_pgvector(chunk.embedding),
-                "term_freqs": chunk.term_freqs,
-                "doc_len": chunk.doc_len,
-            }
-            for chunk in chunks
-        ]
-        # One request per batch: its upload and its statement stay short whatever the file length. The file turns
-        # ready only in the last request, so search never sees a half-indexed file.
-        for start in range(0, max(len(serialized_chunks), 1), _INDEX_BATCH_CHUNKS):
-            await self._stage_batch(doc_id, serialized_chunks[start:start + _INDEX_BATCH_CHUNKS], first=start == 0)
+        """Mark the document ready after all staged batches have landed."""
         rows = await self._rpc(
             "upsert_document_adaptive",
             {
@@ -143,6 +144,33 @@ class SupabaseStore:
             raise RuntimeError("Adaptive index upsert returned no rows")
         row = rows[0]
         return _row_to_document_metadata(row), bool(row.get("is_duplicate", False))
+
+    async def upsert_document_with_chunks(
+        self,
+        *,
+        doc_id: str,
+        filename: str,
+        title: str | None,
+        tags: list[str],
+        page_count: int,
+        blank_pages: list[int],
+        chunks: list[ChunkInput],
+        chunking_version: str,
+    ) -> tuple[DocumentMetadata, bool]:
+        serialized_chunks = [_serialize_chunk(chunk) for chunk in chunks]
+        # One request per batch: its upload and its statement stay short whatever the file length. The file turns
+        # ready only in the last request, so search never sees a half-indexed file.
+        for start in range(0, max(len(serialized_chunks), 1), _INDEX_BATCH_CHUNKS):
+            await self._stage_batch(doc_id, serialized_chunks[start:start + _INDEX_BATCH_CHUNKS], first=start == 0)
+        return await self.finish_document_index(
+            doc_id=doc_id,
+            filename=filename,
+            title=title,
+            tags=tags,
+            page_count=page_count,
+            blank_pages=blank_pages,
+            chunking_version=chunking_version,
+        )
 
     async def search_vector(
         self,

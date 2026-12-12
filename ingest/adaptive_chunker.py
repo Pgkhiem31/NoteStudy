@@ -217,23 +217,44 @@ def _split_table(text: str, size: int, overlap: int) -> list[str]:
     return result
 
 
+_SENTENCE_END = re.compile(r"[.!?…:]$")
+_CROSS_PAGE_PAIR_BUDGET = 24
+_CROSS_PAGE_SIMILARITY_THRESHOLD = 0.72
+
+
+def _normalize_vector(vector: object, expected_dim: int | None = None) -> list[float] | None:
+    if not isinstance(vector, (list, tuple)) or not vector:
+        return None
+    if expected_dim is not None and len(vector) != expected_dim:
+        return None
+    if any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in vector):
+        return None
+    length = math.hypot(*vector)
+    if not length or not math.isfinite(length):
+        return None
+    return [value / length for value in vector]
+
+
+def _cosine_similarity(left: object, right: object) -> float | None:
+    norm_left = _normalize_vector(left)
+    if norm_left is None:
+        return None
+    norm_right = _normalize_vector(right, expected_dim=len(norm_left))
+    if norm_right is None:
+        return None
+    return sum(a * b for a, b in zip(norm_left, norm_right))
+
+
 def _topic_groups(sentences: list[str], vectors: list[list[float]]) -> list[str] | None:
     if len(vectors) != len(sentences) or not vectors or not isinstance(vectors[0], (list, tuple)):
         return None
     dimensions = len(vectors[0])
     normalized: list[list[float]] = []
     for vector in vectors:
-        if (
-            not isinstance(vector, (list, tuple))
-            or not dimensions
-            or len(vector) != dimensions
-            or any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in vector)
-        ):
+        norm = _normalize_vector(vector, expected_dim=dimensions)
+        if norm is None:
             return None
-        length = math.hypot(*vector)
-        if not length or not math.isfinite(length):
-            return None
-        normalized.append([value / length for value in vector])
+        normalized.append(norm)
 
     similarities = [
         sum(a * b for a, b in zip(left, right))
@@ -248,6 +269,146 @@ def _topic_groups(sentences: list[str], vectors: list[list[float]]) -> list[str]
     return [" ".join(sentences[start:end]) for start, end in zip(starts, ends)]
 
 
+def _is_table_chunk(text: str) -> bool:
+    return any(line.count("|") >= 2 for line in text.splitlines())
+
+
+def _is_mergeable_prose(chunk: ChunkInput) -> bool:
+    if chunk.chunk_strategy == "fixed":
+        return False
+    if _is_table_chunk(chunk.content) or is_heading_only(chunk.content):
+        return False
+    return True
+
+
+def _boundary_sentences(prev_text: str, next_text: str) -> tuple[str, str]:
+    prev_parts = [part.strip() for part in _SENTENCE_BREAK.split(prev_text.strip()) if part.strip()]
+    next_parts = [part.strip() for part in _SENTENCE_BREAK.split(next_text.strip()) if part.strip()]
+    return (prev_parts[-1] if prev_parts else prev_text.strip()), (next_parts[0] if next_parts else next_text.strip())
+
+
+def _overlap_tail(text: str, max_chars: int) -> str:
+    if max_chars <= 0 or not text:
+        return ""
+    if len(text) <= max_chars:
+        return text.strip()
+    target = len(text) - max_chars
+    boundary = _WORD_BREAK.search(text, target)
+    start = boundary.end() if boundary else target
+    return text[start:].strip()
+
+
+async def _merge_cross_page_chunks(
+    chunks: list[ChunkInput],
+    *,
+    doc_id: str,
+    chunk_size: int,
+    chunk_overlap: int,
+    embed_starts: Callable[[list[str]], Awaitable[list[list[float]]]] | None,
+) -> list[ChunkInput]:
+    """Stage 2: reconcile prose chunks split across consecutive page boundaries via syntax or semantics."""
+    if len(chunks) < 2:
+        return chunks
+
+    eligible_pairs: list[tuple[int, bool]] = []
+    semantic_candidates: list[tuple[int, str, str]] = []
+    for index in range(len(chunks) - 1):
+        prev, nxt = chunks[index], chunks[index + 1]
+        if prev.page_end != nxt.page_number - 1:
+            continue
+        if not (_is_mergeable_prose(prev) and _is_mergeable_prose(nxt)):
+            continue
+        first_line = next((line.strip() for line in nxt.content.splitlines() if line.strip()), "")
+        if _is_heading(first_line):
+            continue
+        if nxt.section_title is not None and nxt.section_title != prev.section_title:
+            continue
+        syntactic = not bool(_SENTENCE_END.search(prev.content.rstrip()))
+        if syntactic:
+            eligible_pairs.append((index, False))
+        elif embed_starts and len(semantic_candidates) < _CROSS_PAGE_PAIR_BUDGET:
+            left_sentence, right_sentence = _boundary_sentences(prev.content, nxt.content)
+            if left_sentence and right_sentence:
+                semantic_candidates.append((index, left_sentence, right_sentence))
+
+    semantic_matches: set[int] = set()
+    if semantic_candidates and embed_starts:
+        flat_texts = [text for _, left, right in semantic_candidates for text in (left, right)]
+        try:
+            vectors = await embed_starts(flat_texts)
+        except (ConfigurationError, ExternalServiceError, TypeError, ValueError):
+            vectors = []
+        if len(vectors) == len(flat_texts):
+            for pair_pos, (chunk_pos, _, _) in enumerate(semantic_candidates):
+                score = _cosine_similarity(vectors[pair_pos * 2], vectors[pair_pos * 2 + 1])
+                if score is not None and score >= _CROSS_PAGE_SIMILARITY_THRESHOLD:
+                    semantic_matches.add(chunk_pos)
+
+    merge_kind: dict[int, bool] = {index: False for index, _ in eligible_pairs}
+    for index in semantic_matches:
+        merge_kind[index] = True
+
+    if not merge_kind:
+        return chunks
+
+    merged: list[ChunkInput] = [chunks[0]]
+    changed = False
+    for index in range(1, len(chunks)):
+        nxt = chunks[index]
+        is_semantic = merge_kind.get(index - 1)
+        if is_semantic is None:
+            merged.append(nxt)
+            continue
+        prev = merged[-1]
+        combined = f"{prev.content} {nxt.content}"
+        if len(combined) <= chunk_size:
+            merged[-1] = prev.model_copy(
+                update={
+                    "content": combined,
+                    "page_end": nxt.page_end or nxt.page_number,
+                    "chunk_strategy": "semantic" if is_semantic else prev.chunk_strategy,
+                }
+            )
+            changed = True
+        elif chunk_overlap > 0:
+            room = min(chunk_overlap, chunk_size - len(nxt.content) - 1)
+            tail = _overlap_tail(prev.content, room)
+            if tail:
+                merged.append(
+                    nxt.model_copy(
+                        update={
+                            "content": f"{tail} {nxt.content}",
+                            "page_number": prev.page_end or prev.page_number,
+                            "page_end": nxt.page_end or nxt.page_number,
+                            "chunk_strategy": "semantic" if is_semantic else nxt.chunk_strategy,
+                        }
+                    )
+                )
+                changed = True
+            else:
+                merged.append(nxt)
+        else:
+            merged.append(nxt)
+
+    if not changed:
+        return chunks
+
+    per_page_index: dict[int, int] = {}
+    reindexed: list[ChunkInput] = []
+    for chunk in merged:
+        idx = per_page_index.get(chunk.page_number, 0)
+        per_page_index[chunk.page_number] = idx + 1
+        reindexed.append(
+            chunk.model_copy(
+                update={
+                    "chunk_index": idx,
+                    "chunk_id": make_chunk_id(doc_id, chunk.page_number, idx),
+                }
+            )
+        )
+    return reindexed
+
+
 async def chunk_pages_adaptive(
     pages: list[ExtractedPage],
     *,
@@ -256,8 +417,9 @@ async def chunk_pages_adaptive(
     chunk_size: int = 800,
     chunk_overlap: int = 120,
     embed_starts: Callable[[list[str]], Awaitable[list[list[float]]]] | None = None,
+    enable_cross_page: bool = True,
 ) -> list[ChunkInput]:
-    """Chunk mixed PDF regions while retaining single-page citation metadata."""
+    """Two-stage chunking: per-page adaptive regions followed by cross-page semantic/syntactic reconciliation."""
     if chunk_size <= 0 or not 0 <= chunk_overlap < chunk_size:
         raise ValueError("Expected a positive chunk size and an overlap in [0, chunk_size)")
 
@@ -309,5 +471,13 @@ async def chunk_pages_adaptive(
                     )
                 )
                 chunk_index += 1
+    if enable_cross_page:
+        chunks = await _merge_cross_page_chunks(
+            chunks,
+            doc_id=doc_id,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            embed_starts=embed_starts,
+        )
     return chunks
 

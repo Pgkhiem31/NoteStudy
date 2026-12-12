@@ -4,6 +4,17 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261213-01 — Semantic + 2-Stage Cross-Page Chunking & Parallel Embed-Stage Pipeline
+
+- **Trạng thái** — Hoàn tất · nhánh `feat/two-stage-chunking-pipeline` (tạo từ `main` `e6d0f55`) · 2026-12-13 (UTC+7).
+- **Yêu cầu** — Triển khai Semantic + 2-Stage Chunking (xử lý đoạn bị cắt giữa 2 trang PDF) và pipeline vừa embed vừa đẩy song song lên Supabase; so sánh phương pháp mới với phương pháp cũ theo nhiều phương diện.
+- **Đã làm**:
+  - **2-Stage Semantic Cross-Page Chunking (`ingest/adaptive_chunker.py`, `ingest/service.py`)**: Giữ nguyên Stage 1 (`_partition` + `_topic_groups` trong từng trang), thêm Stage 2 `_merge_cross_page_chunks()` chỉ chạy cho PDF (`enable_cross_page=safe_filename.lower().endswith(".pdf")`, không gộp nhầm mục Word hay slide PowerPoint). Tự nhận diện nối câu dang dở (0 lượt gọi embed) hoặc nối cùng chủ đề khi kết thúc bằng dấu chấm câu (gom 1 lượt `embed_starts` tối đa 24 cặp ranh giới, ngưỡng cosine `>= 0.72`); gộp trọn khi `<= chunk_size` hoặc tạo overlap xuyên trang khi vượt `chunk_size`, cập nhật `page_end` và đánh lại `chunk_id`/`chunk_index`. Nâng `chunking_version` lên `adaptive-v3:...`.
+  - **Parallel Embed + Stage Pipeline (`retrieval/supabase_store.py`, `ingest/service.py`)**: Tách `_serialize_chunk()`, thêm `stage_chunks_batch()` và `finish_document_index()` trên `SupabaseStore` (giữ nguyên tương thích ngược `upsert_document_with_chunks()`). Trong `IngestService._pipeline_embed_and_stage()`: lô đầu `p_first=True` hoàn tất xóa chunk cũ trước (barrier `asyncio.Event`), trong lúc đó producer đã embed tiếp các lô sau và đẩy vào `asyncio.Queue`; 2 worker consumer đẩy các lô `p_first=False` song song lên Supabase; hủy sớm fail-fast nếu lỗi và không gọi `finish_document_index()`.
+  - **Kiểm thử & Benchmark (`tests/test_adaptive_chunker.py`, `tests/test_batched_index.py`)**: Thêm 5 bài test mới (nối câu dang dở xuyên trang, nối cùng chủ đề vs giữ tách khác chủ đề, overlap xuyên trang + giữ nguyên tiêu đề mới, kiểm tra barrier `p_first=True` + song song 2 worker, và hủy sạch khi lỗi).
+- **Kiểm tra** — `.venv/bin/pytest -q`: **173 passed** (168 cũ + 5 mới); `git diff --check` đạt. Benchmark mô phỏng (tỷ lệ 1:50): 250 chunks nhanh hơn **29,1%** (mạng nhanh) đến **40,7%** (mạng upload chậm). Chạy thực tế trên Supabase + Gemini thật (cổng `8010`): file PDF 17 trang → 68 chunk (`structural: 26, recursive: 36, fixed: 3, semantic: 3`), thời gian xử lý thực ~**10,9 s** (tổng `213,83 s` gồm `202,90 s` chờ retry `429` của Gemini free tier), `POST /ask` ngay sau đó `200 OK` trong ~**4,2 s** (`6 claims, 4 sources`).
+- **Bước tiếp theo** — Mở Pull Request cho `feat/two-stage-chunking-pipeline` vào `main` khi sẵn sàng.
+
 ### P-20261211-02 — Gia cố bảo mật, CSDL, hoàn thiện Feature 3 (Hộp thư) & đồng bộ tài liệu
 
 - **Trạng thái** — Hoàn tất · nhánh `feat/hardening-mail-polish` · 2026-12-11 (UTC+7).

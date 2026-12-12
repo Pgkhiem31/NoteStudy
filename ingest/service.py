@@ -19,6 +19,9 @@ from ingest.models import ChunkInput, IngestResult
 from ingest.tokenizer import TokenizedText, VietnameseTokenizer
 from retrieval.interfaces import DocumentRepository, EmbeddingProvider
 
+_PIPELINE_STAGE_WORKERS = 2
+_DEFAULT_STAGE_BATCH_SIZE = 25
+
 
 def _clean_filename(filename: str | None) -> str:
     name = Path((filename or "tai_lieu.pdf").replace("\\", "/")).name.strip()
@@ -57,7 +60,7 @@ class IngestService:
         )
         self._logger = get_logger("notestudy.ingest", settings.log_level)
         self._chunking_version = (
-            f"adaptive-v2:{settings.chunk_size}:{settings.chunk_overlap}:"
+            f"adaptive-v3:{settings.chunk_size}:{settings.chunk_overlap}:"
             f"{int(self._tokenizer.fold_accents)}:{int(self._tokenizer.include_bigrams)}"
         )
 
@@ -124,6 +127,7 @@ class IngestService:
             chunk_size=self._settings.chunk_size,
             chunk_overlap=self._settings.chunk_overlap,
             embed_starts=self._embed_in_batches,
+            enable_cross_page=safe_filename.lower().endswith(".pdf"),
         )
         if not chunks:
             raise ValidationError(
@@ -131,21 +135,36 @@ class IngestService:
                 log_message="Zero chunks generated after document extraction",
             )
 
-        # Run tokenization concurrently and stage embedding batches asynchronously.
+        # Run tokenization concurrently with embedding; when the repository supports batched staging,
+        # pipeline embedding and DB staging so batches upload while later batches are still embedding.
         def tokenize_chunks() -> list[TokenizedText]:
             return [self._tokenizer.tokenize(chunk.content) for chunk in chunks]
 
-        tokenized_task = asyncio.to_thread(tokenize_chunks)
-        embeddings_task = self._embed_in_batches([chunk.content for chunk in chunks])
+        cleaned_title = title.strip() if title and title.strip() else None
+        cleaned_tags = _clean_tags(tags)
 
-        tokenized_list, embeddings = await asyncio.gather(tokenized_task, embeddings_task)
+        if hasattr(self._repository, "stage_chunks_batch") and hasattr(self._repository, "finish_document_index"):
+            saved_doc, is_duplicate = await self._pipeline_embed_and_stage(
+                doc_id=doc_id,
+                filename=safe_filename,
+                title=cleaned_title,
+                tags=cleaned_tags,
+                page_count=extraction.page_count,
+                blank_pages=extraction.blank_pages,
+                chunks=chunks,
+                tokenized_list=await asyncio.to_thread(tokenize_chunks),
+                chunking_version=version,
+            )
+        else:
+            tokenized_task = asyncio.to_thread(tokenize_chunks)
+            embeddings_task = self._embed_in_batches([chunk.content for chunk in chunks])
 
-        if len(embeddings) != len(chunks):
-            raise RuntimeError("Embedding count mismatch during ingest")
+            tokenized_list, embeddings = await asyncio.gather(tokenized_task, embeddings_task)
 
-        enriched_chunks: list[ChunkInput] = []
-        for chunk, tok, vector in zip(chunks, tokenized_list, embeddings):
-            enriched_chunks.append(
+            if len(embeddings) != len(chunks):
+                raise RuntimeError("Embedding count mismatch during ingest")
+
+            enriched_chunks: list[ChunkInput] = [
                 chunk.model_copy(
                     update={
                         "tokens": tok.tokens,
@@ -154,21 +173,19 @@ class IngestService:
                         "embedding": vector,
                     }
                 )
+                for chunk, tok, vector in zip(chunks, tokenized_list, embeddings)
+            ]
+
+            saved_doc, is_duplicate = await self._repository.upsert_document_with_chunks(
+                doc_id=doc_id,
+                filename=safe_filename,
+                title=cleaned_title,
+                tags=cleaned_tags,
+                page_count=extraction.page_count,
+                blank_pages=extraction.blank_pages,
+                chunks=enriched_chunks,
+                chunking_version=version,
             )
-
-        cleaned_title = title.strip() if title and title.strip() else None
-        cleaned_tags = _clean_tags(tags)
-
-        saved_doc, is_duplicate = await self._repository.upsert_document_with_chunks(
-            doc_id=doc_id,
-            filename=safe_filename,
-            title=cleaned_title,
-            tags=cleaned_tags,
-            page_count=extraction.page_count,
-            blank_pages=extraction.blank_pages,
-            chunks=enriched_chunks,
-            chunking_version=version,
-        )
 
         duration_ms = (time.perf_counter() - started) * 1000.0
         if is_duplicate:
@@ -221,6 +238,113 @@ class IngestService:
                 f"Đã lập chỉ mục thành công '{saved_doc.filename}' "
                 f"({saved_doc.page_count} {unit}, {saved_doc.chunk_count} đoạn)."
             ),
+        )
+
+    async def _pipeline_embed_and_stage(
+        self,
+        *,
+        doc_id: str,
+        filename: str,
+        title: str | None,
+        tags: list[str],
+        page_count: int,
+        blank_pages: list[int],
+        chunks: list[ChunkInput],
+        tokenized_list: list[TokenizedText],
+        chunking_version: str,
+    ):
+        """Overlap embedding and Supabase batch staging: batch 0 clears stale rows first, then batches 1..N run in parallel."""
+        batch_size = max(1, min(self._settings.embedding_batch_size, _DEFAULT_STAGE_BATCH_SIZE))
+        batches = [
+            (chunks[start : start + batch_size], tokenized_list[start : start + batch_size])
+            for start in range(0, len(chunks), batch_size)
+        ]
+
+        def _attach(chunk_slice: list[ChunkInput], tok_slice: list[TokenizedText], vectors: list[list[float]]) -> list[ChunkInput]:
+            if len(vectors) != len(chunk_slice):
+                raise RuntimeError("Embedding count mismatch during ingest")
+            return [
+                chunk.model_copy(
+                    update={
+                        "tokens": tok.tokens,
+                        "term_freqs": tok.term_freqs,
+                        "doc_len": tok.doc_len,
+                        "embedding": vector,
+                    }
+                )
+                for chunk, tok, vector in zip(chunk_slice, tok_slice, vectors)
+            ]
+
+        first_chunks, first_tokens = batches[0]
+        first_vectors = await self._embedder.embed_texts([chunk.content for chunk in first_chunks])
+        first_enriched = _attach(first_chunks, first_tokens, first_vectors)
+
+        if len(batches) == 1:
+            await self._repository.stage_chunks_batch(doc_id=doc_id, chunks=first_enriched, first=True)
+            return await self._repository.finish_document_index(
+                doc_id=doc_id,
+                filename=filename,
+                title=title,
+                tags=tags,
+                page_count=page_count,
+                blank_pages=blank_pages,
+                chunking_version=chunking_version,
+            )
+
+        first_staged = asyncio.Event()
+        queue: asyncio.Queue[list[ChunkInput] | None] = asyncio.Queue(maxsize=_PIPELINE_STAGE_WORKERS * 2)
+        worker_count = min(_PIPELINE_STAGE_WORKERS, len(batches) - 1)
+
+        async def _stage_first() -> None:
+            await self._repository.stage_chunks_batch(doc_id=doc_id, chunks=first_enriched, first=True)
+            first_staged.set()
+
+        async def _produce() -> None:
+            for chunk_slice, tok_slice in batches[1:]:
+                vectors = await self._embedder.embed_texts([chunk.content for chunk in chunk_slice])
+                await queue.put(_attach(chunk_slice, tok_slice, vectors))
+            for _ in range(worker_count):
+                await queue.put(None)
+
+        async def _consume() -> None:
+            await first_staged.wait()
+            while True:
+                item = await queue.get()
+                if item is None:
+                    return
+                await self._repository.stage_chunks_batch(doc_id=doc_id, chunks=item, first=False)
+
+        tasks = [
+            asyncio.create_task(_stage_first()),
+            asyncio.create_task(_produce()),
+            *(asyncio.create_task(_consume()) for _ in range(worker_count)),
+        ]
+        try:
+            pending = set(tasks)
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_EXCEPTION)
+                for finished in done:
+                    exc = finished.exception()
+                    if exc is not None:
+                        for task in pending:
+                            task.cancel()
+                        await asyncio.gather(*pending, return_exceptions=True)
+                        raise exc
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+        return await self._repository.finish_document_index(
+            doc_id=doc_id,
+            filename=filename,
+            title=title,
+            tags=tags,
+            page_count=page_count,
+            blank_pages=blank_pages,
+            chunking_version=chunking_version,
         )
 
     async def _embed_in_batches(self, texts: list[str]) -> list[list[float]]:

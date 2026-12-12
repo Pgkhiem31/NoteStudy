@@ -75,3 +75,80 @@ def test_postgres_timestamps_with_five_fraction_digits_are_read():
     row = {"doc_id": "d", "filename": "a.pdf", "page_count": 1, "chunk_count": 1,
            "uploaded_at": "2026-12-06T10:00:00.12345+00:00"}
     assert _row_to_document_metadata(row).uploaded_at.microsecond == 123450
+
+
+async def test_ingest_pipelines_embedding_and_parallel_staging_with_first_batch_barrier(test_settings):
+    import asyncio
+    from ingest.service import IngestService
+
+    events: list[str] = []
+    active_stages = 0
+    peak_stages = 0
+
+    class PipelinedStore(SupabaseStore):
+        def __init__(self):
+            super().__init__(settings=test_settings)
+            self.staged_ids: list[str] = []
+            self.finished = False
+
+        async def _rpc(self, fn_name, payload):
+            nonlocal active_stages, peak_stages
+            if fn_name == "stage_chunks":
+                first = payload["p_first"]
+                events.append(f"stage_start:{'first' if first else 'next'}")
+                active_stages += 1
+                peak_stages = max(peak_stages, active_stages)
+                await asyncio.sleep(0.03)
+                active_stages -= 1
+                self.staged_ids.extend(c["chunk_id"] for c in payload["p_chunks"])
+                events.append(f"stage_end:{'first' if first else 'next'}")
+                return len(payload["p_chunks"])
+            self.finished = True
+            events.append("finish")
+            return [{"doc_id": payload["p_doc_id"], "filename": payload["p_filename"],
+                     "page_count": payload["p_page_count"], "chunk_count": len(self.staged_ids)}]
+
+    class SlowEmbedder:
+        async def embed_texts(self, texts):
+            events.append(f"embed:{len(texts)}")
+            await asyncio.sleep(0.02)
+            return [[0.5, 0.25] for _ in texts]
+
+    store = PipelinedStore()
+    service = IngestService(settings=test_settings, repository=store, embedder=SlowEmbedder())
+    all_chunks = chunks(60)  # 3 batches: 25 + 25 + 10
+    tokenized = [service._tokenizer.tokenize(c.content) for c in all_chunks]
+    doc, duplicate = await service._pipeline_embed_and_stage(
+        doc_id="d", filename="f.pdf", title=None, tags=[], page_count=3, blank_pages=[],
+        chunks=all_chunks, tokenized_list=tokenized, chunking_version="v3",
+    )
+    assert not duplicate and store.finished and doc.chunk_count == 60
+    assert sorted(store.staged_ids) == sorted(c.chunk_id for c in all_chunks)
+    # Barrier invariant: p_first=True finishes BEFORE any p_first=False starts.
+    first_end = events.index("stage_end:first")
+    next_starts = [i for i, e in enumerate(events) if e == "stage_start:next"]
+    assert next_starts and all(i > first_end for i in next_starts)
+    # Parallelism invariant: batches 1..N run concurrently across 2 workers.
+    assert peak_stages == 2
+    assert events[-1] == "finish"
+
+
+async def test_pipeline_cancels_cleanly_and_never_finishes_on_error(test_settings, monkeypatch):
+    monkeypatch.setattr("retrieval.supabase_store._BATCH_RETRY_DELAY_SECONDS", 0)
+    from ingest.service import IngestService
+
+    store = Recorder(test_settings, failures=[ExternalServiceError("boom", status_code=502)])
+
+    class OkEmbedder:
+        async def embed_texts(self, texts):
+            return [[0.5, 0.25] for _ in texts]
+
+    service = IngestService(settings=test_settings, repository=store, embedder=OkEmbedder())
+    all_chunks = chunks(60)
+    tokenized = [service._tokenizer.tokenize(c.content) for c in all_chunks]
+    with pytest.raises(ExternalServiceError):
+        await service._pipeline_embed_and_stage(
+            doc_id="d", filename="f.pdf", title=None, tags=[], page_count=3, blank_pages=[],
+            chunks=all_chunks, tokenized_list=tokenized, chunking_version="v3",
+        )
+    assert not [name for name, _ in store.calls if name == "upsert_document_adaptive"]
