@@ -177,7 +177,7 @@ Mô hình nhận câu hỏi và lịch sử để trả lời hội thoại; kh�
 2. **Vector:** gửi các truy vấn trong một lô embedding Gemini, sau đó gọi tìm kiếm cosine qua `ns_search_vector`. Áp dụng phạm vi tài khoản, Note, model và tệp; mặc định lấy 20 kết quả mỗi truy vấn.
 3. **Từ khóa:** đọc các trang chunk và `term_freqs` qua `ns_list_chunks`, tính exact BM25 bằng Python trên tập tài liệu đã lọc; mặc định lấy 20 kết quả mỗi truy vấn. Các biến thể truy vấn dùng chung cache trang chunk trong một `AccountIndex` của lượt hỏi.
 4. Hai nhánh chạy song song. LangGraph chờ cả hai xong rồi hợp nhất bằng RRF, mặc định `k=60`, giữ tối đa 20 ứng viên. Có quy tắc bỏ ảnh hưởng truy vấn tiếng Anh khi các kết quả đầu chủ yếu là tiếng Việt.
-5. Reranker Cohere/cục bộ xếp lại ứng viên nếu được cấu hình; nếu không có, giữ thứ tự RRF.
+5. Reranker Cohere/cục bộ xếp lại ứng viên nếu được cấu hình; nếu không có, giữ thứ tự RRF. Cohere hết hạn mức, quá thời gian chờ hoặc lỗi sau các lần thử lại (`ExternalServiceError`) thì ghi log `rerank_skipped` và dùng thứ tự RRF, câu hỏi vẫn có câu trả lời.
 6. Lọc đoạn chỉ có tiêu đề và đoạn trang mục lục (`is_contents_page_chunk`), áp dụng ngưỡng điểm nếu cấu hình và lấy tối đa `RERANK_TOP_N` đoạn, mặc định 8.
 7. Chuyển sang tạo câu trả lời có nguồn.
 

@@ -43,6 +43,7 @@ from retrieval.interfaces import (
     VectorRetriever,
 )
 from retrieval.models import SMALL_MODEL_OVERVIEW, OverviewBudget, PersistedBM25Chunk, RerankedChunk, SearchFilters
+from retrieval.reranker import NoOpReranker
 
 _OVERVIEW_REDUCE_LIMIT = 16  # ideas kept per file, shared evenly by its batches
 _OVERVIEW_READ_LIMIT = 400  # chunks read per document; batches are then spread over the whole document
@@ -461,11 +462,12 @@ def build_notestudy_graph(
             log_stage_event(logger, "rerank_candidates", counts={"reranked_chunks": 0})
             return {"reranked_results": []}
 
-        reranked = await reranker.rerank(
-            query=query,
-            chunks=fused,
-            top_n=len(fused),
-        )
+        try:
+            reranked = await reranker.rerank(query=query, chunks=fused, top_n=len(fused))
+        except ExternalServiceError as error:
+            # Cohere out of quota or unreachable: the RRF order still answers, as it did before reranking.
+            logger.warning("rerank_skipped reason=%s", error.log_message)
+            reranked = await NoOpReranker().rerank(query=query, chunks=fused, top_n=len(fused))
         scores = [chunk.rerank_score for chunk in reranked]
         log_stage_event(
             logger,

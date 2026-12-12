@@ -107,6 +107,25 @@ async def test_a_failed_translation_keeps_the_grounded_answer(test_settings, rep
     assert [claim.text for claim in result["claims"]] == [original]
 
 
+async def test_a_failed_reranker_falls_back_to_the_rrf_order(test_settings):
+    class OutOfQuota:
+        async def rerank(self, **_):
+            raise ExternalServiceError("Cohere hết lượt", log_message="cohere_rerank rate limited after 4 attempts")
+
+    hits = [RetrievedChunk(chunk_id=f"k{i}", doc_id="d", filename="a.pdf", page_number=i, chunk_index=0,
+                           content=f"Nội dung trang {i} của tài liệu kiểm thử.", score=1, source="keyword")
+            for i in (1, 2)]
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language="vi")
+    chat.rag_response = GroundedAnswerPayload(claims=[ClaimItem(text="Ý từ trang 1.", chunk_ids=["C1"])])
+    service = GraphService(settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+                           vector_retriever=MockVectorRetriever(hits), keyword_retriever=MockKeywordRetriever(hits),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=OutOfQuota())
+    result = await service.run(question="Nội dung trang 1 là gì?")
+    assert [claim.text for claim in result["claims"]] == ["Ý từ trang 1."]
+    assert result["context_pages"] == [("a.pdf", 1), ("a.pdf", 2)]
+
+
 @pytest.mark.asyncio
 async def test_routing_pdf_branch_with_filters(test_settings):
     chat = MockStructuredChatProvider()

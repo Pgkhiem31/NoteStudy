@@ -36,7 +36,7 @@ flowchart LR
 | Dữ liệu | Supabase Postgres + pgvector, RLS, Storage, RPC `ns_*` ([sql/](sql/) 004–011) | Tài khoản, Note, tệp, chunk, vector, lịch sử, ôn tập, thư |
 | Embedding | Gemini `gemini-embedding-001`, 1536 chiều, `taskType` QUERY/DOCUMENT | Vector cho chunk và truy vấn |
 | Chat | Gemini (`temperature=0`) hoặc Ollama `qwen3:4b` (`num_ctx` 8192, `think=False`, JSON schema) | Định tuyến, viết lại, trả lời, tóm tắt, ôn tập, thư |
-| Rerank | Cohere `rerank-v3.5` → cross-encoder cục bộ → giữ thứ tự RRF | Xếp lại ứng viên |
+| Rerank | Cohere `rerank-v3.5` → cross-encoder cục bộ → giữ thứ tự RRF; Cohere lỗi hoặc hết hạn mức thì dùng thứ tự RRF | Xếp lại ứng viên |
 | Độ bền | `retry.with_retries` (lỗi tạm thời, `Retry-After`), `structured_json` (sửa escape LaTeX trong JSON) | Gọi dịch vụ ngoài an toàn |
 
 ---

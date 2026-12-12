@@ -4,6 +4,19 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261212-05 — Kiểm tra lại luồng hỏi đáp
+
+- **Đã đối chiếu** — Tại `74bd9f6`, nạp mới `api.main` chọn Cohere `rerank-v3.5`. Vector và BM25 lấy tối đa 20 đoạn mỗi truy vấn, RRF k=60 giữ 20, Cohere xếp lại toàn bộ ứng viên rồi lọc mục lục và chọn tối đa 8. Chưa có nhánh quay về RRF nếu Cohere lỗi sau các lần thử lại.
+- **Hoàn tất** — `pytest -q` đạt 229/229. Kiểm thử Cohere dùng phản hồi giả lập. Chưa gọi lại Cohere thật trong lượt này. Không còn bước nào trong phạm vi rà soát.
+
+### P-20261212-05 — Cohere lỗi thì dùng thứ tự RRF
+
+- **Trạng thái:** đã sửa, chưa commit · 2026-12-12.
+- **Lý do:** eval với key Cohere dùng thử: W11, W12 lỗi hẳn (`cohere_rerank rate limited after 4 attempts`) vì `rerank_candidates` không bắt lỗi.
+- **Đã làm:** `graph/builder.py` `rerank_candidates` bắt `ExternalServiceError` (429, quá thời gian chờ, 5xx sau `with_retries`), ghi log `rerank_skipped` và xếp bằng `NoOpReranker` (thứ tự RRF). Không thêm ghi chú cho người dùng: chất lượng như khi chưa có Cohere. Lỗi khác của reranker cục bộ vẫn báo lên như trước. Test `test_a_failed_reranker_falls_back_to_the_rrf_order` (hỏng khi bỏ phần bắt lỗi). `SYSTEM_FLOWS.md` 5.x bước 5, `ARCHITECTURE.md` bảng kỹ thuật.
+- **Kiểm tra:** `tests/record_run.py` 230 passed, frontend pass, lần chạy `20261212T143600Z`.
+- **Còn lại:** vẫn chờ khoảng 3–4 s cho các lần thử lại trước khi chuyển; muốn bỏ thì giảm `max_retries` riêng cho Cohere.
+
 ### P-20261212-04 — Gỡ prompt riêng theo provider
 
 - **Trạng thái:** đã gỡ, chưa commit · 2026-12-12. Người dùng xác nhận không dùng.
