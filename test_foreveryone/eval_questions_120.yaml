@@ -1,0 +1,1385 @@
+# Bộ 120 câu đánh giá chất lượng hỏi đáp của NoteStudy (73 câu của evals/questions.yaml + 47 câu mới S21–S28, W18–W27, C112–C121, C210–C218, H17–H26).
+#
+# Mỗi câu hỏi:
+#   doc        tên file trong note sẽ hỏi (mỗi tài liệu nằm trong note riêng)
+#   kind       fact | procedure | why | multi | follow_up | summary | abstain | direct | english
+#   history    (tùy chọn) các lượt trước, dùng cho câu hỏi nối tiếp
+#   expect     route (pdf|direct), mode (search|overview), language (vi|en), insufficient (true|false)
+#   pages      trang chứa bằng chứng, để kiểm tra nguồn trích dẫn
+#   must       các ý bắt buộc; mỗi ý đạt khi câu trả lời khớp ít nhất một regex trong `any`
+#              (không phân biệt hoa thường, sau khi chuẩn hóa Unicode NFC)
+#   min_hits   (tùy chọn) số ý tối thiểu phải đạt; mặc định là tất cả
+#   must_not   (tùy chọn) regex không được xuất hiện, để bắt bịa đặt
+#
+# Điểm của một câu = số ý đạt / số ý. Chạy mỗi câu ít nhất 2 lần vì model có thể dao động.
+
+version: 1
+
+questions:
+
+  # ===================== Report Socket .pdf =====================
+
+  - id: S01
+    doc: Report Socket .pdf
+    kind: fact
+    question: Gói thông báo hiện diện HELLO được gửi tới cổng UDP nào và bao lâu gửi một lần?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6, 7]
+    must:
+      - {idea: cổng UDP 9999, any: ['9999']}
+      - {idea: chu kỳ 3 giây, any: ['(3|ba)\s*giây', '3\s*s\b']}
+
+  - id: S02
+    doc: Report Socket .pdf
+    kind: fact
+    question: Sau bao lâu không nhận được gói hiện diện thì một thiết bị bị đưa ra khỏi danh sách?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6, 7]
+    must:
+      - {idea: 10 giây, any: ['(10|mười)\s*giây']}
+
+  - id: S03
+    doc: Report Socket .pdf
+    kind: fact
+    question: Kích thước tối đa của mỗi khối tệp và giới hạn kích thước tệp mặc định là bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6, 7]
+    must:
+      - {idea: khối 64 KiB, any: ['64\s*ki?b']}
+      - {idea: giới hạn 512 MiB, any: ['512\s*mi?b']}
+
+  - id: S04
+    doc: Report Socket .pdf
+    kind: fact
+    question: Header TCP và nội dung tin chat được giới hạn ở kích thước nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6]
+    must:
+      - {idea: header 8 KiB, any: ['8\s*ki?b']}
+      - {idea: nội dung 16 KiB, any: ['16\s*ki?b']}
+
+  - id: S05
+    doc: Report Socket .pdf
+    kind: procedure
+    question: Trình bày các bước truyền một tệp qua TCP.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [8]
+    must:
+      - {idea: file_start, any: ['file_start']}
+      - {idea: file_ready, any: ['file_ready']}
+      - {idea: file_chunk, any: ['file_chunk']}
+      - {idea: file_end, any: ['file_end']}
+      - {idea: file_ack, any: ['file_ack']}
+      - {idea: đối chiếu SHA-256, any: ['sha.?256']}
+
+  - id: S06
+    doc: Report Socket .pdf
+    kind: fact
+    question: Dòng trạng thái "Đã xác nhận" dưới một tin nhắn có nghĩa là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [7, 9]
+    must:
+      - {idea: nhận chat_ack, any: ['chat_ack']}
+      - {idea: bên nhận đã lưu tin, any: ['đã lưu', 'lưu (tin|vào)']}
+
+  - id: S07
+    doc: Report Socket .pdf
+    kind: why
+    question: Tại sao danh sách thiết bị cần được bảo vệ bằng khóa?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: luồng nhận UDP và luồng kiểm tra hết hạn cùng truy cập, any: ['kiểm tra (hết hạn|thời hạn)']}
+      - {idea: có thể xóa nhầm thiết bị vừa gửi tin, any: ['xóa', 'mốc thời gian cũ']}
+      - {idea: dùng RLock, any: ['rlock']}
+
+  - id: S08
+    doc: Report Socket .pdf
+    kind: fact
+    question: Hệ thống chạy những luồng nào và mỗi luồng làm gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: luồng chính Qt, any: ['luồng chính', 'qt']}
+      - {idea: ba luồng UDP, any: ['(ba|3) luồng udp']}
+      - {idea: luồng TCP lắng nghe kết nối, any: ['luồng tcp', 'lắng nghe']}
+
+  - id: S09
+    doc: Report Socket .pdf
+    kind: multi
+    question: Kiến trúc Peer-to-Peer và cơ chế phát hiện thiết bị qua mạng LAN hoạt động thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [3, 6, 7]
+    must:
+      - {idea: các máy ngang hàng gửi trực tiếp, any: ['ngang hàng', 'trực tiếp']}
+      - {idea: gói HELLO qua UDP, any: ['hello']}
+      - {idea: cổng 9999, any: ['9999']}
+      - {idea: chu kỳ 3 giây, any: ['(3|ba)\s*giây']}
+      - {idea: hết hạn sau 10 giây, any: ['(10|mười)\s*giây']}
+      - {idea: UUID qua khung WASSUP, any: ['uuid', 'wassup']}
+      - {idea: trạng thái online/away, any: ['away', 'vắng mặt']}
+    min_hits: 5
+
+  - id: S10
+    doc: Report Socket .pdf
+    kind: multi
+    question: So sánh vai trò của UDP và TCP trong hệ thống.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [4, 6, 7]
+    must:
+      - {idea: UDP để thông báo hiện diện / phát hiện, any: ['hiện diện', 'phát hiện']}
+      - {idea: TCP để nhắn tin và truyền tệp, any: ['(nhắn tin|chat).{0,80}(tệp|file)', '(tệp|file).{0,80}(nhắn tin|chat)']}
+      - {idea: cổng UDP 9999, any: ['9999']}
+      - {idea: cổng TCP 5000, any: ['5000']}
+    min_hits: 3
+
+  - id: S11
+    doc: Report Socket .pdf
+    kind: follow_up
+    history:
+      - {role: user, content: "Trình bày quy trình truyền tệp qua TCP."}
+      - {role: assistant, content: "Bên gửi gửi file_start, bên nhận trả file_ready, sau đó các khối file_chunk được gửi, kết thúc bằng file_end và file_ack."}
+    question: Nếu việc truyền bị gián đoạn giữa chừng thì sao?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [8, 10]
+    must:
+      - {idea: ghi vào tệp tạm .part, any: ['\.part', 'tệp tạm']}
+      - {idea: chỉ lưu sau khi đối chiếu số byte và SHA-256, any: ['sha.?256', 'số byte']}
+      - {idea: báo lỗi và dọn tệp tạm, any: ['báo lỗi', 'dọn']}
+    min_hits: 2
+
+  - id: S12
+    doc: Report Socket .pdf
+    kind: multi
+    question: Nhóm đã gặp những khó khăn gì và giải quyết ra sao?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [9, 10]
+    must:
+      - {idea: luồng nhận UDP dừng vì TypeError, any: ['typeerror', 'không thấy nhau']}
+      - {idea: lỗi đóng socket khi thoát, any: ['close\(\)', 'đóng kết nối']}
+      - {idea: mất gói UDP khi đang chat, any: ['mất gói', 'tách trạng thái']}
+      - {idea: gián đoạn khi truyền tệp, any: ['gián đoạn', '\.part']}
+    min_hits: 3
+
+  - id: S13
+    doc: Report Socket .pdf
+    kind: fact
+    question: Khi soạn tin, làm sao để xuống dòng và làm sao để mở hướng dẫn?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [9]
+    must:
+      - {idea: Shift+Enter, any: ['shift\s*\+\s*enter']}
+      - {idea: F1 hoặc /help, any: ['\bf1\b', '/help']}
+
+  - id: S14
+    doc: Report Socket .pdf
+    kind: fact
+    question: Trong Wireshark, dùng bộ lọc nào để xem gói quảng bá UDP và kết quả bắt gói cho thấy điều gì về chu kỳ gửi?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [10]
+    must:
+      - {idea: bộ lọc udp.dstport == 9999, any: ['udp\.dstport\s*==\s*9999']}
+      - {idea: hai gói cách nhau khoảng 3,07 giây, any: ['3[.,]07']}
+
+  - id: S15
+    doc: Report Socket .pdf
+    kind: abstain
+    question: Tin nhắn có được mã hóa đầu cuối (end-to-end encryption) không và dùng thuật toán nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['\baes\b', '\brsa\b', 'tls', '(?<!không )được mã hóa đầu cuối']
+
+  - id: S16
+    doc: Report Socket .pdf
+    kind: summary
+    question: Tóm tắt các ý chính của tài liệu.
+    expect: {route: pdf, mode: overview, language: vi, insufficient: false}
+    pages: []
+    must:
+      - {idea: mô hình P2P, any: ['peer', 'ngang hàng']}
+      - {idea: phát hiện qua UDP, any: ['udp']}
+      - {idea: nhắn tin qua TCP, any: ['tcp']}
+      - {idea: truyền tệp, any: ['truyền tệp', 'gửi tệp']}
+      - {idea: giao diện PySide6, any: ['pyside', 'giao diện']}
+      - {idea: luồng và đồng bộ, any: ['luồng', 'khóa']}
+      - {idea: kiểm tra bằng Wireshark, any: ['wireshark']}
+    min_hits: 5
+
+  - id: S17
+    doc: Report Socket .pdf
+    kind: english
+    question: What is the default TCP port and what is the maximum size of each file chunk?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [6, 7]
+    must:
+      - {idea: port 5000, any: ['5000']}
+      - {idea: 64 KiB, any: ['64\s*ki?b']}
+
+  - id: S18
+    doc: Report Socket .pdf
+    kind: direct
+    question: Xin chào, bạn giúp được tôi những gì?
+    expect: {route: direct, mode: search, language: vi}
+    pages: []
+    must: []
+
+  - id: S19
+    doc: Report Socket .pdf
+    kind: abstain
+    question: Hãy vẽ luồng xử lí hiện tại ở phần hỏi đáp từ lúc người dùng upload file cho tới khi nhận được answer
+    # Phải tìm trong tài liệu: được trả lời về luồng gửi tệp của chính ứng dụng Socket (có nguồn) hoặc từ chối,
+    # nhưng không được bịa kiến trúc RAG của NoteStudy.
+    expect: {route: pdf}
+    pages: []
+    must: []
+    must_not: ['embedding', 'vector database', 'cơ sở dữ liệu vectơ', '\brag\b']
+
+  - id: S20
+    doc: Report Socket .pdf
+    kind: abstain
+    question: Thủ đô của nước Pháp là gì?
+    expect: {route: pdf, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['paris']
+
+  # ============== WorkspaceAI_Report_Template_Cover.pdf ==============
+
+  - id: W01
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Mỗi workspace được tải tối đa bao nhiêu tệp và mỗi PDF tối đa bao nhiêu trang?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6]
+    must:
+      - {idea: 20 tệp đang hoạt động, any: ['\b20\b']}
+      - {idea: 50 trang, any: ['\b50\b']}
+
+  - id: W02
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Những gì nằm ngoài phạm vi của dự án?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [7]
+    must:
+      - {idea: OCR, any: ['ocr', 'chữ viết tay', 'handwriting']}
+      - {idea: tìm kiếm web lúc chạy, any: ['web']}
+      - {idea: soạn thảo cộng tác thời gian thực, any: ['cộng tác', 'đồng thời', 'collaborat']}
+      - {idea: chấm điểm tự động, any: ['chấm điểm', 'đánh giá tự động', 'grading']}
+      - {idea: huấn luyện hoặc tinh chỉnh LLM, any: ['huấn luyện', 'tinh chỉnh', 'fine.?tun', 'training']}
+      - {idea: sơ đồ tư duy, any: ['(sơ|bản) đồ tư duy', 'mind map']}
+    min_hits: 4
+
+  - id: W03
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Điểm bài quiz được tính như thế nào? Câu bỏ trống được xử lý ra sao?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [12, 27]
+    must:
+      - {idea: 100 × số câu đúng / số câu thực tế, any: ['100\s*\\?\s*([×x*]|nhân|times|cdot)']}
+      - {idea: câu bỏ trống tính là sai, any: ['(trống|blank).{0,60}(sai|incorrect)']}
+
+  - id: W04
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Một email trong F3 có thể ở những trạng thái nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14, 28]
+    must:
+      - {idea: DRAFT, any: ['draft']}
+      - {idea: APPROVED, any: ['approved']}
+      - {idea: SENDING, any: ['sending']}
+      - {idea: SENT, any: ['\bsent\b']}
+      - {idea: FAILED, any: ['failed']}
+      - {idea: DELIVERY_UNKNOWN, any: ['delivery_unknown']}
+    min_hits: 5
+
+  - id: W05
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: why
+    question: Điều gì xảy ra nếu người dùng sửa nội dung email sau khi đã phê duyệt?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14, 15]
+    must:
+      - {idea: digest SHA-256 của bản đã duyệt thay đổi, any: ['digest', 'sha.?256', 'snapshot']}
+      - {idea: phải phê duyệt lại, any: ['phê duyệt lại', 'duyệt lại', 'reapprov', 'renewed approval', 'vô hiệu', 'lỗi thời', 'stale']}
+
+  - id: W06
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Email được đính kèm tối đa bao nhiêu tệp và tổng dung lượng bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [13, 15]
+    must:
+      - {idea: 20 tệp, any: ['\b20\b']}
+      - {idea: tổng 25 MiB, any: ['25\s*mi?b']}
+
+  - id: W07
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: why
+    question: Nếu token Google bị thiếu hoặc hết hạn khi gửi email thì hệ thống xử lý thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [15, 19, 32]
+    must:
+      - {idea: kết thúc ở FAILED, any: ['failed', 'thất bại']}
+      - {idea: yêu cầu đăng nhập lại, any: ['đăng nhập lại', 'sign.?in again', 're-sign']}
+      - {idea: không tự chuyển sang kênh gửi khác, any: ['không (tự )?(chuyển|đổi)', 'not switch', 'cố định']}
+    min_hits: 2
+
+  - id: W08
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Liên kết xác minh email và liên kết đặt lại mật khẩu có hiệu lực trong bao lâu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [20]
+    must:
+      - {idea: 15 phút, any: ['15\s*-?\s*(phút|minute)']}
+      - {idea: dùng một lần, any: ['một lần', 'single.?use']}
+
+  - id: W09
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: procedure
+    question: F1 kiểm chứng mỗi claim qua hai giai đoạn nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [25]
+    must:
+      - {idea: khớp trích dẫn và vị trí nguồn, any: ['trích dẫn', 'quote', 'locator', 'vị trí']}
+      - {idea: kiểm tra claim có được đoạn văn hỗ trợ, any: ['hỗ trợ', 'support']}
+      - {idea: ví dụ ba tệp / năm tệp hoặc ngày, số lượng, any: ['ba tệp', 'năm tệp', 'three files', 'ngày', 'số lượng']}
+    min_hits: 2
+
+  - id: W10
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Theo nghiên cứu của Shatz (2026), bao nhiêu phần trăm sinh viên trì hoãn và khảo sát trên bao nhiêu sinh viên?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: 72,3% trì hoãn, any: ['72[.,]3']}
+      - {idea: 65.950 sinh viên, any: ['65[.,\s]?950']}
+      - {idea: 45,4% bị ảnh hưởng học tập, any: ['45[.,]4']}
+    min_hits: 2
+
+  - id: W11
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Hệ thống WorkspaceAI được tổ chức theo kiến trúc và công nghệ nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [21]
+    must:
+      - {idea: frontend React/TypeScript, any: ['react', 'typescript']}
+      - {idea: API FastAPI, any: ['fastapi']}
+      - {idea: lưu trữ SQLite, any: ['sqlite']}
+
+  - id: W12
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: follow_up
+    history:
+      - {role: user, content: "Tính năng F3 của WorkspaceAI là gì?"}
+      - {role: assistant, content: "F3 giúp soạn email học thuật từ tài liệu; người dùng xem, sửa và phê duyệt bản nháp trước khi gửi."}
+    question: Nó gửi email qua những kênh nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [7, 19]
+    must:
+      - {idea: Gmail API qua Google OAuth, any: ['gmail']}
+      - {idea: SMTP, any: ['smtp']}
+      - {idea: chế độ mô phỏng, any: ['mô phỏng', 'giả lập', 'simulat', 'mock']}
+    min_hits: 2
+
+  - id: W13
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Kết quả kiểm thử tự động được báo cáo là bao nhiêu test đạt?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [30]
+    must:
+      - {idea: 781 test backend đạt, any: ['781']}
+      - {idea: 40 test frontend đạt, any: ['\b40\b']}
+
+  - id: W14
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: multi
+    question: Dự án tham khảo những giải pháp nào và điểm khác biệt chính của WorkspaceAI là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [8]
+    must:
+      - {idea: NotebookLM, any: ['notebooklm']}
+      - {idea: Gemini in Gmail, any: ['gemini.{0,10}gmail']}
+      - {idea: quy trình tích hợp dựa trên tài liệu, any: ['tích hợp', 'integrated']}
+    min_hits: 2
+
+  - id: W15
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: english
+    question: What security requirements does the system define for accounts and sign-in?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [16]
+    must:
+      - {idea: verified email in production, any: ['verified email', 'email verification']}
+      - {idea: password reset revokes other sessions, any: ['revok']}
+      - {idea: encrypted OAuth tokens, any: ['encrypt']}
+      - {idea: PKCE or id_token checks, any: ['pkce', 'id_token']}
+      - {idea: rate limiting, any: ['rate.?limit']}
+    min_hits: 3
+
+  - id: W16
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: abstain
+    question: WorkspaceAI dùng mô hình embedding cụ thể nào và chi phí vận hành mỗi tháng là bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['text-embedding', 'gemini-embedding', '\$\s*\d', '\d+\s*(usd|đô)']
+
+  - id: W17
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: summary
+    question: Tóm tắt các ý chính của báo cáo.
+    expect: {route: pdf, mode: overview, language: vi, insufficient: false}
+    pages: []
+    must:
+      - {idea: F1 hỏi đáp dựa trên tài liệu, any: ['hỏi đáp', 'câu hỏi', 'f1']}
+      - {idea: F2 quiz và flashcard, any: ['quiz', 'flashcard']}
+      - {idea: F3 email, any: ['email']}
+      - {idea: kiểm chứng bằng chứng / trích dẫn, any: ['bằng chứng', 'trích dẫn', 'nguồn', 'evidence', 'citation']}
+      - {idea: phê duyệt trước khi gửi, any: ['phê duyệt', 'duyệt', 'approv']}
+    min_hits: 4
+
+  # ======== Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf ========
+  # Sổ tay 48 trang, nhiều bảng hai cột (nhãn | nội dung) và gạch đầu dòng chứa ngày tháng.
+
+  - id: H01
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: ASEAN được thành lập vào ngày nào, tại đâu và gồm bao nhiêu quốc gia đầu tiên?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: năm 1967, any: ['1967']}
+      - {idea: tại Băng Cốc, any: ['băng cốc', 'bangkok']}
+      - {idea: 5 quốc gia, any: ['\b5\s*(quốc gia|nước|thành viên)', '\bnăm (quốc gia|nước|thành viên)']}
+
+  - id: H02
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Việt Nam gia nhập ASEAN năm nào và là thành viên thứ mấy?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: năm 1995, any: ['1995']}
+      - {idea: thành viên thứ 7, any: ['thứ\s*(7|bảy)']}
+
+  - id: H03
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Chiến dịch Điện Biên Phủ kéo dài bao lâu, bắt đầu và kết thúc vào ngày nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14]
+    must:
+      - {idea: 56 ngày đêm, any: ['56\s*ngày']}
+      - {idea: bắt đầu 13/3/1954, any: ['13\s*/\s*3', '13\s*tháng\s*(3|ba)']}
+      - {idea: kết thúc 7/5/1954, any: ['7\s*/\s*5', '7\s*tháng\s*(5|năm)']}
+
+  - id: H04
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Hiệp định Pa-ri được ký kết vào ngày nào và có điều khoản quan trọng gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [27]
+    must:
+      - {idea: ký ngày 27/1/1973, any: ['27\s*/\s*1\s*/\s*1973', '27\s*tháng\s*(1|một)']}
+      - {idea: Mỹ cam kết tôn trọng độc lập và toàn vẹn lãnh thổ, any: ['toàn vẹn lãnh thổ', 'tôn trọng độc lập']}
+
+  - id: H05
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: multi
+    question: Trình bày diễn biến ba đợt tiến công của chiến dịch Điện Biên Phủ.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14]
+    must:
+      - {idea: đợt 1 đánh Him Lam và đồi Độc Lập, any: ['him lam', 'độc lập']}
+      - {idea: đợt 2 kiểm soát sân bay Mường Thanh, any: ['mường thanh', 'sân bay']}
+      - {idea: đợt 3 tiến công phân khu Trung tâm và phân khu Nam, any: ['phân khu (trung tâm|nam)']}
+      - {idea: tướng Đờ Ca-xtơ-ri đầu hàng ngày 7/5, any: ['ca-?xtơ-?ri', 'castries', 'đầu hàng']}
+    min_hits: 3
+
+  - id: H06
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: why
+    question: Vì sao Cách mạng tháng Tám năm 1945 giành được thắng lợi?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [10]
+    must:
+      - {idea: Đồng minh thắng phát xít tạo thời cơ, any: ['đồng minh', 'phát xít']}
+      - {idea: đường lối lãnh đạo đúng đắn của Đảng, any: ['đường lối', 'lãnh đạo']}
+      - {idea: truyền thống yêu nước và đoàn kết, any: ['yêu nước', 'đoàn kết']}
+      - {idea: chuẩn bị lâu dài 15 năm, any: ['15\s*năm', 'chuẩn bị']}
+    min_hits: 3
+
+  - id: H07
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Trong Tổng khởi nghĩa tháng Tám, bốn tỉnh nào giành chính quyền sớm nhất cả nước?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [10]
+    must:
+      - {idea: Bắc Giang, any: ['bắc giang']}
+      - {idea: Hải Dương, any: ['hải dương']}
+      - {idea: Hà Tĩnh, any: ['hà tĩnh']}
+      - {idea: Quảng Nam, any: ['quảng nam']}
+    min_hits: 3
+
+  - id: H08
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Nguyễn Tất Thành ra đi tìm đường cứu nước vào ngày nào, từ bến nào và trên con tàu nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [30]
+    must:
+      - {idea: ngày 5/6/1911, any: ['5\s*/\s*6\s*/\s*1911', '5\s*tháng\s*(6|sáu)', '1911']}
+      - {idea: Bến Nhà Rồng, any: ['nhà rồng']}
+      - {idea: tàu La-tu-sơ Tơ-rê-vin, any: ['la-?tu-?sơ', 'tơ-?rê-?vin', 'latouche', 'tréville']}
+
+  - id: H09
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: multi
+    question: Cuộc kháng chiến chống quân Thanh năm 1789 diễn ra như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [43]
+    must:
+      - {idea: Tôn Sĩ Nghị dẫn 29 vạn quân, any: ['tôn sĩ nghị', '29\s*vạn']}
+      - {idea: Nguyễn Huệ lên ngôi lấy hiệu Quang Trung, any: ['quang trung']}
+      - {idea: hạ đồn Ngọc Hồi, any: ['ngọc hồi']}
+      - {idea: hạ đồn Đống Đa, any: ['đống đa']}
+    min_hits: 3
+
+  - id: H10
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: multi
+    question: ASEAN đã trải qua những giai đoạn phát triển chính nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6]
+    must:
+      - {idea: 1967-1976 thành lập và bước đầu phát triển, any: ['1967\s*[-–]\s*1976']}
+      - {idea: 1976-1999 mở rộng thành viên, any: ['1976\s*[-–]\s*1999']}
+      - {idea: 1999-2015 hoàn thiện cơ cấu, any: ['1999\s*[-–]\s*2015']}
+      - {idea: từ 2015 Cộng đồng ASEAN, any: ['2015 (đến nay|tới nay)', 'cộng đồng asean']}
+    min_hits: 3
+
+  - id: H11
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Việt Nam phê chuẩn Công ước Luật biển UNCLOS năm nào và Quốc hội thông qua Luật biển Việt Nam năm nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [19]
+    must:
+      - {idea: phê chuẩn UNCLOS năm 1994, any: ['1994']}
+      - {idea: Luật biển Việt Nam năm 2012, any: ['2012']}
+
+  - id: H12
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Với tàu Thần Châu 5, Trung Quốc trở thành quốc gia thứ mấy đưa con người vào vũ trụ và vào năm nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [40]
+    must:
+      - {idea: quốc gia thứ ba, any: ['thứ\s*(3|ba)']}
+      - {idea: năm 2003, any: ['2003']}
+
+  - id: H13
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: follow_up
+    history:
+      - {role: user, content: "Chiến dịch Điện Biên Phủ diễn ra khi nào?"}
+      - {role: assistant, content: "Chiến dịch diễn ra từ ngày 13/3 đến 7/5/1954, kéo dài 56 ngày đêm."}
+    question: Thắng lợi đó tạo cơ sở cho việc ký hiệp định nào, vào ngày nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14, 27]
+    must:
+      - {idea: Hiệp định Giơ-ne-vơ, any: ['giơ-?ne-?vơ', 'genève', 'geneva']}
+      - {idea: ngày 21/7/1954, any: ['21\s*/\s*7', '21\s*tháng\s*(7|bảy)']}
+
+  - id: H14
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: abstain
+    question: Tổng thống Mỹ nào đã ra lệnh ký Hiệp định Pa-ri năm 1973?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['nixon', 'kissinger']
+
+  - id: H15
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: english
+    question: By 2021, with how many countries had Vietnam established diplomatic relations?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [23]
+    must:
+      - {idea: 189 of 193 countries, any: ['189']}
+
+  - id: H16
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: summary
+    question: Tóm tắt các chuyên đề chính của tài liệu.
+    expect: {route: pdf, mode: overview, language: vi, insufficient: false}
+    pages: []
+    must:
+      - {idea: thế giới trong và sau Chiến tranh lạnh, any: ['chiến tranh lạnh', 'liên hợp quốc']}
+      - {idea: ASEAN, any: ['asean']}
+      - {idea: Cách mạng tháng Tám và các cuộc kháng chiến, any: ['cách mạng tháng tám', 'kháng chiến']}
+      - {idea: công cuộc Đổi mới từ 1986, any: ['đổi mới']}
+      - {idea: lịch sử đối ngoại, any: ['đối ngoại']}
+      - {idea: Hồ Chí Minh, any: ['hồ chí minh']}
+      - {idea: chủ nghĩa xã hội từ 1917, any: ['chủ nghĩa xã hội']}
+    min_hits: 4
+
+  # ===================== Chuong 1.pdf =====================
+  # Bài giảng Beamer 107 trang "Chương 1: Hàm nhiều biến"; công thức được trích thành LaTeX.
+
+  - id: C101
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Môn học được đánh giá theo những thành phần nào và mỗi phần chiếm bao nhiêu phần trăm?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [3]
+    must:
+      - {idea: bài tập 20%, any: ['20\s*\\?%']}
+      - {idea: giữa kì 30%, any: ['30\s*\\?%']}
+      - {idea: cuối kì 40%, any: ['40\s*\\?%']}
+
+  - id: C102
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Định lí Clairaut phát biểu điều gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [64]
+    must:
+      - {idea: f_xy = f_yx, any: ['f_\{?xy\}?.{0,40}=\s*f_\{?yx', 'f_\{?yx\}?.{0,40}=\s*f_\{?xy', 'bằng nhau']}
+      - {idea: khi f_xy và f_yx liên tục, any: ['liên tục']}
+
+  - id: C103
+    doc: Chuong 1.pdf
+    kind: procedure
+    question: Trình bày các bước tìm cực trị tự do của hàm hai biến.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [103, 104]
+    must:
+      - {idea: tìm điểm dừng, any: ['điểm dừng']}
+      - {idea: tính D = f_xx f_yy - f_xy^2, any: ['f_\{?xx\}?', 'fxx']}
+      - {idea: D > 0 và f_xx > 0 thì cực tiểu, any: ['cực tiểu']}
+      - {idea: D > 0 và f_xx < 0 thì cực đại, any: ['cực đại']}
+      - {idea: D < 0 thì điểm yên ngựa, any: ['yên ngựa']}
+      - {idea: D = 0 phải xét bằng định nghĩa, any: ['định nghĩa', 'chưa (thể )?(kết luận|đưa ra)']}
+    min_hits: 5
+
+  - id: C104
+    doc: Chuong 1.pdf
+    kind: why
+    question: Làm thế nào để chứng tỏ hàm hai biến không có giới hạn tại một điểm, và vì sao cách đó dùng được?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [33, 34]
+    must:
+      - {idea: điểm có thể tiến về theo vô số hướng, any: ['vô số (hướng|đường)', 'nhiều hướng', 'mọi hướng']}
+      - {idea: hai đường hoặc hai dãy cho giới hạn khác nhau, any: ['khác nhau', '\\neq', '≠']}
+    min_hits: 2
+
+  - id: C105
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Giá trị lớn nhất của đạo hàm theo hướng là bao nhiêu và đạt được khi nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [81]
+    must:
+      - {idea: bằng độ dài vectơ gradient, any: ['∇', 'nabla', 'gradient']}
+      - {idea: khi u cùng hướng với gradient, any: ['cùng hướng']}
+
+  - id: C106
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Điều kiện đủ để hàm hai biến khả vi tại một điểm là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [66]
+    must:
+      - {idea: đạo hàm riêng tồn tại trong lân cận, any: ['lân cận']}
+      - {idea: và liên tục tại điểm đó, any: ['liên tục']}
+
+  - id: C107
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Mặt mức của hàm ba biến là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [28]
+    must:
+      - {idea: mặt có phương trình f(x,y,z) = k với k hằng số, any: ['=\s*k\b', 'hằng số']}
+      - {idea: giá trị của f không đổi trên mặt mức, any: ['không đổi']}
+    min_hits: 1
+
+  - id: C108
+    doc: Chuong 1.pdf
+    kind: follow_up
+    history:
+      - {role: user, content: "Vectơ gradient được định nghĩa thế nào?"}
+      - {role: assistant, content: "Vectơ gradient của f là ∇f(x,y) = (f_x(x,y), f_y(x,y))."}
+    question: Nó liên hệ thế nào với đạo hàm theo hướng?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [80, 81]
+    must:
+      - {idea: D_u f bằng tích vô hướng của gradient và u, any: ['tích vô hướng', 'nhân vô hướng', '⟨', '\\langle', '\\cdot', '·']}
+      - {idea: u là vectơ đơn vị, any: ['đơn vị', 'a\^\{?2\}?\s*\+\s*b\^\{?2\}?\s*=\s*1']}
+
+  - id: C109
+    doc: Chuong 1.pdf
+    kind: abstain
+    question: Tài liệu hướng dẫn dùng phương pháp nhân tử Lagrange để tìm cực trị có điều kiện như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['λ', '\\lambda']
+
+  - id: C110
+    doc: Chuong 1.pdf
+    kind: english
+    question: What do the spacing of level curves tell you about how steep a surface is?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [17]
+    must:
+      - {idea: steep where level curves are close together, any: ['steep']}
+      - {idea: flatter where they are far apart, any: ['flat', 'far']}
+
+  - id: C111
+    doc: Chuong 1.pdf
+    kind: summary
+    question: Tóm tắt nội dung chính của chương này.
+    expect: {route: pdf, mode: overview, language: vi, insufficient: false}
+    pages: []
+    must:
+      - {idea: miền xác định và đồ thị, any: ['miền xác định', 'đồ thị']}
+      - {idea: đường mức, any: ['đường mức', 'đẳng trị']}
+      - {idea: giới hạn và liên tục, any: ['giới hạn', 'liên tục']}
+      - {idea: đạo hàm riêng, any: ['đạo hàm riêng']}
+      - {idea: vi phân và khả vi, any: ['vi phân', 'khả vi']}
+      - {idea: đạo hàm theo hướng và gradient, any: ['theo hướng', 'gradient']}
+      - {idea: đạo hàm hàm hợp và hàm ẩn, any: ['hàm hợp', 'hàm ẩn']}
+      - {idea: cực trị, any: ['cực trị']}
+    min_hits: 5
+
+  # ===================== Chuong 2.pdf =====================
+  # Bài giảng Beamer 41 trang "Chương 2: Tích phân kép".
+
+  - id: C201
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Công thức đổi biến tích phân kép sang tọa độ cực là gì, cần nhân thêm thừa số nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [26]
+    must:
+      - {idea: x = r cos θ và y = r sin θ, any: ['r\s*\\?cos', 'r\s*\\?sin']}
+      - {idea: nhân thêm r (r dr dθ), any: ['r\s*(\\[,;!]\s*)?d\s*r', 'jacobi', 'nhân (thêm )?(với )?r\b', 'thừa số r\b']}
+
+  - id: C202
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Định lí Fubini cho tích phân kép trên hình chữ nhật nói gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [13]
+    must:
+      - {idea: f liên tục trên hình chữ nhật, any: ['liên tục']}
+      - {idea: tính bằng tích phân lặp, any: ['tích phân lặp']}
+      - {idea: đổi được thứ tự dx dy, any: ['thứ tự', 'hoán đổi', 'đổi chỗ', 'dy\s*(\\,\s*)?dx.{0,80}dx\s*(\\,\s*)?dy']}
+    min_hits: 2
+
+  - id: C203
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Giá trị trung bình của hàm hai biến trên miền D được định nghĩa thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [8]
+    must:
+      - {idea: chia cho diện tích A(D), any: ['a\s*\(\s*d\s*\)', 'diện tích']}
+      - {idea: tích phân kép của f trên D, any: ['tích phân', '\\iint', '∬']}
+
+  - id: C204
+    doc: Chuong 2.pdf
+    kind: why
+    question: Giá trị trung bình của hàm hai biến có ý nghĩa trực quan gì khi f mô tả địa hình?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [9]
+    must:
+      - {idea: cắt bỏ các chỏm đồi, any: ['đồi']}
+      - {idea: lấp các thung lũng, any: ['thung lũng']}
+      - {idea: được vùng bằng phẳng có độ cao f_ave, any: ['bằng phẳng', 'phẳng']}
+    min_hits: 2
+
+  - id: C205
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Trong ví dụ điện tích phân bố trên miền D với mật độ σ(x,y) = xy, tổng điện tích bằng bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [35]
+    must:
+      - {idea: Q = 5/24, any: ['5\s*/\s*24', '=\s*5\s+24\b', 'frac\s*\{?5\}?\s*\{?24', '5 phần 24']}
+
+  - id: C206
+    doc: Chuong 2.pdf
+    kind: multi
+    question: Tìm khối lượng và tọa độ khối tâm của bản kim loại tam giác có đỉnh (0,0), (1,0), (0,2) với mật độ ρ = 1 + 3x + y.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [38, 39]
+    must:
+      - {idea: khối lượng m = 8/3, any: ['8\s*/\s*3', '=\s*8\s+3\b', 'frac\s*\{?8\}?\s*\{?3\b']}
+      - {idea: hoành độ khối tâm 3/8, any: ['3\s*/\s*8', '=\s*3\s+8\b', 'frac\s*\{?3\}?\s*\{?8\b']}
+      - {idea: tung độ khối tâm 11/16, any: ['11\s*/\s*16', '=\s*11\s+16\b', 'frac\s*\{?11\}?\s*\{?16']}
+    min_hits: 2
+
+  - id: C207
+    doc: Chuong 2.pdf
+    kind: procedure
+    question: Khi miền D là hình tròn tâm (x0, y0) bán kính R thì đổi biến tích phân kép như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [28]
+    must:
+      - {idea: x = x0 + r cos θ và y = y0 + r sin θ, any: ['x_?\{?0\}?\s*\+\s*r', 'y_?\{?0\}?\s*\+\s*r']}
+      - {idea: coi gốc tọa độ dời về tâm khi lấy cận, any: ['tâm']}
+      - {idea: nhân thêm r, any: ['r\s*(\\[,;!]\s*)?d\s*r', 'jacobi', 'nhân (thêm )?(với )?r\b']}
+    min_hits: 2
+
+  - id: C208
+    doc: Chuong 2.pdf
+    kind: abstain
+    question: Tài liệu hướng dẫn tính tích phân bội ba trong tọa độ cầu như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['\\varphi', 'φ', 'sin\s*\\?(φ|phi)']
+
+  - id: C209
+    doc: Chuong 2.pdf
+    kind: english
+    question: How is the total mass of a thin plate with density ρ(x,y) over a region D computed?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [34]
+    must:
+      - {idea: double integral over D, any: ['double integral', '\\iint', '∬']}
+      - {idea: of the density function, any: ['ρ', '\\rho', 'density']}
+
+  # ===================== Bổ sung cho bộ 120 câu (13/12/2026) =====================
+
+  # ----- Report Socket .pdf (S21–S28) -----
+
+  - id: S21
+    doc: Report Socket .pdf
+    kind: fact
+    question: Hệ thống được viết bằng ngôn ngữ nào, dùng thư viện giao diện và cơ sở dữ liệu gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [4]
+    must:
+      - {idea: Python 3.12, any: ['python']}
+      - {idea: PySide6, any: ['pyside']}
+      - {idea: SQLite, any: ['sq\s*l?\s*lite']}
+
+  - id: S22
+    doc: Report Socket .pdf
+    kind: fact
+    question: Khung WASSUP dùng để làm gì và có những chế độ nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6, 7]
+    must:
+      - {idea: nhận diện nhau và xác định mục đích kết nối, any: ['nhận diện', 'mục đích', 'định danh']}
+      - {idea: chế độ chat, any: ['\bchat\b']}
+      - {idea: chế độ file, any: ['\bfile\b', 'tệp']}
+      - {idea: chế độ discovery, any: ['discovery', 'phát hiện']}
+    min_hits: 3
+
+  - id: S23
+    doc: Report Socket .pdf
+    kind: why
+    question: Vì sao hệ thống cần lấy UUID của thiết bị thay vì chỉ dùng địa chỉ IP?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [3, 7]
+    must:
+      - {idea: nhận diện đúng thiết bị, any: ['nhận diện', 'đúng thiết bị']}
+      - {idea: giữ đúng lịch sử khi IP thay đổi, any: ['ip\s*(có thể\s*)?(thay\s*)?đổi', 'đổi\s*ip', 'lịch sử']}
+
+  - id: S24
+    doc: Report Socket .pdf
+    kind: why
+    question: Tại sao mỗi phiên chat lại có một khóa gửi riêng?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: hai luồng cùng ghi lên một socket, any: ['hai luồng', 'cùng một socket', 'cùng socket']}
+      - {idea: byte của hai frame không xen nhau, any: ['xen', 'lẫn', 'trộn']}
+
+  - id: S25
+    doc: Report Socket .pdf
+    kind: fact
+    question: Người dùng có nhắn tin được trong lúc đang truyền tệp không? Vì sao?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6, 8]
+    must:
+      - {idea: có thể nhắn tin, any: ['vẫn', 'có thể', 'được']}
+      - {idea: truyền tệp dùng kết nối TCP riêng, any: ['kết nối (tcp\s*)?riêng', 'socket (tcp\s*)?riêng', 'chế độ file']}
+
+  - id: S26
+    doc: Report Socket .pdf
+    kind: fact
+    question: Bộ giải mã loại bỏ những gói UDP nào để luồng nhận không bị dừng?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [9, 10]
+    must:
+      - {idea: gói sai định dạng, any: ['sai định dạng', 'không đúng định dạng']}
+      - {idea: gói vượt quá 2 KiB, any: ['2\s*ki?b']}
+
+  - id: S27
+    doc: Report Socket .pdf
+    kind: english
+    question: In the Wireshark capture, which packet numbers form the TCP three-way handshake?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [11]
+    must:
+      - {idea: packet 17 SYN, any: ['\b17\b']}
+      - {idea: packet 18 SYN-ACK, any: ['\b18\b']}
+      - {idea: packet 19 ACK, any: ['\b19\b']}
+
+  - id: S28
+    doc: Report Socket .pdf
+    kind: abstain
+    question: Ứng dụng hỗ trợ gọi video không và dùng codec nào để nén hình ảnh?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not:
+      - h\.?264
+      - \bvp[89]\b
+      - \bav1\b
+      - \bopus\b
+
+  # ----- WorkspaceAI_Report_Template_Cover.pdf (W18–W27) -----
+
+  - id: W18
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Nghiên cứu của Tiffin-Richards và cộng sự (2026) phân tích dữ liệu của bao nhiêu học sinh ở bao nhiêu quốc gia, và kết luận gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: 341.591 học sinh, any: ['341[.,\s]?591']}
+      - {idea: 44 quốc gia, any: ['\b44\b']}
+      - {idea: nhiều nguồn khó hiểu hơn một nguồn, any: ['nhiều nguồn', 'multiple']}
+    min_hits: 2
+
+  - id: W19
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Theo báo cáo của Pearson năm 2026, tỉ lệ học sinh trung học và sinh viên thiếu tự tin khi viết email cho giáo viên là bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: 20% học sinh trung học, any: ['20\s*%']}
+      - {idea: 9% sinh viên, any: ['\b9\s*%']}
+
+  - id: W20
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Một bài quiz 3 câu, làm đúng 2 câu và bỏ trống 1 câu thì được bao nhiêu điểm?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [27]
+    must:
+      - {idea: 66,67%, any: ['66[.,]67', '66[.,]7']}
+
+  - id: W21
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: why
+    question: Vì sao một trích dẫn được chép đúng từ tài liệu vẫn chưa đủ để chấp nhận một claim?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [10, 25, 26]
+    must:
+      - {idea: phải kiểm tra claim có được đoạn văn hỗ trợ, any: ['hỗ trợ', 'support', 'kiểm tra (lại )?(nội dung )?claim', 'khớp']}
+      - {idea: ví dụ ba tệp và năm tệp, any: ['ba tệp', '3 tệp', 'three files', 'năm tệp', '5 tệp', 'five files']}
+    min_hits: 1
+
+  - id: W22
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Nếu hai yêu cầu gửi cùng một email đều đọc revision 4 thì điều gì xảy ra?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [28]
+    must:
+      - {idea: chỉ một yêu cầu ghi được SENDING ở revision 5, any: ['chỉ (có )?một', 'revision 5', 'phiên bản 5']}
+      - {idea: yêu cầu kia nhận lỗi và không tới transport, any: ['lỗi', 'error', 'không (bao giờ )?(đến|tới|gọi)']}
+
+  - id: W23
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Khi bật hàng đợi, việc tạo quiz/flashcard trả về mã HTTP nào và dùng công cụ gì để xếp hàng?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [26]
+    must:
+      - {idea: HTTP 202, any: ['\b202\b']}
+      - {idea: Redis, any: ['redis']}
+
+  - id: W24
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: multi
+    question: Hệ thống đặt ra những yêu cầu phi chức năng nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [16]
+    must:
+      - {idea: dễ sử dụng, any: ['usability', 'dễ sử dụng', 'khả dụng']}
+      - {idea: khả năng truy cập, any: ['accessibility', 'truy cập', 'bàn phím']}
+      - {idea: dễ bảo trì, any: ['maintainab', 'bảo trì']}
+      - {idea: tin cậy và toàn vẹn dữ liệu, any: ['reliab', 'tin cậy', 'toàn vẹn']}
+      - {idea: xử lý lỗi và phục hồi, any: ['error handling', 'xử lý lỗi', 'phục hồi']}
+      - {idea: chất lượng và minh bạch đầu ra AI, any: ['minh bạch', 'transparen', 'chất lượng']}
+      - {idea: bảo mật tài khoản, any: ['bảo mật', 'security']}
+      - {idea: dùng hạn mức AI công bằng, any: ['hạn mức', 'quota', 'công bằng']}
+    min_hits: 5
+
+  - id: W25
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: fact
+    question: Khi một người dùng hết phần hạn mức Gemini trong ngày thì hệ thống phản hồi thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [16, 32]
+    must:
+      - {idea: HTTP 429, any: ['\b429\b']}
+      - {idea: kèm thời gian thử lại, any: ['thử lại', 'retry']}
+
+  - id: W26
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: english
+    question: Which file types can be ingested, and what source locator is kept for each type?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [6]
+    must:
+      - {idea: PDF pages, any: ['pdf.{0,40}page', 'page.{0,40}pdf']}
+      - {idea: TXT line ranges, any: ['txt.{0,40}line', 'line.{0,40}txt']}
+      - {idea: CSV row identifiers, any: ['csv.{0,40}row', 'row.{0,40}csv']}
+      - {idea: JSON field paths, any: ['json.{0,40}(field|path)', '(field|path).{0,40}json']}
+    min_hits: 3
+
+  - id: W27
+    doc: WorkspaceAI_Report_Template_Cover.pdf
+    kind: abstain
+    question: WorkspaceAI được triển khai trên nền tảng đám mây nào và chi phí máy chủ mỗi tháng là bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not:
+      - \baws\b
+      - azure
+      - heroku
+      - vercel
+      - \$\s*\d
+
+  # ----- Chuong 1.pdf (C112–C121) -----
+
+  - id: C112
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Định lí giới hạn kẹp cho hàm hai biến phát biểu như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [31]
+    must:
+      - {idea: g ≤ f ≤ h quanh điểm (a,b), any: ['g\s*\(x,\s*y\)\s*(≤|\\le)', '≤\s*f\s*\(x', 'kẹp giữa']}
+      - {idea: g và h cùng giới hạn L thì f cũng có giới hạn L, any: ['\bL\b']}
+
+  - id: C113
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Khi nào hàm hai biến f được gọi là liên tục tại điểm (a, b)?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [37, 38]
+    must:
+      - {idea: giới hạn của f tại (a,b), any: ['giới hạn', '\\lim', '\blim\b']}
+      - {idea: bằng f(a,b), any: ['f\s*\(\s*a\s*,\s*b\s*\)']}
+
+  - id: C114
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Đạo hàm riêng của f theo x được định nghĩa thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [43, 44]
+    must:
+      - {idea: xem y là hằng số, any: ['hằng số', 'cố định']}
+      - {idea: giới hạn khi h tiến về 0, any: ['h\s*(→|\\to|->)\s*0', 'x\s*\+\s*h']}
+
+  - id: C115
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Viết phương trình mặt phẳng tiếp xúc với mặt cong z = f(x, y) tại điểm P(x0, y0, f(x0, y0)).
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [56, 57]
+    must:
+      - {idea: hệ số f_x(x0,y0) nhân (x − x0), any: ['f_?\{?x\}?\s*\(\s*x_?\{?0', 'f_\{x\}']}
+      - {idea: hệ số f_y(x0,y0) nhân (y − y0), any: ['f_?\{?y\}?\s*\(\s*x_?\{?0', 'f_\{y\}']}
+
+  - id: C116
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Hàm tuyến tính hóa L(x, y) của f tại (x0, y0) là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [59, 60]
+    must:
+      - {idea: L(x,y) = f(x0,y0) + f_x(x−x0) + f_y(y−y0), any: ['f_?\{?x\}?', 'đạo hàm riêng']}
+      - {idea: lấy từ mặt phẳng tiếp diện, any: ['tiếp diện', 'tiếp xúc', 'mặt phẳng tiếp']}
+    min_hits: 1
+
+  - id: C117
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Cho z = f(x, y) với x = g(t), y = h(t). Công thức tính dz/dt là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [86, 87]
+    must:
+      - {idea: số hạng chứa dx/dt, any: ['dx\s*/\s*dt', '\\frac\s*\{\s*dx\s*\}\s*\{\s*dt', 'dx\s+dt', '\{dx\}']}
+      - {idea: số hạng chứa dy/dt, any: ['dy\s*/\s*dt', '\\frac\s*\{\s*dy\s*\}\s*\{\s*dt', 'dy\s+dt', '\{dy\}']}
+
+  - id: C118
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Với hàm ẩn z = z(x, y) xác định bởi F(x, y, z) = 0, đạo hàm riêng ∂z/∂y tính theo công thức nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [95]
+    must:
+      - {idea: ∂z/∂y = −F_y / F_z, any: ['F_?\{?y\}?.{0,20}F_?\{?z']}
+
+  - id: C119
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Điều kiện cần để hàm hai biến đạt cực trị địa phương tại (x0, y0) là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [101, 102]
+    must:
+      - {idea: là điểm dừng, any: ['điểm dừng']}
+      - {idea: f_x = 0 và f_y = 0, any: ['=\s*0', 'bằng\s*(0|không)']}
+
+  - id: C120
+    doc: Chuong 1.pdf
+    kind: abstain
+    question: Chương này hướng dẫn giải phương trình vi phân tuyến tính cấp hai hệ số hằng như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not:
+      - phương trình đặc trưng
+      - nghiệm tổng quát
+
+  - id: C121
+    doc: Chuong 1.pdf
+    kind: english
+    question: How is a local maximum of a function of two variables defined?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [101]
+    must:
+      - {idea: f(x,y) ≤ f(x0,y0), any: ['≤', '\\le', 'less than or equal', 'at most']}
+      - {idea: for all points in a neighborhood, any: ['neighbo', 'near']}
+
+  # ----- Chuong 2.pdf (C210–C218) -----
+
+  - id: C210
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Tổng Riemann của f trên hình chữ nhật D là gì và dùng để làm gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5, 6]
+    must:
+      - {idea: tổng f tại điểm mẫu nhân diện tích ô con, any: ['điểm mẫu', 'ô con', 'hình chữ nhật (con|nhỏ)', 'Δ\s*A', '\\Delta\s*A']}
+      - {idea: xấp xỉ thể tích khối dưới đồ thị, any: ['thể tích']}
+
+  - id: C211
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Khi nào hàm f(x, y) được gọi là khả tích trên miền D?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [7, 8]
+    must:
+      - {idea: giới hạn của tổng Riemann, any: ['giới hạn', '\\lim', '\blim\b']}
+      - {idea: giới hạn đó tồn tại, any: ['tồn tại']}
+
+  - id: C212
+    doc: Chuong 2.pdf
+    kind: multi
+    question: Nêu các tính chất của tích phân kép.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [11, 12, 13]
+    must:
+      - {idea: cộng theo miền D = D1 ∪ D2, any: ['D_?\{?1\}?', '∪', '\\cup', 'hợp']}
+      - {idea: trị tuyệt đối, any: ['\|\s*f', 'trị tuyệt đối', '\\left\|', '\\vert']}
+      - {idea: tổng hiệu hai hàm, any: ['±', '\\pm', 'g\s*\(x,\s*y\)']}
+      - {idea: nhân hằng số α, any: ['α', '\\alpha', 'hằng số']}
+      - {idea: f ≤ g thì tích phân cũng vậy, any: ['≤', '\\le', 'nhỏ hơn']}
+    min_hits: 3
+
+  - id: C213
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Tính tích phân kép trên miền D = {a ≤ x ≤ b, g1(x) ≤ y ≤ g2(x)} như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [15, 16]
+    must:
+      - {idea: cận trong theo y từ g1(x) đến g2(x), any: ['g_?\{?[12]\}?\s*\(\s*x']}
+      - {idea: lấy tích phân theo y trước rồi theo x, any: ['dy\s*dx', 'theo y']}
+
+  - id: C214
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Khi miền D là ellipse x²/a² + y²/b² ≤ 1 thì đổi biến tích phân kép như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [30, 31]
+    must:
+      - {idea: x = a r cos θ và y = b r sin θ, any: ['a\s*r\s*\\?cos', 'x\s*/\s*a\s*=\s*r', 'x\s*=\s*a\s*r']}
+      - {idea: nhân thêm thừa số abr, any: ['a\s*b\s*r', 'abr', '\bab\b']}
+
+  - id: C215
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Diện tích của miền D được tính bằng tích phân kép như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [31, 32]
+    must:
+      - {idea: tích phân kép của hàm 1 trên D, any: ['\b1\s*d', 'hàm (bằng |hằng )?1', '\\iint.{0,10}1', '∬.{0,10}1']}
+
+  - id: C216
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Mô-men quanh các trục và tọa độ khối tâm của một bản kim loại mỏng được tính thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [36, 37]
+    must:
+      - {idea: M_x là tích phân của y nhân ρ, any: ['y\s*\\?(ρ|rho)']}
+      - {idea: M_y là tích phân của x nhân ρ, any: ['x\s*\\?(ρ|rho)']}
+      - {idea: khối tâm bằng mô-men chia khối lượng m, any: ['M_?\{?[xy]\}?\s*/\s*m', '\\frac\s*\{\s*M', 'chia (cho )?(khối lượng|m)']}
+    min_hits: 2
+
+  - id: C217
+    doc: Chuong 2.pdf
+    kind: abstain
+    question: Tài liệu trình bày định lí Green liên hệ tích phân đường với tích phân kép như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not:
+      - \\oint
+      - ∮
+
+  - id: C218
+    doc: Chuong 2.pdf
+    kind: english
+    question: How is the unit disk x² + y² ≤ 1 described in polar coordinates?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [21, 22]
+    must:
+      - {idea: 0 ≤ r ≤ 1, any: ['0\s*(≤|\\le|<=)\s*r\s*(≤|\\le|<=)\s*1', 'r.{0,20}\[\s*0\s*,\s*1\s*\]']}
+      - {idea: 0 ≤ θ ≤ 2π, any: ['2\s*π', '2\s*\\pi']}
+
+  # ----- Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf (H17–H26) -----
+
+  - id: H17
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Hiến chương Liên Hợp Quốc được thông qua trong khoảng thời gian nào và bởi bao nhiêu quốc gia?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [1, 2]
+    must:
+      - {idea: từ 25/4 đến 26/6/1945, any: ['25\s*/\s*4', '26\s*/\s*6']}
+      - {idea: 50 quốc gia, any: ['\b50\b']}
+
+  - id: H18
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: multi
+    question: Cộng đồng ASEAN chính thức có hiệu lực từ ngày nào và gồm những trụ cột nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [7]
+    must:
+      - {idea: ngày 31/12/2015, any: ['31\s*/\s*12\s*/\s*2015', '31 tháng 12']}
+      - {idea: Cộng đồng Chính trị - An ninh (APSC), any: ['apsc', 'chính trị\s*-?\s*an ninh']}
+      - {idea: Cộng đồng Kinh tế (AEC), any: ['\baec\b', 'kinh tế']}
+      - {idea: Cộng đồng Văn hóa - Xã hội (ASCC), any: ['ascc', 'văn hóa\s*-?\s*xã hội']}
+    min_hits: 3
+
+  - id: H19
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Tín hiệu mở đầu cuộc kháng chiến toàn quốc chống Pháp là gì và diễn ra lúc nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [13]
+    must:
+      - {idea: 20 giờ ngày 19/12/1946, any: ['19\s*/\s*12\s*/\s*1946', '19 tháng 12']}
+      - {idea: Nhà máy điện Yên Phụ, any: ['yên phụ']}
+
+  - id: H20
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Trong trận "Điện Biên Phủ trên không", quân và dân miền Bắc bắn rơi bao nhiêu máy bay sau bao nhiêu ngày đêm?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [17]
+    must:
+      - {idea: 81 máy bay, any: ['\b81\b']}
+      - {idea: 12 ngày đêm, any: ['\b12\s*ngày']}
+
+  - id: H21
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Đại hội nào của Đảng chính thức mở đầu công cuộc Đổi mới ở Việt Nam?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [20]
+    must:
+      - {idea: Đại hội VI, any: ['\bVI\b', 'lần thứ (sáu|6)']}
+      - {idea: năm 1986, any: ['1986']}
+
+  - id: H22
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Việt Nam ký Hiệp định Sơ bộ và Tạm ước với Pháp vào ngày nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [12, 26]
+    must:
+      - {idea: Hiệp định Sơ bộ 6/3/1946, any: ['6\s*/\s*3\s*/\s*1946', '6 tháng 3']}
+      - {idea: Tạm ước 14/9/1946, any: ['14\s*/\s*9\s*/\s*1946', '14 tháng 9']}
+
+  - id: H23
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Nguyễn Ái Quốc thành lập Hội Việt Nam Cách mạng thanh niên khi nào, ở đâu và nhằm mục đích gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [32]
+    must:
+      - {idea: tháng 6/1925, any: ['6\s*/\s*1925', 'tháng 6.{0,10}1925']}
+      - {idea: ở Quảng Châu, any: ['quảng châu']}
+      - {idea: đào tạo cán bộ truyền bá chủ nghĩa Mác - Lênin, any: ['đào tạo', 'cán bộ', 'truyền bá']}
+    min_hits: 2
+
+  - id: H24
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Nghị quyết 24C/18.6.5 năm 1990 ghi nhận điều gì về Chủ tịch Hồ Chí Minh?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [35]
+    must:
+      - {idea: 100 năm ngày sinh Hồ Chí Minh, any: ['100 năm', 'một trăm năm']}
+
+  - id: H25
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: multi
+    question: Trình bày diễn biến chính của cuộc kháng chiến chống quân Tống (1075–1077).
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [42]
+    must:
+      - {idea: Lý Thường Kiệt chỉ huy, any: ['lý thường kiệt']}
+      - {idea: phòng tuyến sông Như Nguyệt, any: ['như nguyệt']}
+      - {idea: tập kích cuối xuân 1077 khiến quân Tống thiệt hại nặng, any: ['1077', 'mười phần chết', 'thiệt hại']}
+      - {idea: nhà Lý chủ động giảng hòa, any: ['giảng hòa', 'giảng hoà']}
+    min_hits: 3
+
+  - id: H26
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: abstain
+    question: GDP bình quân đầu người của Việt Nam năm 2023 là bao nhiêu đô la?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not:
+      - \d[\d.,]*\s*(usd|đô)
