@@ -4,6 +4,7 @@ import { ApiError, deleteStudy, documentLocation, listStudy, study } from "./api
 import type { Provider, StudyEntry, StudyKind, StudyResult, StudySource } from "./api";
 import { ButtonLabel, LoadingStatus, WorkingStatus } from "./Loading";
 import { Mindmap } from "./Mindmap";
+import { ModelPicker } from "./ModelPicker";
 import { ActionDialog } from "./NoteManagement";
 import { MathText } from "./MathText";
 import { progressKey, readProgress, saveProgress } from "./progress";
@@ -195,11 +196,9 @@ export function StudyPanel({ userId, noteId, provider, onProvider, docIds, docum
             aria-invalid={!countOk} aria-describedby={countOk ? undefined : "study-count-error"}
             onChange={(event) => setCounts({ ...counts, [kind]: event.currentTarget.value })} />
         </label>}
-        <label className="model-field">Mô hình
-          <select value={provider} disabled={busy} onChange={(event) => onProvider(event.currentTarget.value === "ollama" ? "ollama" : "gemini")}>
-            <option value="gemini">Gemini</option><option value="ollama">Ollama (cục bộ)</option>
-          </select>
-        </label>
+        <div className="model-field"><span aria-hidden="true">Mô hình</span>
+          <ModelPicker value={provider} onChange={onProvider} disabled={busy} />
+        </div>
         <button type="button" className="btn" disabled={busy || documentCount === 0 || !countOk} onClick={() => void generate()}>
           <ButtonLabel pending={busy ? "Đang tạo " + current.label : undefined}>{"Tạo " + current.label + (ofKind.length ? " mới" : "")}</ButtonLabel>
         </button>

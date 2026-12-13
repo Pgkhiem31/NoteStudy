@@ -6,6 +6,7 @@ import { AnswerContent } from "./AnswerContent";
 import { ActionDialog, Brand } from "./NoteManagement";
 import { StudyIcon } from "./StudyIcon";
 import { AppNav, noteHref } from "./AppNav";
+import { ModelPicker } from "./ModelPicker";
 import { StudyPanel } from "./StudyPanel";
 import { ButtonLabel, LoadingStatus, Spinner, WorkingStatus } from "./Loading";
 
@@ -21,7 +22,7 @@ const dateFormat = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeSt
 type Message = { id: string; time?: string } & (
   | { kind: "question"; text: string }
   | { kind: "answer"; answer: Answer; unsaved?: boolean }
-  | { kind: "error"; text: string; canSwitch: boolean }
+  | { kind: "error"; text: string; switchTo?: Provider }  // the other model, offered when this one is unavailable
   | { kind: "stopped"; text: string }
 );
 type LocalUpload = { id: number; file: File; status: "waiting" | "uploading" | "error"; error?: string };
@@ -52,7 +53,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
     try { return JSON.parse(localStorage.getItem(excludedKey(noteId)) ?? "[]"); } catch { return []; }
   });
   const [removing, setRemoving] = useState<NoteUpload | null>(null);
-  const [provider, setProvider] = useState<Provider>("gemini");
+  const [provider, setProvider] = useState<Provider>("ollama");
   const [thinking, setThinking] = useState(false);
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -183,14 +184,14 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
     const text = question.trim();
     if (!note || !text || asking.current || showClear) return;
     if (!libraryReady) {
-      setMessages((items) => [...items, { id: "draft:" + nextId.current++ + ":error", kind: "error", canSwitch: false,
+      setMessages((items) => [...items, { id: "draft:" + nextId.current++ + ":error", kind: "error",
         text: uploadLoading ? "Thư viện tài liệu đang tải. Hãy hỏi lại sau giây lát."
           : "Chưa tải được thư viện tài liệu nên chưa biết hỏi trong tệp nào. Hãy tải lại thư viện rồi hỏi." }]);
       return;
     }
     if (documents.length && !used.length) {
       setMessages((items) => [...items, { id: "draft:" + nextId.current++ + ":error", kind: "error",
-        text: "Hãy tick ít nhất một tài liệu trong thư viện trước khi hỏi.", canSwitch: false }]);
+        text: "Hãy tick ít nhất một tài liệu trong thư viện trước khi hỏi." }]);
       return;
     }
     const id = "draft:" + nextId.current++;
@@ -220,7 +221,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
       setMessages((items) => [...items, {
         id: id + ":error", kind: "error",
         text: error instanceof ApiError ? error.message : "Không thể kết nối đến máy chủ NoteStudy.",
-        canSwitch: provider === "gemini" && error instanceof ApiError && error.status === 503,
+        switchTo: error instanceof ApiError && error.status === 503 ? (provider === "ollama" ? "gemini" : "ollama") : undefined,
       }]);
       setQuestion((draft) => draft || text);
     } finally {
@@ -395,9 +396,9 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                     {message.unsaved && <p className="status-bar" role="status">Câu trả lời này chưa được lưu vào lịch sử, nên sẽ mất khi tải lại trang.</p>}</> : <>
                     <div className="message-role">{message.kind === "question" ? "Bạn" : message.kind === "stopped" ? "Đã dừng" : "Chưa có câu trả lời"}</div>
                     <div className="message-text">{message.text}</div>
-                    {message.kind === "error" && message.canSwitch && <button type="button" className="btn btn-quiet" onClick={() => {
-                      setProvider("ollama"); questionInput.current?.focus();
-                    }}>Đổi sang Ollama</button>}
+                    {message.kind === "error" && message.switchTo && <button type="button" className="btn btn-quiet" onClick={() => {
+                      setProvider(message.switchTo!); questionInput.current?.focus();
+                    }}>Đổi sang {message.switchTo === "ollama" ? "Ollama" : "Gemini"}</button>}
                   </>}
                   {message.time && <time className="message-time" dateTime={message.time}>{dateFormat.format(new Date(message.time))}</time>}
                 </article>)}
@@ -416,13 +417,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                   placeholder="Đặt câu hỏi về tài liệu…" value={question} onKeyDown={questionKey}
                   onChange={(event) => setQuestion(event.currentTarget.value)} />
                 <div className="chat-options">
-                  <div className="model-field">
-                    <label htmlFor="chatProvider">Mô hình</label>
-                    <select id="chatProvider" value={provider} disabled={busy}
-                      onChange={(event) => setProvider(event.currentTarget.value === "ollama" ? "ollama" : "gemini")}>
-                      <option value="gemini">Gemini</option><option value="ollama">Ollama (cục bộ)</option>
-                    </select>
-                  </div>
+                  <ModelPicker value={provider} onChange={setProvider} disabled={busy} up />
                   <div className="composer-actions">
                     <button type="button" className={"icon-toggle think-btn" + (thinking ? " is-on" : "")} aria-pressed={thinking}
                       disabled={busy} onClick={() => setThinking(!thinking)} aria-label="Suy nghĩ kỹ"
