@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
 import { ApiError, deleteStudy, documentLocation, listStudy, study } from "./api";
 import type { Provider, StudyEntry, StudyKind, StudyResult, StudySource } from "./api";
 import { ButtonLabel, LoadingStatus, WorkingStatus } from "./Loading";
@@ -129,43 +129,55 @@ function Cards({ items, storage }: { items: StudyResult["cards"]; storage: strin
     setBack(false);
     pending.current = window.setTimeout(() => setIndex(next), FLIP_MS / 2);
   };
-  return <div className="study-cards">
-    <div className="study-progress">
-      <span role="status">Đã nhớ {Object.keys(known).length}/{items.length} thẻ</span>
-      <button type="button" className="btn btn-quiet" onClick={() => {
-        window.clearTimeout(pending.current);
-        setBack(false);
-        setIndex(0);
-        update({});
-      }}>Học lại</button>
+  const remembered = Object.keys(known).length;
+  const reset = () => {
+    window.clearTimeout(pending.current);
+    setBack(false);
+    setIndex(0);
+    update({});
+  };
+  // Left and right arrows move between cards, as the buttons below do.
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowLeft" && index > 0) go(index - 1);
+    else if (event.key === "ArrowRight" && index < items.length - 1) go(index + 1);
+    else return;
+    event.preventDefault();
+  };
+  return <div className="study-cards" onKeyDown={onKey}>
+    <div className="quiz-top">
+      <span className="quiz-count" role="status">Thẻ {index + 1}/{items.length} · đã nhớ {remembered}</span>
+      <button type="button" className="btn btn-quiet" disabled={!remembered && index === 0} onClick={reset}>Học lại</button>
     </div>
+    <div className="card-meter" aria-hidden="true"><span style={{ inlineSize: `${(remembered / items.length) * 100}%` }} /></div>
     {warning}
     <button type="button" className={"flashcard" + (back ? " is-back" : "")} style={{ "--flip": FLIP_MS + "ms" } as CSSProperties}
       aria-label={back ? "Mặt sau. Bấm để lật lại" : "Mặt trước. Bấm để xem đáp án"} onClick={() => setBack(!back)}>
       <span className="flashcard-inner">
         <span className="flashcard-face flashcard-front" aria-hidden={back}>
-          <span className="flashcard-side">Mặt trước</span>
+          <span className="flashcard-side">Câu hỏi</span>
           <span className="flashcard-text"><MathText text={card.front} /></span>
-          <span className="doc-meta">Bấm để lật thẻ</span>
+          <span className="flashcard-hint"><StudyIcon name="sync" />Bấm để lật thẻ</span>
         </span>
         <span className="flashcard-face flashcard-back" aria-hidden={!back}>
-          <span className="flashcard-side">Mặt sau</span>
+          <span className="flashcard-side">Đáp án</span>
           <span className="flashcard-text"><MathText text={card.back} /></span>
           <span className="study-source">{where(card.source)}</span>
         </span>
       </span>
+      {known[index] && <span className="flashcard-badge" aria-hidden="true"><StudyIcon name="check" />Đã nhớ</span>}
     </button>
-    <button type="button" className="btn btn-secondary" aria-pressed={!!known[index]} disabled={position !== index}
-      onClick={() => {
-        const next = { ...known };
-        if (next[index]) delete next[index];
-        else next[index] = 1;
-        update(next, index);
-      }}>{known[index] ? "Đã nhớ ✓" : "Đánh dấu đã nhớ"}</button>
     <div className="study-cards-nav">
-      <button type="button" className="btn btn-secondary" disabled={index === 0} onClick={() => go(index - 1)}>Thẻ trước</button>
-      <span className="doc-meta">{index + 1} / {items.length}</span>
-      <button type="button" className="btn btn-secondary" disabled={index === items.length - 1} onClick={() => go(index + 1)}>Thẻ sau</button>
+      <button type="button" className="btn btn-secondary card-arrow" aria-label="Thẻ trước" disabled={index === 0}
+        onClick={() => go(index - 1)}><StudyIcon name="back" /></button>
+      <button type="button" className="btn btn-secondary card-known" aria-pressed={!!known[index]} disabled={position !== index}
+        onClick={() => {
+          const next = { ...known };
+          if (next[index]) delete next[index];
+          else next[index] = 1;
+          update(next, index);
+        }}><StudyIcon name="check" />{known[index] ? "Đã nhớ" : "Đánh dấu đã nhớ"}</button>
+      <button type="button" className="btn btn-secondary card-arrow" aria-label="Thẻ sau" disabled={index === items.length - 1}
+        onClick={() => go(index + 1)}><StudyIcon name="back" /></button>
     </div>
   </div>;
 }
