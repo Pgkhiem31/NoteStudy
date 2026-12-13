@@ -195,7 +195,7 @@ async def test_routing_pdf_branch_with_filters(test_settings):
     assert len(res["request_id"]) == 12
 
 
-@pytest.mark.parametrize(("page_count", "covered_count"), [(0, 0), (7, 7), (15, 15), (130, 120)])
+@pytest.mark.parametrize(("page_count", "covered_count"), [(0, 0), (7, 7), (15, 15), (330, 300)])
 @pytest.mark.parametrize(("question", "language", "location_unit", "sources_heading", "empty_answer_start"), [
     ("Tóm tắt những ý chính trong tài liệu.", "Vietnamese", "trang", "Nguồn", "Tài liệu được chọn"),
     ("Summarize the main ideas in the document.", "English", "page", "Sources", "The selected documents"),
@@ -680,7 +680,7 @@ async def test_keyword_search_answers_when_the_embedding_service_fails(test_sett
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ticked", [["team", "dc"], None])  # None: every file ticked, so no doc_ids are sent
 async def test_overview_of_several_files_reads_and_merges_each_file(test_settings, ticked):
-    sizes = {"team": 73, "dc": 38}  # the first file alone used to fill the whole budget
+    sizes = {"team": 300, "dc": 38}  # the first file alone used to fill the whole budget
     reads = []
 
     class Corpus:
@@ -726,7 +726,7 @@ async def test_overview_of_several_files_reads_and_merges_each_file(test_setting
 
     assert reads == ["team", "dc"]
     assert all(len(files) == 1 for files in batch_docs)  # a batch never mixes files
-    assert sorted(len([1 for files in batch_docs if files == {f"{doc}.pdf"}]) for doc in sizes) == [4, 6]
+    assert sorted(len([1 for files in batch_docs if files == {f"{doc}.pdf"}]) for doc in sizes) == [4, 21]
     assert sorted(map(sorted, reduce_docs)) == [["dc.pdf"], ["team.pdf"]]
     cited = {source.chunk_id.split("-")[0] for source in result["sources"]}
     assert cited == {"team", "dc"}

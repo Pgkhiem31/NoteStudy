@@ -23,11 +23,16 @@ function withDollarMath(text: string) {
 // they may be an index or an old square.
 const withIndexZero = (math: string) => math.replace(/(^|[^\\A-Za-z])([a-z])(0)(?!\d|\.\d)/g, "$1$2_{$3}");
 
+// Names models sometimes invent for big operators (\bigint, \bigintdouble…); KaTeX would print them in red.
+const modelMacros = {
+  "\\bigint": "\\int", "\\bigintdouble": "\\iint", "\\biginttriple": "\\iiint", "\\bigoint": "\\oint",
+};
+
 /** Markdown with LaTeX drawn by KaTeX. Loaded only for text that has a formula: KaTeX is most of its size. */
 export default function MathMarkdown({ text, allowed, components }: { text: string; allowed: string[]; components?: Components }) {
   // throwOnError false: a formula KaTeX cannot read shows as its source in red instead of breaking the page.
   return <Markdown skipHtml unwrapDisallowed remarkPlugins={[remarkMath]}
-    rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: "ignore" }]]}
+    rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: "ignore", macros: modelMacros }]]}
     allowedElements={[...allowed, ...MATH_ELEMENTS]} components={components}>
     {withDollarMath(text)}
   </Markdown>;

@@ -36,7 +36,7 @@ Copy-Item .env.example .env
 | `SUPABASE_PUBLISHABLE_KEY` | Có (khi chạy thật) | Publishable key (hoặc khóa `anon` cũ). Máy chủ thao tác bằng phiên đăng nhập của từng sinh viên, không cần secret key |
 | `GEMINI_CHAT_MODEL` | Không | Mặc định `gemini-3.8-flash` |
 | `OLLAMA_BASE_URL` | Không | Địa chỉ phục vụ Ollama, mặc định `http://127.0.0.1:11434` |
-| `OLLAMA_CHAT_MODEL` | Không | Model chat đã tải trong Ollama, mặc định `qwen3:4b` |
+| `OLLAMA_CHAT_MODEL` | Không | Model chat đã tải trong Ollama, mặc định `qwen3.5:9b` |
 | `OLLAMA_ROUTER_MODEL` | Không | Model Ollama cho bước định tuyến và viết lại câu hỏi; để trống thì dùng `OLLAMA_CHAT_MODEL` |
 | `OLLAMA_TIMEOUT_SECONDS` | Không | Thời gian chờ mỗi lần gọi Ollama, mặc định 240 giây để tính cả lúc nạp model |
 | `GEMINI_EMBEDDING_MODEL` | Không | Mặc định `gemini-embedding-001`. Có thể dùng `gemini-embedding-2`. |
@@ -145,7 +145,7 @@ Tệp gốc, trạng thái xử lý, chỉ mục và lịch sử nằm trên Sup
 
 `chat_provider` nhận `gemini` hoặc `ollama`. Bỏ qua trường này sẽ dùng Gemini. Phản hồi trả lại nhà cung cấp thực tế trong cùng trường. Có thể thử cả hai ở `/docs` hoặc chọn **Mô hình trả lời** ngay trên ô nhập câu hỏi. Giao diện dùng Gemini khi mở trang và xử lý câu hỏi nối tiếp theo lịch sử của từng nhà cung cấp.
 
-Để thử Ollama, khởi chạy máy chủ cục bộ và tải model trùng với `OLLAMA_CHAT_MODEL` (ví dụ `ollama pull qwen3:4b`). Nếu dùng bản Windows giải nén ở ổ H, chạy trong PowerShell để dùng thư mục model ở ổ H.
+Để thử Ollama, khởi chạy máy chủ cục bộ và tải model trùng với `OLLAMA_CHAT_MODEL` (ví dụ `ollama pull qwen3.5:9b`). Nếu dùng bản Windows giải nén ở ổ H, chạy trong PowerShell để dùng thư mục model ở ổ H.
 
 ```powershell
 $env:OLLAMA_MODELS = 'H:\Ollama\models'

@@ -96,5 +96,6 @@ class OverviewBudget(NamedTuple):
     parallel: int
 
 
-# Sized for a small local model (qwen3:4b with num_ctx 8192) that answers one call at a time.
-SMALL_MODEL_OVERVIEW = OverviewBudget(batches=10, chunks=12, chars=7_600, parallel=1)
+# Sized for a local model (qwen3.5:9b with num_ctx 8192 on an 8 GB GPU) that answers one call at a time: each batch
+# fits the context, and 25 batches read about 300 chunks before a long note gets sampled.
+SMALL_MODEL_OVERVIEW = OverviewBudget(batches=25, chunks=12, chars=7_600, parallel=1)

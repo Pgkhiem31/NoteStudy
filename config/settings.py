@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     local_rerank_model: str | None = Field(default=None)
     gemini_base_url: str = Field(default="https://generativelanguage.googleapis.com/v1beta")
     ollama_base_url: str = Field(default="http://127.0.0.1:11434")
-    ollama_chat_model: str = Field(default="qwen3:4b", min_length=1)
+    ollama_chat_model: str = Field(default="qwen3.5:9b", min_length=1)
     # Router and rewrite model; empty means OLLAMA_CHAT_MODEL.
     ollama_router_model: str | None = Field(default=None)
     ollama_num_ctx: int = Field(default=8192, ge=2048, le=131072)
