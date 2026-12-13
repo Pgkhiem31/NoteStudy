@@ -382,6 +382,7 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
             <StudyPanel noteId={noteId} provider={provider} onProvider={setProvider} documentCount={used.length}
               hidden={view !== "study"}
               docIds={used.length < documents.length ? used.map((document) => document.doc_id) : undefined} />
+            <p className="ai-disclaimer">NoteStudy có thể mắc sai sót. Hãy kiểm tra thông tin quan trọng.</p>
           </main>
         </div>
       )}

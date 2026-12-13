@@ -417,7 +417,9 @@ summary.source-summary::after {
   overflow-wrap: anywhere;
   font-size: 14px;
 }
-.composer-wrap { padding: 0 var(--gutter) var(--gutter); }
+.composer-wrap { padding: 0 var(--gutter) 8px; }
+/* Shown under every note, on the chat and the study tab. */
+.ai-disclaimer { padding: 8px var(--gutter) 12px; color: var(--muted); font-size: 12px; text-align: center; }
 .chat-input-area {
   padding: 12px;
   border: 1px solid var(--glass-edge);
