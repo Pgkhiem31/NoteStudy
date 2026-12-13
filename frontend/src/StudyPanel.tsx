@@ -5,6 +5,7 @@ import type { Provider, StudyEntry, StudyKind, StudyResult, StudySource } from "
 import { ButtonLabel, LoadingStatus, WorkingStatus } from "./Loading";
 import { Mindmap } from "./Mindmap";
 import { ModelPicker } from "./ModelPicker";
+import { StudyIcon } from "./StudyIcon";
 import { ActionDialog } from "./NoteManagement";
 import { MathText } from "./MathText";
 import { progressKey, readProgress, saveProgress } from "./progress";
@@ -38,36 +39,78 @@ function useProgress(storage: string, size: number, quiz?: StudyResult["quiz"]) 
   return { ...progress, update, warning };
 }
 
+const firstOpen = (picked: Record<number, number>, size: number) => {
+  const index = Array.from({ length: size }, (_, i) => i).find((i) => picked[i] === undefined);
+  return index ?? size;
+};
+
+/** One question at a time; a row of numbered steps shows which are right, wrong or left. `size` as the index is the result. */
 function Quiz({ items, storage }: { items: StudyResult["quiz"]; storage: string }) {
   const { items: picked, update, warning } = useProgress(storage, items.length, items);
+  const [index, setIndex] = useState(() => firstOpen(picked, items.length));
+  const heading = useRef<HTMLHeadingElement>(null);
+  const moved = useRef(false);
+  useEffect(() => { if (moved.current) heading.current?.focus(); }, [index]);
+  const go = (next: number) => { moved.current = true; setIndex(next); };
   const completed = Object.keys(picked).length;
-  const done = completed === items.length;
-  const right = items.filter((item, index) => picked[index] === item.answer).length;
+  const right = items.filter((item, i) => picked[i] === item.answer).length;
+  const item = items[index];
+  const choice = picked[index];
+  const stateOf = (i: number) => picked[i] === undefined ? "open" : picked[i] === items[i].answer ? "right" : "wrong";
+  const stateText = { open: "chưa làm", right: "đúng", wrong: "sai" };
   return <div className="study-quiz">
-    <div className="study-progress">
-      <span role="status">Đã trả lời {completed}/{items.length} câu</span>
-      <button type="button" className="btn btn-quiet" disabled={!completed} onClick={() => update({})}>Làm lại</button>
+    <div className="quiz-top">
+      <span className="quiz-count" role="status">{completed}/{items.length} câu · đúng {right}</span>
+      <button type="button" className="btn btn-quiet" disabled={!completed} onClick={() => { update({}); go(0); }}>Làm lại</button>
     </div>
+    <ol className="quiz-steps" aria-label="Các câu hỏi">
+      {items.map((_, i) => <li key={i}>
+        <button type="button" className={"quiz-step " + stateOf(i)} aria-current={i === index ? "step" : undefined}
+          aria-label={`Câu ${i + 1}, ${stateText[stateOf(i)]}`} onClick={() => go(i)}>{i + 1}</button>
+      </li>)}
+    </ol>
     {warning}
-    {items.map((item, index) => {
-      const choice = picked[index];
-      return <fieldset key={index} className="study-question" disabled={choice !== undefined}>
-        <legend>{index + 1}. <MathText text={item.question} /></legend>
+    {item ? <section key={index} className="quiz-card" aria-labelledby="quizQuestion">
+      <p className="quiz-eyebrow">Câu {index + 1} / {items.length}</p>
+      <h3 id="quizQuestion" ref={heading} tabIndex={-1}><MathText text={item.question} /></h3>
+      <div className="quiz-options" role="group" aria-labelledby="quizQuestion">
         {item.options.map((option, optionIndex) => {
-          const state = choice === undefined ? "" : optionIndex === item.answer ? " correct" : optionIndex === choice ? " wrong" : "";
-          return <button type="button" key={optionIndex} className={"study-option" + state}
+          const state = choice === undefined ? "" : optionIndex === item.answer ? "correct" : optionIndex === choice ? "wrong" : "faded";
+          return <button type="button" key={optionIndex} className={"study-option " + state} disabled={choice !== undefined}
             onClick={() => update({ ...picked, [index]: optionIndex })}>
-            <span className="study-option-key" aria-hidden="true">{"ABCD"[optionIndex]}</span><MathText text={option} />
-            {state && <span className="sr-only">{state === " correct" ? " (đáp án đúng)" : " (bạn đã chọn)"}</span>}
+            <span className="study-option-key" aria-hidden="true">
+              {state === "correct" ? <StudyIcon name="check" /> : state === "wrong" ? <StudyIcon name="cross" /> : "ABCD"[optionIndex]}
+            </span>
+            <span className="study-option-text"><MathText text={option} /></span>
+            {(state === "correct" || state === "wrong") &&
+              <span className="sr-only">{state === "correct" ? " (đáp án đúng)" : " (bạn đã chọn)"}</span>}
           </button>;
         })}
-        {choice !== undefined && <p className="study-explain" role="status">
-          <strong>{choice === item.answer ? "Đúng. " : "Chưa đúng. "}</strong><MathText text={item.explanation} />
-          <span className="study-source">{where(item.source)}</span>
-        </p>}
-      </fieldset>;
-    })}
-    {done && <p className="study-score" role="status">Bạn đúng {right}/{items.length} câu.</p>}
+      </div>
+      {choice !== undefined && <div className={"study-explain " + (choice === item.answer ? "right" : "wrong")} role="status">
+        <strong>{choice === item.answer ? "Chính xác!" : "Chưa đúng."}</strong> <MathText text={item.explanation} />
+        <span className="study-source">{where(item.source)}</span>
+      </div>}
+      <div className="quiz-nav">
+        <button type="button" className="btn btn-secondary" disabled={index === 0} onClick={() => go(index - 1)}>Câu trước</button>
+        {index < items.length - 1
+          ? <button type="button" className={"btn " + (choice === undefined ? "btn-secondary" : "")} onClick={() => go(index + 1)}>
+            {choice === undefined ? "Bỏ qua" : "Câu tiếp"}</button>
+          : <button type="button" className="btn" disabled={completed < items.length} onClick={() => go(items.length)}>
+            Xem kết quả</button>}
+      </div>
+    </section> : <section className="quiz-card quiz-result" aria-labelledby="quizQuestion">
+      <div className="quiz-ring" style={{ "--score": right / (items.length || 1) } as CSSProperties} aria-hidden="true">
+        <span>{right}/{items.length}</span>
+      </div>
+      <h3 id="quizQuestion" ref={heading} tabIndex={-1}>Bạn đúng {right}/{items.length} câu</h3>
+      <p className="doc-meta">{right === items.length ? "Tuyệt vời, bạn nắm chắc phần này."
+        : "Bấm vào số câu ở trên để xem lại các câu sai."}</p>
+      <div className="quiz-nav">
+        <button type="button" className="btn btn-secondary" onClick={() => go(0)}>Xem lại từ đầu</button>
+        <button type="button" className="btn" onClick={() => { update({}); go(0); }}>Làm lại</button>
+      </div>
+    </section>}
   </div>;
 }
 

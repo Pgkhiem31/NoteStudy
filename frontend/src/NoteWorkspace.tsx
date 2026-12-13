@@ -8,7 +8,8 @@ import { StudyIcon } from "./StudyIcon";
 import { AppNav, noteHref } from "./AppNav";
 import { ModelPicker } from "./ModelPicker";
 import { StudyPanel } from "./StudyPanel";
-import { ButtonLabel, LoadingStatus, Spinner, WorkingStatus } from "./Loading";
+import { ButtonLabel, LoadingStatus, WorkingStatus } from "./Loading";
+import { DocSkeleton, FileIcon, FileProgress } from "./FileIcon";
 
 const suggestions = [
   { icon: "summary", label: "Tóm tắt tài liệu", prompt: "Tóm tắt những ý chính trong tài liệu." },
@@ -300,7 +301,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                   try { await refreshUploads(); }
                   finally { setRefreshingUploads(false); }
                 }}><ButtonLabel pending={refreshingUploads ? "Đang tải lại tài liệu" : undefined}>Tải lại</ButtonLabel></button></div>}
-              {uploadLoading && <LoadingStatus className="loading-center" label="Đang tải tài liệu" />}
+              {uploadLoading && <DocSkeleton />}
               <div className="doc-list" aria-live="polite" aria-busy={uploadLoading || refreshingUploads}>
                 {!uploadLoading && !uploadError && uploads.length + localUploads.length === 0 &&
                   <p className="doc-meta">Chưa có tài liệu trong NoteStudy này.</p>}
@@ -312,6 +313,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                       <label className="doc-pick">
                         <input type="checkbox" checked={ticked} onChange={() => setTicked(ticked
                           ? [...excluded, document.doc_id] : excluded.filter((id) => id !== document.doc_id))} />
+                        <FileIcon name={document.filename} />
                         <span className="doc-name">{document.filename}</span>
                         <span className="doc-meta">{document.page_count} {documentLocationUnit(document.filename)}, {document.chunk_count} đoạn</span>
                       </label>
@@ -321,11 +323,10 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                   }
                   const retrying = retryingUploads.includes(upload.id);
                   return <div className="file-job" key={upload.id}>
+                    <FileIcon name={upload.filename} />
                     <strong>{upload.filename}</strong>
-                    <span className={"file-state " + upload.status}>
-                      {(upload.status === "queued" || upload.status === "indexing") && <Spinner />}
-                      {uploadLabels[upload.status]}
-                    </span>
+                    <FileProgress status={upload.status === "indexing" ? "busy" : upload.status === "queued" ? "waiting" : upload.status}
+                      label={uploadLabels[upload.status]} />
                     {upload.error && <p className="status-bar error">{upload.error}</p>}
                     {upload.status === "error" && <div className="file-job-actions">
                       <button className="btn btn-quiet" disabled={retrying} onClick={() => void retryFile(upload.id)}>
@@ -336,11 +337,10 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                   </div>;
                 })}
                 {localUploads.map((upload) => <div className="file-job" key={"local:" + upload.id}>
+                  <FileIcon name={upload.file.name} />
                   <strong>{upload.file.name}</strong>
-                  <span className={"file-state " + upload.status}>
-                    {upload.status !== "error" && <Spinner />}
-                    {upload.status === "error" ? "Lỗi tải lên" : upload.status === "waiting" ? "Chờ tải lên" : "Đang tải lên"}
-                  </span>
+                  <FileProgress status={upload.status === "uploading" ? "busy" : upload.status}
+                    label={upload.status === "error" ? "Lỗi tải lên" : upload.status === "waiting" ? "Chờ tải lên" : "Đang tải lên"} />
                   {upload.error && <p className="status-bar error">{upload.error}</p>}
                   {upload.status === "error" && <button className="btn btn-quiet" onClick={() => void sendFile(upload)}>Thử lại</button>}
                 </div>)}
