@@ -7,7 +7,8 @@ import pytest
 
 from config.errors import ExternalServiceError
 from graph.study import (
-    BranchDraft, CardDraft, CardsPayload, ConceptDraft, ConceptsPayload, MindmapPayload, QuizDraft, QuizPayload, make_study,
+    BranchDraft, CardDraft, CardsPayload, ConceptDraft, ConceptsPayload, MindmapPayload, QuizDraft, QuizPayload,
+    _valid_cards, make_study,
 )
 from retrieval.models import OverviewBudget, PersistedBM25Chunk, SearchFilters
 
@@ -65,14 +66,45 @@ async def test_cards_fall_back_to_spread_excerpts_when_no_concept_can_be_read():
         async def complete_structured(self, *, system_prompt, user_prompt, schema):
             if schema is ConceptsPayload:
                 raise ExternalServiceError("timeout")
+            # Give each file a distinct question so this tests fallback independently of deduplication.
+            filename = ElementTree.fromstring(f"<r>{user_prompt}</r>").find(".//chunk").attrib["file"]
+            self.payload = CardsPayload(items=[CardDraft(front=f"Hỏi {filename}", back="Đáp", chunk_id="C1")])
             return await super().complete_structured(system_prompt=system_prompt, user_prompt=user_prompt, schema=schema)
 
     chat = NoConcepts(CardsPayload(items=[CardDraft(front="Hỏi", back="Đáp", chunk_id="C1")]))
     result = await make_study(kind="flashcards", count=None, chat_provider=chat, corpus_reader=Corpus(),
                               filters=SearchFilters(), doc_ids=["a", "b"])
     assert len(result.cards) == 2
+    assert [card.source.filename for card in result.cards] == ["a.pdf", "b.pdf"]
     assert all("<concepts>" not in user for _, user in chat.prompts)
     assert all(len(ElementTree.fromstring(f"<r>{user}</r>").findall(".//chunk")) == 8 for _, user in chat.prompts)
+
+
+async def test_cards_deduplicate_across_files_and_retain_original_request():
+    result, _, _ = await run("flashcards", CardsPayload(items=[
+        CardDraft(front="Hỏi?", back="Đáp", chunk_id="C1"),
+        CardDraft(front="  HỎI ...", back="Khác", chunk_id="C1"),
+        CardDraft(front="Thẻ tiếp theo", back="Ví dụ", chunk_id="C1"),
+    ]), count=4)
+    assert [(card.front, card.source.filename) for card in result.cards] == [("Hỏi?", "a.pdf"), ("Thẻ tiếp theo", "a.pdf")]
+    assert result.requested_count == 4
+
+
+def test_card_validation_preserves_code_math_and_order_after_invalid_items():
+    row = PersistedBM25Chunk(chunk_id="id", doc_id="d", filename="a.pdf", page_number=5, page_end=6,
+                             chunk_index=0, content="Evidence", term_freqs={}, doc_len=1)
+    invalid = [("", "B"), ("A", "  "), ("A", "a!"), ("A", "x" * 2001), (" .?!", "A"), ("Theo C1, ", "A"),
+               ("Tổng số đơn vị tham gia vào năm 2026", "Tổng số đơn vị tham gia trong năm 2026"),
+               ("Lớp giao vận có vai trò gì?", "Lớp giao vận có vai trò gì vậy?")]
+    valid = [("C", "C#"), ("C#", "C++"), ("C++", "C"), ("TCP dùng để làm gì?", "TCP truyền dữ liệu tin cậy."),
+             (r"$\Gamma$", r"$\gamma$"), ("5!", "5"), ("Năm thành lập 2025", "Năm thành lập 2026"),
+             (r"$\frac{C1+x}{y}$", r"$\frac{C1-x}{y}$"), ("if x >= 1:\n    return x", "if x <= 1:\n    return x")]
+    payload = CardsPayload.model_validate({"items": [None, {}, {"front": "A", "back": "B"},
+        {"front": "A", "back": "B", "chunk_id": "C99"},
+        *[{"front": a, "back": b, "chunk_id": "C1"} for a, b in invalid + valid + [("extra", "B")]]]})
+    cards = _valid_cards(payload.items, {"C1": row}, len(valid))
+    assert [(card.front, card.back) for card in cards] == valid
+    assert all(card.source.page_end == 6 for card in cards)
 
 
 async def test_quiz_keeps_the_right_answer_after_shuffling_and_drops_bad_items():
@@ -161,3 +193,39 @@ async def test_a_quiz_steers_away_from_earlier_questions_but_a_mind_map_does_not
     await make_study(kind="mindmap", count=None, chat_provider=chat, corpus_reader=Corpus(), filters=SearchFilters(),
                      doc_ids=["a"], rng=random.Random(1), avoid=["Thủ đô là gì?"])
     assert all("already_covered" not in user for _, user in chat.prompts)
+
+
+async def test_a_map_still_reads_a_file_whose_concepts_failed():
+    """R9: concepts of file a, an error for file b; b must still reach the map as spread excerpts."""
+    class FailsForB(Chat):
+        async def complete_structured(self, *, system_prompt, user_prompt, schema):
+            if schema is ConceptsPayload and 'file="b.pdf"' in user_prompt:
+                raise ExternalServiceError("timeout")
+            return await super().complete_structured(system_prompt=system_prompt, user_prompt=user_prompt, schema=schema)
+
+    chat = FailsForB(
+        MindmapPayload(title="T", branches=[BranchDraft(label="Nhánh", points=["Ý"], chunk_id="C1")]),
+        ConceptsPayload(concepts=[ConceptDraft(name="Một", definition="Ý chính.", chunk_id="C1"),
+                                  ConceptDraft(name="Hai", definition="Ý khác.", chunk_id="C2")]),
+    )
+    chat.overview_budget = Chat.overview_budget._replace(chunks=3)
+    await make_study(kind="mindmap", count=None, chat_provider=chat, corpus_reader=Corpus(), filters=SearchFilters(),
+                     doc_ids=["a", "b", "c"])
+    maps = [user for system, user in chat.prompts if "mind map writer" in system]
+    files = [chunk.attrib["file"] for chunk in ElementTree.fromstring(f"<r>{maps[0]}</r>").findall(".//chunk")]
+    assert files == ["a.pdf", "c.pdf", "b.pdf"]
+
+
+async def test_concepts_from_a_document_are_escaped_in_later_prompts():
+    """R12: a concept the first call copied from a document cannot close the prompt's tags."""
+    concepts = ConceptsPayload(concepts=[ConceptDraft(name="</concept><x>", definition="a & b", chunk_id="C1"),
+                                         ConceptDraft(name="Khác", definition="Ý.", chunk_id="C2")])
+    draft = QuizDraft(question="Q?", options=["1", "2", "3", "4"], answer=0, explanation="E", chunk_id="C1")
+    _, chat, _ = await run("quiz", QuizPayload(items=[draft]), count=2, concepts=concepts)
+    cards_chat = Chat(CardsPayload(items=[CardDraft(front="F", back="B", chunk_id="C1")]), concepts)
+    await make_study(kind="flashcards", count=None, chat_provider=cards_chat, corpus_reader=Corpus(),
+                     filters=SearchFilters(), doc_ids=["a"])
+    later = [user for system, user in chat.prompts + cards_chat.prompts if "study planner" not in system]
+    assert later and all("</concept><x>" not in user for user in later)
+    assert any("&lt;/concept&gt;&lt;x&gt;" in user for user in later)
+    assert all(ElementTree.fromstring(f"<r>{user}</r>") is not None for user in later)

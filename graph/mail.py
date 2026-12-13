@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from xml.sax.saxutils import escape, quoteattr
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, TypeAdapter, field_validator
 
 from graph.citations import missing_figures
 from ingest.tokenizer import VietnameseTokenizer
@@ -22,6 +22,19 @@ _ASK_MAILS = 60  # newest emails listed to the assistant by their summary
 _ASK_BODIES = 4  # of those, the ones closest to the question are also given in full
 _ASK_BODY_CHARS = 1_500
 _MAIL_MENTION = re.compile(r"\s*[\[(]?\bM\d{1,3}\b[\])]?", re.IGNORECASE)
+# Students read dates in Vietnam's time: a mail sent at 01:00 there is still 18:00 UTC of the day before.
+VIETNAM_TIME = timezone(timedelta(hours=7))
+_STAMP = TypeAdapter(datetime)  # reads Postgres stamps such as ".12345+00:00", which fromisoformat on 3.10 does not
+
+
+def local_time(value: datetime | str) -> datetime:
+    """A mail's sent_at in Vietnam's time; a stamp without a zone is taken as UTC."""
+    moment = _STAMP.validate_python(value)
+    return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).astimezone(VIETNAM_TIME)
+
+
+def _sent(mail: dict) -> str:
+    return local_time(mail["sent_at"]).strftime("%Y-%m-%d %H:%M")
 
 
 class MailTask(BaseModel):
@@ -73,12 +86,12 @@ def _one_line(text: str) -> str:
 async def read_mail(mail: MailText, chat: StructuredChatProvider) -> MailDraft:
     draft = await chat.complete_structured(
         system_prompt=load_prompt("mail_extract"),
-        user_prompt=(f"<untrusted_mail sent={quoteattr(mail.sent_at.strftime('%Y-%m-%d %H:%M (%A)'))} "
+        user_prompt=(f"<untrusted_mail sent={quoteattr(local_time(mail.sent_at).strftime('%Y-%m-%d %H:%M (%A)'))} "
                      f"sender={quoteattr(mail.sender)} subject={quoteattr(mail.subject)}>\n"
                      f"{escape(mail.body[:_BODY_CHARS])}\n</untrusted_mail>\n\nWrite the summary and task titles in Vietnamese."),
         schema=MailDraft,
     )
-    sent = mail.sent_at.date()
+    sent = local_time(mail.sent_at).date()
     tasks = [task.model_copy(update={"title": _one_line(task.title), "due": _due(task.due, sent), "done": False})
              for task in draft.tasks if _one_line(task.title)]
     return MailDraft(category=draft.category, course=_one_line(draft.course)[:80],
@@ -109,7 +122,7 @@ async def answer_mail_question(question: str, mails: Sequence[dict], chat: Struc
         tasks = "; ".join(f"{task['title']} ({task.get('kind')}, hạn {task.get('due') or 'không rõ'}"
                           f"{', đã xong' if task.get('done') else ''})" for task in mail.get("tasks") or [])
         body = f"\n<body>{escape(mail['body'][:_ASK_BODY_CHARS])}</body>" if index in full else ""
-        blocks.append(f"<mail id=\"M{index + 1}\" sent={quoteattr(str(mail['sent_at'])[:16])} "
+        blocks.append(f"<mail id=\"M{index + 1}\" sent={quoteattr(_sent(mail))} "
                       f"sender={quoteattr(mail['sender'])} category=\"{mail['category']}\" course={quoteattr(mail['course'])}>"
                       f"\n<subject>{escape(mail['subject'])}</subject>\n<summary>{escape(mail['summary'])}</summary>"
                       f"\n<tasks>{escape(tasks)}</tasks>{body}\n</mail>")
@@ -202,7 +215,7 @@ def related_mails(request: str, mails: Sequence[dict], tokenizer: VietnameseToke
 
 
 def _mail_block(tag: str, mail: dict, content: str) -> str:
-    return (f"<{tag} sent={quoteattr(str(mail['sent_at'])[:16])} sender={quoteattr(mail['sender'])} "
+    return (f"<{tag} sent={quoteattr(_sent(mail))} sender={quoteattr(mail['sender'])} "
             f"subject={quoteattr(mail['subject'])}>\n{escape(content)}\n</{tag}>")
 
 

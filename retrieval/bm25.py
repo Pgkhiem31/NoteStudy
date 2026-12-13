@@ -56,6 +56,7 @@ def compute_exact_bm25_scores(
                     doc_id=doc.doc_id,
                     filename=doc.filename,
                     page_number=doc.page_number,
+                    page_end=doc.page_end,
                     chunk_index=doc.chunk_index,
                     content=doc.content,
                     score=score,

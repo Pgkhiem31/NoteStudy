@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -20,7 +21,22 @@ from retrieval.interfaces import (
     StructuredChatProvider,
     VectorRetriever,
 )
-from retrieval.models import SearchFilters
+from retrieval.models import RerankedChunk, SearchFilters
+
+
+_STAGES = {
+    "route_query": "Đang phân tích câu hỏi",
+    "vector_search": "Đang tìm kiếm trong tài liệu",
+    "rerank_candidates": "Đang xếp hạng đoạn trích",
+    "read_overview": "Đang tổng hợp nội dung",
+    "generate_grounded_answer": "Đang soạn và kiểm tra nguồn",
+    "generate_direct_answer": "Đang soạn câu trả lời",
+}
+
+
+def _chunk_pages(chunks: list[RerankedChunk]) -> list[tuple[str, int]]:
+    return [(chunk.filename, page) for chunk in chunks
+            for page in range(chunk.page_number, (chunk.page_end or chunk.page_number) + 1)]
 
 
 class GraphService:
@@ -61,6 +77,7 @@ class GraphService:
         history: list[dict[str, str]] | None = None,
         filters: SearchFilters | None = None,
         documents: list[DocumentMetadata] | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """Execute a student query and return structured answers, claims, and verified citations."""
         initial_state: GraphState = {
@@ -74,7 +91,21 @@ class GraphService:
         rid = uuid4().hex[:12]
         token = request_id.set(rid)
         try:
-            final_state = await self.app.ainvoke(initial_state)
+            if progress is None:
+                final_state = await self.app.ainvoke(initial_state)
+            else:
+                # Only task starts drive the UI. Task inputs and intermediate states stay private.
+                async for mode, data in self.app.astream(initial_state, stream_mode=["tasks", "values"]):
+                    if mode == "values":
+                        final_state = data
+                    elif "input" in data and data["name"] in _STAGES:
+                        if data["name"] == "rerank_candidates" and not data["input"].get("merged_results"):
+                            continue
+                        if data["name"] == "generate_grounded_answer" and not (
+                            data["input"].get("final_chunks") or data["input"].get("overview_batches")
+                        ):
+                            continue
+                        progress(_STAGES[data["name"]])
         finally:
             request_id.reset(token)
 
@@ -94,8 +125,12 @@ class GraphService:
             "status": final_state.get("status", "ok"),
             # Where the model's context and the reranked candidates came from, best first: lets evals score
             # retrieval apart from the answer.
-            "context_pages": [(c.filename, c.page_number) for c in final_state.get("final_chunks") or []],
-            "candidate_pages": [(c.filename, c.page_number) for c in final_state.get("reranked_results") or []],
+            "context_pages": _chunk_pages(final_state.get("final_chunks") or []),
+            "candidate_pages": _chunk_pages(final_state.get("reranked_results") or []),
+            # One (file, first page, last page) per chunk, best first: retrieval ranks chunks, not the pages they span.
+            "context_spans": [(c.filename, c.page_number, c.page_end or c.page_number) for c in final_state.get("final_chunks") or []],
+            "candidate_spans": [(c.filename, c.page_number, c.page_end or c.page_number)
+                                for c in final_state.get("reranked_results") or []],
         }
 
     async def study(self, *, kind: StudyKind, count: int | None, filters: SearchFilters,

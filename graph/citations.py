@@ -8,6 +8,7 @@ from itertools import groupby
 from unicodedata import combining, normalize
 
 from config.logging import get_logger
+from graph.glossary import vietnamese_names
 from graph.state import AnswerLanguage, ClaimCitation, ClaimItem, SourceCitation
 from ingest.document_extractor import location_unit
 from retrieval.models import PersistedBM25Chunk, RerankedChunk
@@ -40,12 +41,16 @@ def _ascii_words(text: str) -> str:
     return " " + " ".join(re.findall(r"[a-z0-9]+", folded)) + " "
 
 
-def _unsupported_place(claim_text: str, chunks: Sequence[EvidenceChunk]) -> str | None:
+def _unsupported_place(claim_text: str, chunks: Sequence[EvidenceChunk], language: AnswerLanguage) -> str | None:
     claim = _ascii_words(claim_text)
     evidence = None
     for place, spellings in _PLACES.items():
         if any(f" {spelling} " in claim for spelling in spellings):
-            evidence = evidence or _ascii_words(" ".join(chunk.content for chunk in chunks))
+            if evidence is None:
+                excerpts = [chunk.content for chunk in chunks]
+                if language == "vi":
+                    excerpts += [vietnamese_names(excerpt) for excerpt in excerpts]
+                evidence = _ascii_words(" ".join(excerpts))
             if not any(f" {spelling} " in evidence for spelling in spellings):
                 return place
     return None
@@ -88,24 +93,57 @@ def _dates(text: str) -> set[tuple[int, int]]:
     return found
 
 
+def _number_key(number: str) -> str:
+    """Normalize decimal and thousands separators while preserving the sign."""
+    sign = "-" if number[0] in "-−" else ""
+    unsigned = number.lstrip("-−")
+    parts = re.split(r"[.,]", unsigned)
+    thousands = re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", unsigned)
+    mixed = re.fullmatch(r"[1-9]\d{0,2}(?:(?:,\d{3})+\.\d+|(?:\.\d{3})+,\d+)", unsigned)
+    if (len(parts) == 2 and not thousands) or mixed:
+        whole = "".join(parts[:-1]).lstrip("0") or "0"
+        fraction = parts[-1].rstrip("0")
+        return sign + whole + ("." + fraction if fraction else "")
+    return sign + ("".join(parts).lstrip("0") or "0")
+
+
 def _numbers(text: str, *, standalone: bool = False) -> set[str]:
-    """Numbers without thousands or decimal marks and leading zeros: "2,000" and "2.000" -> "2000".
+    """The numbers of the text as _number_key writes them.
 
     standalone leaves out numbers inside names such as "R5", "G2.2" or "C1", which are labels, not figures.
     """
+    # A minus sign is one only when no letter or digit comes before it: "5-7" is a range.
+    sign = r"(?:(?<![^\W_])[-−](?=\d))?"
     # Neither a letter nor a digit may touch the number, or "CSC10014" would yield "14".
-    pattern = r"(?<![^\W_])\d+(?:[.,]\d+)*(?![^\W_])" if standalone else r"\d+(?:[.,]\d+)*"
-    return {re.sub(r"[.,]", "", number).lstrip("0") or "0" for number in re.findall(pattern, text)}
+    pattern = sign + (r"(?<![^\W_])\d+(?:[.,]\d+)*(?![^\W_])" if standalone else r"\d+(?:[.,]\d+)*")
+    return {_number_key(number) for number in re.findall(pattern, text)}
+
+
+# "năm" is five only as a count: not in "năm 2026", "năm học", "hằng năm".
+_YEAR_NAM = re.compile(
+    r"(?<=\d)\s+năm\b|\b(?:(?:hằng|hàng|mỗi|các|nhiều|những|cả)\s+năm|"
+    r"năm(?=\s*\d|\s+(?:học|nay|ngoái|qua|tới|sau|trước)\b))", re.IGNORECASE,
+)
+
+
+_STEP_LABEL = re.compile(r"\b(giai đoạn|bước|step|phase|stage)\s+\d{1,2}\b", re.IGNORECASE)
+# "(1) ... (2) ..." or "1) ..." numbers the items of a list written inside one sentence.
+_INLINE_ITEM = re.compile(r"(?:(?<=^)|(?<=[\s:;,]))\(?\d{1,2}\)(?=\s+\w)")
 
 
 def missing_figures(text: str, evidence: str) -> list[str]:
     """Dates ("10/10") and numbers of the text that the evidence does not state, such as a made-up deadline."""
     lines = "\n".join(_LIST_PREFIX.sub("", line) for line in text.splitlines())  # "1. ..." numbers a list
+    lines = _STEP_LABEL.sub(r"\1", lines)  # "Giai đoạn 1" numbers the stages too
+    lines = _INLINE_ITEM.sub("", lines)
     evidence_dates = _dates(evidence)
     missing = [f"{day}/{month}" for day, month in sorted(_dates(lines) - evidence_dates)]
     # "September 15" supports the 9 of "15 tháng 9".
-    evidence_numbers = _numbers(evidence) | {str(part) for date in evidence_dates for part in date} | {
-        _NUMBER_WORDS[word] for word in re.findall(r"\w+", evidence.casefold()) if word in _NUMBER_WORDS}
+    stated = _numbers(evidence)
+    # "-5 °C" in the evidence also supports "âm 5 độ" (the sign is written as a word); the other way round needs it.
+    evidence_numbers = stated | {number.lstrip("-") for number in stated} | {
+        str(part) for date in evidence_dates for part in date} | {
+        _NUMBER_WORDS[word] for word in re.findall(r"\w+", _YEAR_NAM.sub(" ", evidence).casefold()) if word in _NUMBER_WORDS}
     if not missing:
         missing = sorted(_numbers(lines, standalone=True) - evidence_numbers)
     return missing
@@ -122,9 +160,14 @@ def insufficient_context_message(language: AnswerLanguage) -> str:
     return DETERMINISTIC_INSUFFICIENT_CONTEXT_MESSAGE
 
 
-def _citation_location(filename: str, number: int, language: AnswerLanguage) -> str:
+def _citation_location(filename: str, page_number: int, page_end: int | None, language: AnswerLanguage) -> str:
     unit = location_unit(filename)
-    return f"{_EN_LOCATION_UNITS[unit] if language == 'en' else unit} {number}"
+    if language == "en":
+        unit = _EN_LOCATION_UNITS[unit]
+    if page_end is not None and page_end > page_number:
+        plural = "s" if language == "en" else ""
+        return f"{unit}{plural} {page_number}–{page_end}"
+    return f"{unit} {page_number}"
 
 
 def verify_claims_and_build_citations(
@@ -165,7 +208,7 @@ def verify_claims_and_build_citations(
         if any(not re.search(rf"{_LOCATION_UNIT}\s*{number}(?!\d)", cited_text, re.IGNORECASE)
                for number in _MODEL_LOCATION_NUMBER.findall(claim_text)):
             continue
-        place = _unsupported_place(claim_text + " " + raw.heading, [allowlist[cid] for cid in valid_chunk_ids])
+        place = _unsupported_place(claim_text + " " + raw.heading, [allowlist[cid] for cid in valid_chunk_ids], language)
         if place:
             logger.warning("claim_rejected reason=place_not_in_cited_chunks place=%s", place)
             continue
@@ -177,7 +220,7 @@ def verify_claims_and_build_citations(
         citation_labels: dict[str, None] = {}
         for cid in valid_chunk_ids:
             chunk = allowlist[cid]
-            location = _citation_location(chunk.filename, chunk.page_number, language)
+            location = _citation_location(chunk.filename, chunk.page_number, chunk.page_end, language)
             citation_labels[f"{chunk.filename}, {location}"] = None
             if cid not in used_chunk_ids:
                 used_chunk_ids.append(cid)
@@ -201,27 +244,27 @@ def verify_claims_and_build_citations(
         return [], [], insufficient_context_message(language)
 
     # Build deduplicated sources list in order of appearance
-    sources: list[SourceCitation] = []
-    seen_sources: set[tuple[str, int]] = set()
+    by_page: dict[tuple[str, int, int], SourceCitation] = {}
     for cid in used_chunk_ids:
         chunk = allowlist[cid]
-        key = (chunk.doc_id, chunk.page_number)
-        if key in seen_sources:
+        key = (chunk.doc_id, chunk.page_number, chunk.page_end or chunk.page_number)
+        if key in by_page:
+            by_page[key].passages[cid] = chunk.content
             continue
-        seen_sources.add(key)
         # Extract short preview snippet (first 160 characters)
         snippet = chunk.content[:160].strip().replace("\n", " ")
         if len(chunk.content) > 160:
             snippet += "..."
-        sources.append(
-            SourceCitation(
-                doc_id=chunk.doc_id,
-                filename=chunk.filename,
-                page_number=chunk.page_number,
-                chunk_id=chunk.chunk_id,
-                snippet=snippet,
-            )
+        by_page[key] = SourceCitation(
+            doc_id=chunk.doc_id,
+            filename=chunk.filename,
+            page_number=chunk.page_number,
+            page_end=chunk.page_end,
+            chunk_id=chunk.chunk_id,
+            snippet=snippet,
+            passages={cid: chunk.content},
         )
+    sources = list(by_page.values())
 
     # Format final combined text answer
     claim_paragraphs = []
@@ -238,7 +281,7 @@ def verify_claims_and_build_citations(
     answer_body = "\n\n".join(claim_paragraphs)
 
     source_lines = [
-        f"- {src.filename} ({_citation_location(src.filename, src.page_number, language)})"
+        f"- {src.filename} ({_citation_location(src.filename, src.page_number, src.page_end, language)})"
         for src in sources
     ]
     sources_heading = "Sources" if language == "en" else "Nguồn"

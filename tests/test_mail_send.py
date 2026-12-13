@@ -128,6 +128,27 @@ async def _app(settings, rest, gmail, chat):
                                       headers={"Authorization": "Bearer owner"})
 
 
+def seen(rest):
+    """The version of the newest draft, as the page shows it."""
+    return rest.tables["ns_mail_drafts"][-1]["updated_at"]
+
+
+async def test_approval_needs_the_version_the_student_read(send_settings):
+    """B3: an edit from another tab after the page was read makes the old approval click fail."""
+    rest, sent = FakeRest(), []
+    chat = Chat(ComposedMail(subject="Hỏi bài", body="Kính gửi cô, em hỏi về bài 3. Em cảm ơn cô."))
+    service, client = await _app(send_settings, rest, _gmail(sent), chat)
+    async with service, client:
+        draft = (await client.post("/mail/drafts", json={"instruction": "Hỏi về bài 3", "recipients": ["lan@hcmus.edu.vn"]})).json()
+        await client.patch(f"/mail/drafts/{draft['id']}", json={  # another tab
+            "recipients": ["hacker@evil.test"], "subject": "Hỏi bài", "body": draft["body"]})
+        stale_edit = await client.patch(f"/mail/drafts/{draft['id']}", json={
+            "recipients": draft["recipients"], "subject": "Nội dung mới", "body": draft["body"], "updated_at": draft["updated_at"]})
+        stale = await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True, "updated_at": draft["updated_at"]})
+        fresh = await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True, "updated_at": seen(rest)})
+    assert stale_edit.status_code == stale.status_code == 409 and fresh.json()["status"] == "approved"
+
+
 async def test_a_reply_goes_to_the_original_sender_once_and_only_as_approved(send_settings):
     rest, sent = FakeRest(), []
     chat = Chat(ComposedMail(subject="Xin gia hạn", body="Kính gửi cô,\nEm xin nộp bài 3 trễ hai ngày.\nEm cảm ơn cô."))
@@ -137,8 +158,8 @@ async def test_a_reply_goes_to_the_original_sender_once_and_only_as_approved(sen
         # The recipient is the sender of the replied email, never an address written inside it.
         assert draft["recipients"] == ["lan@hcmus.edu.vn"] and draft["subject"] == "Re: Nộp bài 3"
         assert (await client.post(f"/mail/drafts/{draft['id']}/send", json={"digest": "0" * 64})).status_code == 409
-        assert (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": False})).status_code == 403
-        approved = (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True})).json()
+        assert (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": False, "updated_at": seen(rest)})).status_code == 403
+        approved = (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True, "updated_at": seen(rest)})).json()
         assert approved["status"] == "approved" and approved["digest"] == draft_digest(approved)
         assert (await client.post(f"/mail/drafts/{draft['id']}/send", json={"digest": "f" * 64})).status_code == 409
         done = (await client.post(f"/mail/drafts/{draft['id']}/send", json={"digest": approved["digest"]})).json()
@@ -156,7 +177,7 @@ async def test_an_edit_after_approval_takes_the_approval_back(send_settings):
     service, client = await _app(send_settings, rest, _gmail(sent), chat)
     async with service, client:
         draft = (await client.post("/mail/drafts", json={"instruction": "Hỏi về bài 3", "recipients": ["lan@hcmus.edu.vn"]})).json()
-        approved = (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True})).json()
+        approved = (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True, "updated_at": seen(rest)})).json()
         edited = (await client.patch(f"/mail/drafts/{draft['id']}", json={
             "recipients": ["hacker@evil.test"], "subject": "Hỏi bài", "body": approved["body"]})).json()
         blocked = await client.post(f"/mail/drafts/{draft['id']}/send", json={"digest": approved["digest"]})
@@ -171,7 +192,7 @@ async def test_a_send_google_does_not_confirm_is_never_retried(send_settings, st
     service, client = await _app(send_settings, rest, _gmail(sent, status), chat)
     async with service, client:
         draft = (await client.post("/mail/drafts", json={"instruction": "Hỏi về bài 3", "recipients": ["lan@hcmus.edu.vn"]})).json()
-        approved = (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True})).json()
+        approved = (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True, "updated_at": seen(rest)})).json()
         result = (await client.post(f"/mail/drafts/{draft['id']}/send", json={"digest": approved["digest"]})).json()
         again = await client.post(f"/mail/drafts/{draft['id']}/send", json={"digest": approved["digest"]})
     assert result["status"] == outcome and len(sent) == 1 and again.status_code == 409
@@ -184,10 +205,10 @@ async def test_sending_needs_the_send_permission_and_filled_placeholders(send_se
     service, client = await _app(send_settings, rest, _gmail(sent), chat)
     async with service, client:
         draft = (await client.post("/mail/drafts", json={"instruction": "Xin gia hạn", "recipients": ["lan@hcmus.edu.vn"]})).json()
-        unfilled = await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True})
+        unfilled = await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True, "updated_at": seen(rest)})
         await client.patch(f"/mail/drafts/{draft['id']}", json={"recipients": ["lan@hcmus.edu.vn"], "subject": "Xin gia hạn",
                                                                "body": "Kính gửi cô, em là An."})
-        approved = (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True})).json()
+        approved = (await client.post(f"/mail/drafts/{draft['id']}/approve", json={"confirm": True, "updated_at": seen(rest)})).json()
         refused = await client.post(f"/mail/drafts/{draft['id']}/send", json={"digest": approved["digest"]})
         bad = await client.post("/mail/drafts", json={"instruction": "x", "recipients": ["không phải địa chỉ"]})
     assert unfilled.status_code == 400 and refused.status_code == 409 and sent == [] and bad.status_code == 400
@@ -277,11 +298,14 @@ async def test_an_attachment_is_approved_and_sent_with_the_draft(send_settings):
                                                          "attachments": ["bao_cao.pdf"]})).json()
         url = f"/mail/drafts/{draft['id']}"
         refused = await client.post(url + "/attachments", files={"file": ("virus.exe", b"MZ", "application/octet-stream")})
-        approved = (await client.post(url + "/approve", json={"confirm": True})).json()
+        approved = (await client.post(url + "/approve", json={"confirm": True, "updated_at": seen(rest)})).json()
         # A file added after approval takes the approval back.
         attached = (await client.post(url + "/attachments", files={"file": ("bao_cao.pdf", report, "application/pdf")})).json()
         stale = await client.post(url + "/send", json={"digest": approved["digest"]})
-        approved = (await client.post(url + "/approve", json={"confirm": True})).json()
+        unseen = await client.post(url + "/approve", json={"confirm": True, "updated_at": attached["updated_at"]})
+        assert unseen.status_code == 409
+        approved = (await client.post(url + "/approve", json={
+            "confirm": True, "updated_at": attached["updated_at"], "attachment_ids": [attached["attachments"][0]["id"]]})).json()
         rest.tables["ns_mail_attachments"][0]["content"] = "\\x" + b"swapped".hex()  # bytes changed behind the digest
         tampered = await client.post(url + "/send", json={"digest": approved["digest"]})
         rest.tables["ns_mail_attachments"][0]["content"] = "\\x" + report.hex()

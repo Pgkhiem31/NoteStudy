@@ -80,7 +80,7 @@ export function App() {
   let page;
   if (ready && session && route.page === "mail") page = <MailWorkspace key={session.user.id} view={route.view} />;
   else if (ready && session && route.page === "note") {
-    page = <NoteWorkspace key={session.user.id + route.noteId} noteId={route.noteId} view={route.view} />;
+    page = <NoteWorkspace key={session.user.id + ":" + route.noteId} userId={session.user.id} noteId={route.noteId} view={route.view} />;
   } else if (ready && session && route.page === "notes") {
     page = <>
       <header className="app-header">

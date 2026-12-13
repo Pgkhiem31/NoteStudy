@@ -110,6 +110,8 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
     saved = []
     study_deletes = []
     saving_fails = False
+    study_save_status = 404
+    prune_fails = False
     word = filename.endswith(".docx")
     content = _bytes(_word()) if word else PDF.read_bytes()
     embedder = MockEmbeddingProvider()
@@ -161,13 +163,15 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
             params = request.url.params
             if method == "POST":
                 if saving_fails:
-                    return httpx.Response(404, json={"message": "relation does not exist"})
+                    return httpx.Response(study_save_status, json={"message": "relation does not exist"})
                 data = json.loads(request.content)
                 assert data["note_id"] == NOTE and data["kind"] == data["result"]["kind"]
                 saved.append({**data, "id": len(saved) + 1, "created_at": stamp})
                 return httpx.Response(201, json=[saved[-1]])
             assert "id" in params or params["note_id"] == f"eq.{NOTE}"
             if method == "DELETE":
+                if prune_fails:
+                    return httpx.Response(401, json={"message": "JWT expired"})
                 study_deletes.append(dict(params))
                 return httpx.Response(204)
             if "offset" in params:  # the rows past the newest ones kept
@@ -223,13 +227,27 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
             answer = await client.post(f"/notes/{NOTE}/ask", json={"question": f"Nội dung {filename} là gì?"})
             assert answer.status_code == 200
             assert {source["filename"] for source in answer.json()["answer"]["sources"]} == {filename}
+            streamed = await client.post(f"/notes/{NOTE}/ask?stream=true", json={"question": f"Nội dung {filename} là gì?"})
+            events = [json.loads(line) for line in streamed.text.splitlines() if line]
+            assert [e["text"] for e in events if e["type"] == "stage"] == [
+                "Đang phân tích câu hỏi", "Đang tìm kiếm trong tài liệu", "Đang xếp hạng đoạn trích",
+                "Đang soạn và kiểm tra nguồn", "Đang lưu câu trả lời"]
+            assert events[-1]["type"] == "done"
+            final = events[-1]["exchange"]["answer"]
+            assert final["sources"] == answer.json()["answer"]["sources"]
+            assert [e["text"] for e in events if e["type"] == "part"] == [
+                c["text"] + " " + c["inline_tag"] for c in final["claims"]]
+            assert final["claims"] and final["sources"][0]["passages"]
+            assert (await client.post(f"/notes/{NOTE}/ask?stream=true",
+                                      json={"question": "Hỏi", "doc_ids": ["f" * 64]})).status_code == 400
             outside = await client.post(f"/notes/{NOTE}/ask", json={"question": "Hỏi", "doc_ids": ["f" * 64]})
             assert outside.status_code == 400  # a file of another note
             cards = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "count": 3})
             assert cards.status_code == 200
             assert cards.json()["id"] == 1
+            page = 1 if word else 2
             assert cards.json()["result"]["cards"] == [{"front": "Hỏi", "back": "Đáp",
-                                                        "source": {"filename": filename, "page_number": 1 if word else 2}}]
+                                                        "source": {"filename": filename, "page_number": page, "page_end": page}}]
             kept = await client.get(f"/notes/{NOTE}/study")  # saved: it is still there after a reload
             assert [(entry["id"], entry["result"]["kind"]) for entry in kept.json()] == [(1, "flashcards")]
             assert (await client.delete(f"/notes/{NOTE}/study/1")).status_code == 204
@@ -240,11 +258,18 @@ async def test_private_upload_indexes_and_answers_with_scoped_user_token(test_se
             assert kept_answer.json()["answer"]["answer"]
             unsaved = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards"})
             assert unsaved.status_code == 200 and unsaved.json()["id"] == 0 and unsaved.json()["result"]["cards"]
+            study_save_status = 401  # the session expired while the cards were made: still returned, as unsaved
+            expired = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards"})
+            assert expired.status_code == 200 and expired.json()["id"] == 0
             saving_fails = False
             saved.clear()
             saved.extend({"id": number} for number in range(1, 32))  # the 31st save pushes the oldest two out
             await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards"})
             assert study_deletes[-1] == {"id": "in.(1,2)"}
+            prune_fails = True  # saved, then the cleanup failed: still reported as saved
+            pruned = await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards"})
+            assert pruned.status_code == 200 and pruned.json()["id"] == len(saved)
+            prune_fails = False
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "flashcards", "doc_ids": ["f" * 64]})).status_code == 400
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "poem"})).status_code == 400
             assert (await client.post(f"/notes/{NOTE}/study", json={"kind": "quiz", "count": 99})).status_code == 400

@@ -30,7 +30,7 @@ from graph.state import (
     RewriteResult,
     RouteDecision,
 )
-from ingest.adaptive_chunker import is_contents_page_chunk
+from ingest.adaptive_chunker import is_table_of_contents
 from ingest.document_extractor import document_extension, location_unit
 from prompts.loader import load_prompt
 from retrieval.interfaces import (
@@ -49,6 +49,8 @@ _OVERVIEW_REDUCE_LIMIT = 16  # ideas kept per file, shared evenly by its batches
 _OVERVIEW_READ_LIMIT = 400  # chunks read per document; batches are then spread over the whole document
 # Router, rewrite and direct answers need the gist of a past answer; five summaries of ~7k chars overflow num_ctx.
 _HISTORY_ANSWER_CHARS = 1_500
+# A past question may be up to 8,000 characters (a pasted text); five of them alone would fill num_ctx.
+_HISTORY_QUESTION_CHARS = 2_000  # a typed question stays whole; a pasted text is cut
 _VI_DOCUMENT_SUMMARY = re.compile(
     r"(?:(?:bạn )?hãy )?(?:tóm tắt (?:(?:những |các |toàn bộ )?ý chính (?:có )?(?:trong |của |trên )?)?"
     r"(?:tài liệu|file|tệp)(?: này)?|nêu toàn bộ ý chính)[.!?]*"
@@ -81,7 +83,11 @@ def _pack_overview_batches(chunks: Sequence[PersistedBM25Chunk],
 
 
 def _share_overview_batches(needs: Sequence[int], total: int) -> list[int]:
-    """Split the batch budget across documents: small ones take what they need, large ones split the rest."""
+    """Split the batch budget across documents: small ones take what they need, large ones split the rest.
+
+    With more documents than batches each gets one batch: a few calls over budget beats leaving files out."""
+    if len(needs) > total:
+        return [min(1, need) for need in needs]
     shares = [0] * len(needs)
     remaining = total
     order = sorted(range(len(needs)), key=lambda index: needs[index])
@@ -191,7 +197,11 @@ def _format_history_xml(history: list[dict[str, str]] | None, max_turns: int = 1
     for turn in recent:
         user = turn.get("role") == "user"
         role = "Sinh viên" if user else "Trợ lý NoteStudy"
-        content = escape(turn.get("content", "") if user else _without_sources(turn.get("content", ""))[:_HISTORY_ANSWER_CHARS])
+        text = turn.get("content", "") if user else _without_sources(turn.get("content", ""))
+        limit = _HISTORY_QUESTION_CHARS if user else _HISTORY_ANSWER_CHARS
+        content = escape(text[:limit + 1])
+        if len(content) > limit:
+            content = re.sub(r"&[a-z]*\Z", "", content[:limit]) + "…"
         lines.append(f"{role}: {content}")
     lines.append("</untrusted_history>")
     return "\n".join(lines)
@@ -208,9 +218,12 @@ def _format_pdf_context_xml(chunks: Mapping[str, EvidenceChunk], use_vietnamese_
 
     lines = ["<untrusted_pdf_context>"]
     for citation_id, chunk in chunks.items():
+        page = str(chunk.page_number)
+        if chunk.page_end is not None and chunk.page_end > chunk.page_number:
+            page += f"-{chunk.page_end}"
         lines.append(
             f'<chunk id={quoteattr(citation_id)} file={quoteattr(chunk.filename)} '
-            f'page="{chunk.page_number}" unit={quoteattr(location_unit(chunk.filename))}>\n'
+            f'page="{page}" unit={quoteattr(location_unit(chunk.filename))}>\n'
             f"{escape(vietnamese_names(chunk.content) if use_vietnamese_names else chunk.content)}\n"
             f"</chunk>"
         )
@@ -340,6 +353,8 @@ def build_notestudy_graph(
                 ids = resolve_document(state["rewritten_question"], state["documents"], strict=False)
             if len(ids) == 1:
                 filters = filters.model_copy(update={"doc_id": next(iter(ids))})
+            elif ids:  # several files named: only those, not every ticked file
+                filters = filters.model_copy(update={"doc_ids": sorted(ids)})
         log_stage_event(logger, "apply_metadata_filter", extra={"is_filtered": filters.has_active_filters()})
         return {"metadata_filter": filters}
 
@@ -437,7 +452,10 @@ def build_notestudy_graph(
         keyword_results = state.get("bm25_results") or []
         queries = search_queries(state)
         english = state.get("english_query")
-        if english in queries and len(vector_results) == len(keyword_results) == len(queries):
+        # Only a separate English search is dropped: when the router echoes the question, its list is the question's.
+        own = {state["rewritten_question"], state["question"].strip(), *state.get("extra_queries", [])}
+        if (english and english not in own and english in queries
+                and len(vector_results) == len(keyword_results) == len(queries)):
             # The English rendering finds English material; on Vietnamese material it only crowds out good matches.
             index = queries.index(english)
             first_hits = [chunk.content for chunk in (vector_results[0][:5] + keyword_results[0][:5])]
@@ -462,12 +480,14 @@ def build_notestudy_graph(
             log_stage_event(logger, "rerank_candidates", counts={"reranked_chunks": 0})
             return {"reranked_results": []}
 
+        scored = not isinstance(reranker, NoOpReranker)
         try:
             reranked = await reranker.rerank(query=query, chunks=fused, top_n=len(fused))
         except ExternalServiceError as error:
             # Cohere out of quota or unreachable: the RRF order still answers, as it did before reranking.
             logger.warning("rerank_skipped reason=%s", error.log_message)
             reranked = await NoOpReranker().rerank(query=query, chunks=fused, top_n=len(fused))
+            scored = False
         scores = [chunk.rerank_score for chunk in reranked]
         log_stage_event(
             logger,
@@ -475,14 +495,15 @@ def build_notestudy_graph(
             counts={"reranked_chunks": len(reranked)},
             rerank_scores=scores,
         )
-        return {"reranked_results": reranked}
+        return {"reranked_results": reranked, "rerank_scored": scored}
 
     def select_context(state: GraphState) -> dict[str, list[RerankedChunk]]:
-        threshold = settings.rerank_score_threshold
+        # The threshold is on the reranker's scale; RRF scores (about 0.03) would all fall under it.
+        threshold = settings.rerank_score_threshold if state.get("rerank_scored") else None
         final_chunks = [
             chunk for chunk in state.get("reranked_results", [])
             # Contents pages match many queries lexically but carry no facts to cite (overview and study still read them).
-            if (threshold is None or chunk.rerank_score >= threshold) and not is_contents_page_chunk(chunk.content)
+            if (threshold is None or chunk.rerank_score >= threshold) and not is_table_of_contents(chunk.content)
         ][:settings.rerank_top_n]
         log_stage_event(logger, "select_context", counts={"final_chunks": len(final_chunks)})
         return {"final_chunks": final_chunks}
@@ -559,7 +580,7 @@ def build_notestudy_graph(
         for batch in batches if overview else []:
             batches_per_doc[batch[0].doc_id] = batches_per_doc.get(batch[0].doc_id, 0) + 1
         claims: list[ClaimItem] = []
-        seen_text: set[str] = set()
+        seen_text: set[tuple[str, str]] = set()  # per file: two files may state the same idea
         batch_error: ExternalServiceError | ValueError | None = None
         answered_batches = 0
         calls = asyncio.Semaphore(budget.parallel if overview else 1)
@@ -620,7 +641,7 @@ def build_notestudy_graph(
                 if overview and kept == max_ideas:
                     break
                 chunk_ids = [citation_chunks[cid].chunk_id for cid in claim.chunk_ids if cid in citation_chunks]
-                text_key = " ".join(claim.text.casefold().split())
+                text_key = (batch[0].doc_id, " ".join(claim.text.casefold().split()))
                 if overview and (not chunk_ids or text_key in seen_text):
                     continue
                 claims.append(claim.model_copy(update={"chunk_ids": chunk_ids}))

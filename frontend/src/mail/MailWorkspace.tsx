@@ -1,6 +1,6 @@
 import { AppNav, mailHref } from "../AppNav";
 import type { MailView } from "../AppNav";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, connectMail, disconnectMail, getMailbox, setMailSenders, setMailTasks } from "../api";
 import type { Mail, MailDraft, MailTask, Mailbox, Provider } from "../api";
@@ -28,6 +28,7 @@ export function MailWorkspace({ view }: { view: MailView }) {
   const [leaving, setLeaving] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [replyTo, setReplyTo] = useState<Mail | null>(null);
+  const pendingTasks = useRef(new Map<number, { tasks: MailTask[]; saved: MailTask[]; queue: Promise<void> }>());
   const [fresh, setFresh] = useState<ReadonlySet<number>>(new Set());
   const { box: latest, unseen, syncing, error: syncError } = useMailState();
 
@@ -87,20 +88,36 @@ export function MailWorkspace({ view }: { view: MailView }) {
     }
   }
 
-  async function saveTasks(mail: Mail, tasks: MailTask[]) {
-    const put = (next: Mail) => setBox((current) => current && { ...current, mails: current.mails.map((item) => item.id === mail.id ? next : item) });
-    put({ ...mail, tasks });
-    try {
-      await setMailTasks(mail.id, tasks);
-    } catch (failure) {
-      setError(errorText(failure));
-      put(mail);
-    }
+  // Send full lists in order. If an older write fails, the newest list still carries its edits.
+  function queueTasks(mail: Mail, change: (tasks: MailTask[]) => MailTask[]) {
+    const pending = pendingTasks.current.get(mail.id) ?? { tasks: mail.tasks, saved: mail.tasks, queue: Promise.resolve() };
+    const show = (tasks: MailTask[]) => {
+      pending.tasks = tasks;
+      setBox((current) => current && { ...current, mails: current.mails.map((item) => item.id === mail.id ? { ...item, tasks } : item) });
+    };
+    const tasks = change(pending.tasks);
+    show(tasks);
+    const run = pending.queue.then(async () => {
+      if (pending.tasks !== tasks) return;
+      try {
+        pending.saved = (await setMailTasks(mail.id, tasks)).tasks;
+      } catch (failure) {
+        if (pending.tasks === tasks) {
+          setError(errorText(failure));
+          show(pending.saved);
+        }
+      }
+    });
+    pending.queue = run;
+    pendingTasks.current.set(mail.id, pending);
+    void run.then(() => { if (pending.queue === run) pendingTasks.current.delete(mail.id); });
   }
 
+  const saveTasks = (mail: Mail, tasks: MailTask[]) => queueTasks(mail, () => tasks);
+
   function toggleTask(mail: Mail, index: number) {
-    const tasks = mail.tasks.map((task, at) => at === index ? { ...task, done: !task.done } : task);
-    void saveTasks(mail, tasks);
+    const flip = (tasks: MailTask[]) => tasks.map((task, at) => at === index ? { ...task, done: !task.done } : task);
+    queueTasks(mail, flip);
   }
 
   function putDraft(id: number, next: MailDraft | null) {

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { ApiError, deleteStudy, documentLocationUnit, listStudy, study } from "./api";
+import { ApiError, deleteStudy, documentLocation, listStudy, study } from "./api";
 import type { Provider, StudyEntry, StudyKind, StudyResult, StudySource } from "./api";
 import { ButtonLabel, LoadingStatus } from "./Loading";
 import { Mindmap } from "./Mindmap";
 import { ActionDialog } from "./NoteManagement";
 import { MathText } from "./MathText";
+import { progressKey, readProgress, saveProgress } from "./progress";
 
 const kinds: { kind: StudyKind; label: string; hint: string; counts: number[] }[] = [
   { kind: "quiz", label: "Quiz", hint: "Câu hỏi trắc nghiệm có giải thích", counts: [3, 5, 10] },
@@ -13,7 +14,7 @@ const kinds: { kind: StudyKind; label: string; hint: string; counts: number[] }[
   { kind: "mindmap", label: "Mindmap", hint: "Sơ đồ các chủ đề chính", counts: [] },
 ];
 
-const where = ({ filename, page_number }: StudySource) => `${filename}, ${documentLocationUnit(filename)} ${page_number}`;
+const where = (source: StudySource) => `${source.filename}, ${documentLocation(source)}`;
 const dateFormat = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 const FLIP_MS = 600;
 
@@ -24,11 +25,28 @@ function describe(result: StudyResult) {
   return `${size} · ${files} tệp`;
 }
 
-function Quiz({ items }: { items: StudyResult["quiz"] }) {
-  const [picked, setPicked] = useState<Record<number, number>>({});
-  const done = Object.keys(picked).length === items.length;
+function useProgress(storage: string, size: number, quiz?: StudyResult["quiz"]) {
+  const [progress, setProgress] = useState(() => readProgress(storage, size, quiz));
+  const [saved, setSaved] = useState(true);
+  function update(items: Record<number, number>, position = 0) {
+    setProgress({ items, position });
+    setSaved(saveProgress(storage, size, { items, position }));
+  }
+  const warning = !saved && <p className="doc-meta" role="status">Trình duyệt không lưu được tiến độ vừa thay đổi.</p>;
+  return { ...progress, update, warning };
+}
+
+function Quiz({ items, storage }: { items: StudyResult["quiz"]; storage: string }) {
+  const { items: picked, update, warning } = useProgress(storage, items.length, items);
+  const completed = Object.keys(picked).length;
+  const done = completed === items.length;
   const right = items.filter((item, index) => picked[index] === item.answer).length;
   return <div className="study-quiz">
+    <div className="study-progress">
+      <span role="status">Đã trả lời {completed}/{items.length} câu</span>
+      <button type="button" className="btn btn-quiet" disabled={!completed} onClick={() => update({})}>Làm lại</button>
+    </div>
+    {warning}
     {items.map((item, index) => {
       const choice = picked[index];
       return <fieldset key={index} className="study-question" disabled={choice !== undefined}>
@@ -36,7 +54,7 @@ function Quiz({ items }: { items: StudyResult["quiz"] }) {
         {item.options.map((option, optionIndex) => {
           const state = choice === undefined ? "" : optionIndex === item.answer ? " correct" : optionIndex === choice ? " wrong" : "";
           return <button type="button" key={optionIndex} className={"study-option" + state}
-            onClick={() => setPicked((current) => ({ ...current, [index]: optionIndex }))}>
+            onClick={() => update({ ...picked, [index]: optionIndex })}>
             <span className="study-option-key" aria-hidden="true">{"ABCD"[optionIndex]}</span><MathText text={option} />
             {state && <span className="sr-only">{state === " correct" ? " (đáp án đúng)" : " (bạn đã chọn)"}</span>}
           </button>;
@@ -47,13 +65,13 @@ function Quiz({ items }: { items: StudyResult["quiz"] }) {
         </p>}
       </fieldset>;
     })}
-    {done && <p className="study-score" role="status">Bạn đúng {right}/{items.length} câu.{" "}
-      <button type="button" className="btn btn-quiet" onClick={() => setPicked({})}>Làm lại</button></p>}
+    {done && <p className="study-score" role="status">Bạn đúng {right}/{items.length} câu.</p>}
   </div>;
 }
 
-function Cards({ items }: { items: StudyResult["cards"] }) {
-  const [index, setIndex] = useState(0);
+function Cards({ items, storage }: { items: StudyResult["cards"]; storage: string }) {
+  const { items: known, position, update, warning } = useProgress(storage, items.length);
+  const [index, setIndex] = useState(position);
   const [back, setBack] = useState(false);
   const pending = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(pending.current), []);
@@ -61,11 +79,22 @@ function Cards({ items }: { items: StudyResult["cards"] }) {
   // A card that is turned over turns back first, then the next one appears, so its answer is never seen early.
   const go = (next: number) => {
     window.clearTimeout(pending.current);
+    update(known, next);
     if (!back) { setIndex(next); return; }
     setBack(false);
     pending.current = window.setTimeout(() => setIndex(next), FLIP_MS / 2);
   };
   return <div className="study-cards">
+    <div className="study-progress">
+      <span role="status">Đã nhớ {Object.keys(known).length}/{items.length} thẻ</span>
+      <button type="button" className="btn btn-quiet" onClick={() => {
+        window.clearTimeout(pending.current);
+        setBack(false);
+        setIndex(0);
+        update({});
+      }}>Học lại</button>
+    </div>
+    {warning}
     <button type="button" className={"flashcard" + (back ? " is-back" : "")} style={{ "--flip": FLIP_MS + "ms" } as CSSProperties}
       aria-label={back ? "Mặt sau. Bấm để lật lại" : "Mặt trước. Bấm để xem đáp án"} onClick={() => setBack(!back)}>
       <span className="flashcard-inner">
@@ -81,6 +110,13 @@ function Cards({ items }: { items: StudyResult["cards"] }) {
         </span>
       </span>
     </button>
+    <button type="button" className="btn btn-secondary" aria-pressed={!!known[index]} disabled={position !== index}
+      onClick={() => {
+        const next = { ...known };
+        if (next[index]) delete next[index];
+        else next[index] = 1;
+        update(next, index);
+      }}>{known[index] ? "Đã nhớ ✓" : "Đánh dấu đã nhớ"}</button>
     <div className="study-cards-nav">
       <button type="button" className="btn btn-secondary" disabled={index === 0} onClick={() => go(index - 1)}>Thẻ trước</button>
       <span className="doc-meta">{index + 1} / {items.length}</span>
@@ -89,7 +125,8 @@ function Cards({ items }: { items: StudyResult["cards"] }) {
   </div>;
 }
 
-export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount, hidden }: {
+export function StudyPanel({ userId, noteId, provider, onProvider, docIds, documentCount, hidden }: {
+  userId: string;
   noteId: string; provider: Provider; onProvider: (provider: Provider) => void; docIds?: string[]; documentCount: number;
   hidden: boolean;
 }) {
@@ -109,7 +146,11 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
     setHistoryState("loading");
     listStudy(noteId, request.signal).then((saved) => {
       if (request.signal.aborted) return;
-      setEntries((current) => [...current.filter((entry) => entry.id < 0), ...saved]);
+      // Kept: items made while the list was loading (saved or not), which the list may not hold yet.
+      setEntries((current) => {
+        const listed = new Set(saved.map((entry) => entry.id));
+        return [...current.filter((entry) => !listed.has(entry.id)), ...saved];
+      });
       setHistoryState("ready");
     }).catch(() => { if (!request.signal.aborted) setHistoryState("failed"); });
     return () => request.abort();
@@ -119,6 +160,7 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
   const count = counts[kind] ?? current.counts[1];
   const ofKind = entries.filter((entry) => entry.result.kind === kind);
   const shown = ofKind.find((entry) => entry.id === picked[kind]) ?? ofKind[0];
+  const storage = shown ? progressKey(userId, noteId, shown) : "";
 
   async function generate() {
     setBusy(true);
@@ -127,7 +169,7 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
       const made = await study(noteId, kind, count, provider, docIds);
       // The server answers id 0 when the material could not be saved; it stays on this page under its own id.
       const entry = made.id === 0 ? { ...made, id: --unsaved.current } : made;
-      setEntries((all) => [entry, ...all]);
+      setEntries((all) => [entry, ...all.filter((existing) => existing.id !== entry.id)]);
       setPicked((all) => ({ ...all, [kind]: entry.id }));
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : "Không thể kết nối đến máy chủ NoteStudy.");
@@ -180,8 +222,10 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
       {busy && <LoadingStatus className="message-card assistant-msg answer-loading" label={"Đang tạo " + current.label} />}
       {shown && !busy && <section className="message-card assistant-msg study-result" aria-label={current.label}>
         {shown.id < 0 && <p className="status-bar error" role="status">Bài này chưa được lưu vào lịch sử nên sẽ mất khi bạn tải lại trang. Hãy thử tạo lại sau.</p>}
-        {kind === "quiz" && <Quiz key={shown.id} items={shown.result.quiz} />}
-        {kind === "flashcards" && <Cards key={shown.id} items={shown.result.cards} />}
+        {kind === "quiz" && <Quiz key={storage || shown.id} storage={storage} items={shown.result.quiz} />}
+        {kind === "flashcards" && shown.result.requested_count != null && shown.result.cards.length < shown.result.requested_count &&
+          <p className="doc-meta" role="status">Đã tạo {shown.result.cards.length}/{shown.result.requested_count} thẻ có nguồn hợp lệ.</p>}
+        {kind === "flashcards" && <Cards key={storage || shown.id} storage={storage} items={shown.result.cards} />}
         {kind === "mindmap" && <Mindmap key={shown.id} result={shown.result} />}
         <p className="doc-meta">Tạo từ {shown.result.excerpts} đoạn rải đều trong các tài liệu đã chọn.</p>
       </section>}
@@ -189,6 +233,7 @@ export function StudyPanel({ noteId, provider, onProvider, docIds, documentCount
     {removing && <ActionDialog title="Xóa bài ôn tập này?" description={"Bài tạo lúc " + dateFormat.format(new Date(removing.created_at)) + " (" + describe(removing.result) + ") sẽ bị xóa khỏi lịch sử."}
       danger submitLabel="Xóa" onClose={() => setRemoving(null)} onSubmit={async () => {
         await deleteStudy(noteId, removing.id);
+        saveProgress(progressKey(userId, noteId, removing), 0);
         setEntries((all) => all.filter((entry) => entry.id !== removing.id));
       }} />}
   </div>;

@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiến trúc hệ thống NoteStudy</title>
+<meta name="claude:search" content="Sơ đồ kiến trúc hệ thống của NoteStudy, ứng dụng học tập hỏi đáp tài liệu bằng Hybrid RAG. Trang trình bày ba góc nhìn: người dùng, nhà tuyển dụng và kỹ sư, gồm sơ đồ tổng thể, luồng hỏi đáp LangGraph, dữ liệu Supabase và cách triển khai. Giống một bản system design hay architecture overview cho portfolio.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#0b0b0b,#f2f2f2);--mute:light-dark(#555,#a8a8a8);--line:light-dark(#d9d9d9,#2c2c2c);--mint:#b8f5d0;--mintink:light-dark(#0b0b0b,#b8f5d0);--panel:light-dark(#fff,#141414)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-size:.9em}html{scroll-padding-top:72px}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,5vw,50px)}h2{font-size:clamp(26px,3.4vw,38px)}h3{font-size:19px;margin-bottom:6px}
+.w{max-width:1240px;margin:0 auto;padding:0 clamp(16px,3vw,32px)}
+header{background:var(--mint);color:#0b0b0b;padding:44px 0 36px}
+header p{max-width:62ch;font-size:17px;margin:14px 0 0}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 28px;margin-top:30px}
+.figs b{display:block;font:700 clamp(30px,4vw,44px)/1 "Space Grotesk",sans-serif}
+.figs span{font-size:14px}
+nav{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .w{display:flex;gap:6px;overflow-x:auto}
+nav a{flex:none;padding:13px 12px;color:var(--ink);text-decoration:none;font-weight:600;font-size:15px;border-bottom:3px solid transparent}
+nav a:hover,nav a:focus-visible{border-color:var(--ink);outline:none}
+@media(max-width:900px){nav{position:static}}
+section{padding:56px 0;border-bottom:1px solid var(--line)}
+.lead{color:var(--mute);max-width:70ch;margin:12px 0 28px;font-size:17px}
+figure{margin:0}figcaption{color:var(--mute);font-size:14px;margin-top:10px;max-width:80ch}
+svg.d{width:100%;height:auto;display:block;color:var(--ink);font-family:Inter,sans-serif}
+.d rect{fill:var(--panel);stroke:currentColor;stroke-width:1.3}
+.d rect.b{fill:none;stroke-dasharray:6 5;stroke:var(--mute)}
+.d rect.m{fill:var(--mint);stroke:#0b0b0b}.d .m+text,.d text.mk{fill:#0b0b0b}
+.d rect.o{stroke-dasharray:5 4}
+.d text{fill:currentColor;font-size:12.5px}.d text.t{font-weight:600;font-size:14px}.d text.s{fill:var(--mute);font-size:11.5px}
+.d text.mk{font-size:11.5px}
+.d path,.d line{fill:none;stroke:currentColor;stroke-width:1.3}
+.d .lb{fill:var(--mute);font-size:11px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:28px}
+.flow{list-style:none;padding:0;margin:14px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;counter-reset:s}
+.flow li{border:1.3px solid var(--ink);padding:12px 12px 14px;background:var(--panel);counter-increment:s;position:relative}
+.flow li::before{content:counter(s);font:700 13px "Space Grotesk",sans-serif;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--mint);color:#0b0b0b;margin-bottom:8px}
+.flow b{display:block;font-size:15px}.flow span{font-size:14px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:11px 12px;border-bottom:1px solid var(--line)}
+th{font-family:"Space Grotesk",sans-serif;font-size:15px;border-bottom:2px solid var(--ink)}
+td:first-child{font-weight:600;width:22%}td:last-child{width:24%}
+td code,li code{background:light-dark(#f1f1f1,#1d1d1d);padding:1px 4px}
+.note{background:var(--mint);color:#0b0b0b;padding:16px 18px;margin-top:22px;max-width:80ch}
+ul.lim{padding-left:20px;max-width:80ch}ul.lim li{margin:8px 0}
+footer{padding:28px 0 40px;color:var(--mute);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;width:auto!important}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:400}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header><div class="w">
+<h1>NoteStudy: hỏi đáp tài liệu học tập có trích dẫn, chạy trên Hybrid RAG và LangGraph</h1>
+<p>Sinh viên tải PDF, Word, PowerPoint vào từng Note, hỏi bằng tiếng Việt và nhận câu trả lời kèm nguồn tới từng trang. Cùng dữ liệu đó sinh quiz, flashcard, mindmap. Một hộp thư học tập kết nối Gmail để trích hạn nộp và soạn thư.</p>
+<div class="figs">
+<div><b>33/37</b><span>câu eval đạt với qwen3:4b, từ chối đúng 4/4 câu ngoài tài liệu</span></div>
+<div><b>≈94%</b><span>recall ngữ cảnh, MRR 0,79</span></div>
+<div><b>230</b><span>test pytest đạt ở lần ghi gần nhất (12/12/2026)</span></div>
+<div><b>11</b><span>bước LangGraph, hai nhánh tìm kiếm chạy song song</span></div>
+</div>
+</div></header>
+
+<nav aria-label="Các phần"><div class="w">
+<a href="#tong-the">Tổng thể</a><a href="#nguoi-dung">Người dùng</a><a href="#tuyen-dung">Nhà tuyển dụng</a><a href="#ky-su">Kỹ sư</a><a href="#trien-khai">Triển khai</a><a href="#gioi-han">Giới hạn</a>
+</div></nav>
+
+<section id="tong-the"><div class="w">
+<h2>Một tiến trình FastAPI điều phối mọi việc; dữ liệu nằm ở Supabase, mô hình ở Gemini hoặc Ollama</h2>
+<p class="lead">Trình duyệt đăng nhập thẳng với Supabase Auth rồi gửi JWT cho FastAPI. Máy chủ dùng chính phiên đó để đọc ghi Postgres, nên quy tắc RLS chặn truy cập chéo tài khoản ngay ở cơ sở dữ liệu.</p>
+<figure>
+<svg class="d" viewBox="0 0 1000 460" role="img" aria-label="Sơ đồ tổng thể: trình duyệt gọi FastAPI; FastAPI gọi các mô-đun ingest, LangGraph, hộp thư; tầng retrieval nối Supabase, Gemini, Cohere và Ollama; FastAPI gọi Gmail API.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" stroke="none"/></marker></defs>
+<!-- browser + user -->
+<rect x="20" y="60" width="180" height="110" rx="6"/>
+<text class="t" x="110" y="92" text-anchor="middle">Trình duyệt</text>
+<text x="110" y="114" text-anchor="middle">React 19 · TypeScript</text>
+<text class="s" x="110" y="134" text-anchor="middle">Note · Ôn tập · Hộp thư</text>
+<text class="s" x="110" y="152" text-anchor="middle">KaTeX hiển thị công thức</text>
+<circle cx="110" cy="272" r="14" fill="none" stroke="currentColor" stroke-width="1.3"/>
+<path d="M84,322 Q110,284 136,322"/>
+<text class="t" x="110" y="346" text-anchor="middle">Sinh viên</text>
+<line x1="110" y1="256" x2="110" y2="172" marker-end="url(#a1)"/>
+<text class="lb" x="118" y="220">dùng</text>
+<!-- auth route -->
+<path d="M110,60 V10 H992 V150 H982" marker-end="url(#a1)"/>
+<text class="lb" x="120" y="28">đăng nhập trực tiếp với Supabase Auth</text>
+<!-- server boundary -->
+<rect class="b" x="250" y="40" width="440" height="410"/>
+<text class="s" x="262" y="440">Máy chủ: một tiến trình FastAPI + Ollama trên cùng máy</text>
+<line x1="200" y1="88" x2="278" y2="88" marker-end="url(#a1)"/>
+<text class="lb" x="206" y="80">HTTPS</text><text class="lb" x="206" y="104">JWT</text>
+<rect x="280" y="60" width="380" height="56" rx="6"/>
+<text class="t" x="470" y="84" text-anchor="middle">FastAPI</text>
+<text class="s" x="470" y="104" text-anchor="middle">xác thực JWT · kiểm quyền Note · lập chỉ mục nền</text>
+<rect x="280" y="150" width="120" height="80" rx="6"/>
+<text class="t" x="340" y="180" text-anchor="middle">ingest/</text>
+<text class="s" x="340" y="198" text-anchor="middle">trích xuất</text>
+<text class="s" x="340" y="214" text-anchor="middle">chia đoạn</text>
+<rect class="m" x="410" y="150" width="120" height="80" rx="6"/>
+<text class="t mk" x="470" y="180" text-anchor="middle" style="font-size:14px;font-weight:600">LangGraph</text>
+<text class="mk" x="470" y="198" text-anchor="middle">hỏi đáp · tóm tắt</text>
+<text class="mk" x="470" y="214" text-anchor="middle">quiz · mindmap</text>
+<rect x="540" y="150" width="120" height="80" rx="6"/>
+<text class="t" x="600" y="180" text-anchor="middle">Hộp thư</text>
+<text class="s" x="600" y="198" text-anchor="middle">hạn nộp · hỏi</text>
+<text class="s" x="600" y="214" text-anchor="middle">soạn · duyệt</text>
+<line x1="340" y1="116" x2="340" y2="148" marker-end="url(#a1)"/>
+<line x1="470" y1="116" x2="470" y2="148" marker-end="url(#a1)"/>
+<line x1="600" y1="116" x2="600" y2="148" marker-end="url(#a1)"/>
+<rect x="280" y="265" width="380" height="60" rx="6"/>
+<text class="t" x="470" y="290" text-anchor="middle">retrieval/</text>
+<text class="s" x="470" y="310" text-anchor="middle">embedding · BM25 · RRF · rerank · chat client · retry</text>
+<line x1="340" y1="230" x2="340" y2="263" marker-end="url(#a1)"/>
+<line x1="470" y1="230" x2="470" y2="263" marker-end="url(#a1)"/>
+<line x1="600" y1="230" x2="600" y2="263" marker-end="url(#a1)"/>
+<rect x="280" y="360" width="380" height="56" rx="6"/>
+<text class="t" x="470" y="384" text-anchor="middle">Ollama qwen3:4b</text>
+<text class="s" x="470" y="404" text-anchor="middle">chat cục bộ, cổng 11434 không công khai</text>
+<line x1="470" y1="325" x2="470" y2="358" marker-end="url(#a1)"/>
+<text class="lb" x="478" y="346">chat</text>
+<!-- externals -->
+<rect x="740" y="20" width="240" height="56" rx="6"/>
+<text class="t" x="860" y="44" text-anchor="middle">Gmail API</text>
+<text class="s" x="860" y="63" text-anchor="middle">OAuth · đọc thư · gửi thư</text>
+<path d="M660,72 H700 V48 H738" marker-end="url(#a1)"/>
+<rect x="740" y="95" width="240" height="195" rx="6"/>
+<text class="t" x="860" y="122" text-anchor="middle">Supabase</text>
+<text x="860" y="148" text-anchor="middle">Auth · phiên đăng nhập</text>
+<text x="860" y="170" text-anchor="middle">Postgres + pgvector HNSW</text>
+<text x="860" y="192" text-anchor="middle">bảng term cho BM25</text>
+<text x="860" y="214" text-anchor="middle">RLS theo chủ tài khoản</text>
+<text x="860" y="236" text-anchor="middle">Storage: tệp gốc</text>
+<text class="s" x="860" y="262" text-anchor="middle">RPC ns_* · 9 migration SQL</text>
+<line x1="660" y1="104" x2="738" y2="104" marker-end="url(#a1)"/>
+<text class="lb" x="666" y="98">Note, tệp</text>
+<line x1="660" y1="276" x2="738" y2="276" marker-end="url(#a1)"/>
+<text class="lb" x="666" y="270">tìm kiếm</text>
+<rect x="740" y="305" width="240" height="56" rx="6"/>
+<text class="t" x="860" y="329" text-anchor="middle">Gemini</text>
+<text class="s" x="860" y="348" text-anchor="middle">embedding 1536 chiều · chat</text>
+<path d="M660,300 H700 V333 H738" marker-end="url(#a1)"/>
+<rect class="o" x="740" y="380" width="240" height="56" rx="6"/>
+<text class="t" x="860" y="404" text-anchor="middle">Cohere rerank-v3.5</text>
+<text class="s" x="860" y="423" text-anchor="middle">tùy chọn, lỗi thì giữ thứ tự RRF</text>
+<path d="M660,314 H688 V408 H738" marker-end="url(#a1)"/>
+</svg>
+<figcaption>Khung nét đứt là máy chạy ứng dụng. Ô nền xanh là phần lõi: đồ thị LangGraph quyết định câu hỏi đi đường nào. Cohere viền nét đứt vì chỉ dùng khi có khóa API.</figcaption>
+</figure>
+</div></section>
+
+<section id="nguoi-dung"><div class="w">
+<h2>Góc nhìn người dùng: tải tài liệu một lần, sau đó hỏi, ôn và theo dõi hạn nộp</h2>
+<p class="lead">Người dùng không thấy RAG hay vector. Họ thấy hai không gian làm việc, mỗi bước trả về một thứ cụ thể trên màn hình.</p>
+<div class="cols">
+<div>
+<h3>Note học tập</h3>
+<ol class="flow">
+<li><b>Đăng nhập</b><span>Email hoặc Google, mỗi tài khoản có Note riêng</span></li>
+<li><b>Tải tài liệu</b><span>PDF, DOCX, PPTX tới 25 MiB; thấy trạng thái đang xử lý, sẵn sàng hoặc lỗi kèm lý do</span></li>
+<li><b>Hỏi</b><span>Tick tệp muốn hỏi, hỏi nối tiếp; câu trả lời ghi nguồn theo tệp, trang, slide</span></li>
+<li><b>Tóm tắt</b><span>Ý chính từng tệp, có dòng ghi đã đọc bao nhiêu đoạn</span></li>
+<li><b>Ôn tập</b><span>Quiz, flashcard, mindmap; bấm "Tạo lại" để tránh câu đã gặp</span></li>
+</ol>
+</div>
+<div>
+<h3>Hộp thư học tập</h3>
+<ol class="flow">
+<li><b>Kết nối Gmail</b><span>Cấp quyền qua Google, chọn người gửi cần theo dõi</span></li>
+<li><b>Đồng bộ</b><span>Thư được tóm tắt, gắn môn học, tách việc cần làm</span></li>
+<li><b>Hạn nộp</b><span>Bảng deadline gom từ mọi thư</span></li>
+<li><b>Hỏi về thư</b><span>"Tuần này phải nộp gì?" trả lời từ thư đã đồng bộ</span></li>
+<li><b>Soạn và gửi</b><span>AI soạn nháp, người dùng đọc và duyệt rồi mới gửi</span></li>
+</ol>
+</div>
+</div>
+<p class="note">Điều người dùng được đảm bảo: câu trả lời chỉ dựa trên tài liệu của họ. Khi tài liệu không có thông tin, hệ thống nói không đủ ngữ cảnh thay vì tự đoán. Không thư nào được gửi nếu chưa có người duyệt đúng bản đã xem.</p>
+</div></section>
+
+<section id="tuyen-dung"><div class="w">
+<h2>Góc nhìn nhà tuyển dụng: dự án cho thấy kỹ năng gì, và kiểm chứng ở đâu</h2>
+<p class="lead">Mỗi dòng là một năng lực, cách nó thể hiện trong hệ thống và tệp để đọc mã. Kết quả đo được lấy từ <code>reports/</code>, không phải ước tính.</p>
+<table class="stack">
+<thead><tr><th>Năng lực</th><th>Thể hiện trong NoteStudy</th><th>Đọc ở</th></tr></thead>
+<tbody>
+<tr><td>Thiết kế hệ thống RAG</td><td>Tìm kiếm lai vector + BM25 chạy song song trong LangGraph, gộp bằng Reciprocal Rank Fusion (k = 60), rerank có ba tầng dự phòng. Câu hỏi được tìm bằng nhiều biến thể: câu viết lại, câu gốc, câu hỏi con, bản tiếng Anh.</td><td><code>graph/builder.py</code>, <code>retrieval/fusion.py</code></td></tr>
+<tr><td>Chống bịa đặt</td><td>Mô hình chỉ được trả các ý kèm mã đoạn C1…Cn. Máy chủ bỏ ý dẫn mã không cấp, hoặc chứa số liệu, địa danh, số trang không có trong đoạn được dẫn. Nguồn do máy chủ dựng từ metadata, không do mô hình viết.</td><td><code>graph/citations.py</code></td></tr>
+<tr><td>Xử lý tài liệu</td><td>PDF, DOCX, PPTX; dựng lại công thức PDF thành LaTeX từ vị trí, cỡ chữ, font toán. Chia đoạn thích ứng theo vùng: cấu trúc, bảng, đệ quy, cố định, ngữ nghĩa.</td><td><code>ingest/pdf_math.py</code>, <code>ingest/adaptive_chunker.py</code></td></tr>
+<tr><td>Dữ liệu và phân quyền</td><td>Postgres + pgvector HNSW, BM25 lưu sẵn bảng term. RLS theo chủ tài khoản; máy chủ thao tác bằng phiên của người dùng, không giữ secret key.</td><td><code>sql/</code>, <code>api/account_store.py</code></td></tr>
+<tr><td>Bảo mật tích hợp ngoài</td><td>Refresh token Gmail mã hóa Encrypt-then-MAC (HMAC-SHA256). Gửi thư phải kèm digest SHA-256 của đúng bản nháp đã duyệt; giới hạn 20 thư mỗi 24 giờ.</td><td><code>api/mail_routes.py</code></td></tr>
+<tr><td>Độ bền khi dịch vụ lỗi</td><td>Thử lại theo <code>Retry-After</code>; embedding truy vấn lỗi thì vẫn còn BM25; reranker lỗi thì giữ thứ tự RRF; lập chỉ mục nền có <code>attempt</code> và heartbeat để hai lượt chạy không ghi đè nhau.</td><td><code>retrieval/retry.py</code>, <code>ingest/service.py</code></td></tr>
+<tr><td>Đo lường thay vì cảm tính</td><td>Bộ eval 37 câu chấm theo ý bắt buộc, ý cấm và Recall, MRR của ngữ cảnh, tách lỗi truy xuất khỏi lỗi sinh câu trả lời. Mỗi thử nghiệm (chunker, reranker, model) đều ghi kết quả trước và sau.</td><td><code>evals/</code>, <code>reports/eval-history/</code></td></tr>
+<tr><td>Hai nhà cung cấp mô hình</td><td>Gemini trên cloud hoặc Ollama qwen3:4b chạy cục bộ, dùng chung bộ prompt, đầu ra JSON theo schema và sửa escape LaTeX khi JSON hỏng.</td><td><code>retrieval/ollama_client.py</code>, <code>prompts/</code></td></tr>
+<tr><td>Frontend và triển khai</td><td>React 19 + TypeScript, hiển thị công thức bằng KaTeX, mindmap tự vẽ. Chạy công khai từ máy cá nhân qua Cloudflare Tunnel, không mở cổng router.</td><td><code>frontend/src/</code>, <code>DEPLOY_CLOUDFLARE.md</code></td></tr>
+</tbody>
+</table>
+</div></section>
+
+<section id="ky-su"><div class="w">
+<h2>Góc nhìn kỹ sư: một câu hỏi đi qua 11 bước LangGraph, hai nhánh tìm kiếm chạy cùng lúc</h2>
+<p class="lead">Router quyết định câu hỏi cần tra tài liệu, cần tóm tắt toàn bộ hay chỉ là câu xã giao. Nhánh tra cứu chạy vector và BM25 song song, đồng bộ bằng list-edge join trước bước gộp.</p>
+<figure>
+<svg class="d" viewBox="0 0 1000 350" role="img" aria-label="Luồng hỏi đáp: route_query rẽ ba nhánh; nhánh tra cứu qua rewrite, lọc metadata, vector và BM25 song song, gộp RRF, rerank, chọn ngữ cảnh, sinh câu trả lời, kiểm chứng trích dẫn và lưu.">
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" stroke="none"/></marker></defs>
+<rect x="10" y="63" width="100" height="44" rx="6"/><text class="t" x="60" y="90" text-anchor="middle">Câu hỏi</text>
+<rect x="135" y="63" width="120" height="44" rx="6"/><text x="195" y="90" text-anchor="middle">route_query</text>
+<rect x="280" y="63" width="120" height="44" rx="6"/><text x="340" y="90" text-anchor="middle">rewrite_query</text>
+<rect x="425" y="63" width="120" height="44" rx="6"/><text x="485" y="85" text-anchor="middle">lọc metadata</text><text class="s" x="485" y="100" text-anchor="middle">tên tệp → phạm vi</text>
+<rect class="m" x="570" y="20" width="120" height="44" rx="6"/><text class="mk" x="630" y="40" text-anchor="middle" style="font-size:12.5px">vector_search</text><text class="mk" x="630" y="55" text-anchor="middle">Gemini · cosine</text>
+<rect class="m" x="570" y="106" width="120" height="44" rx="6"/><text class="mk" x="630" y="126" text-anchor="middle" style="font-size:12.5px">keyword_search</text><text class="mk" x="630" y="141" text-anchor="middle">BM25 k1 1,5 b 0,75</text>
+<rect x="715" y="63" width="120" height="44" rx="6"/><text x="775" y="85" text-anchor="middle">fuse RRF</text><text class="s" x="775" y="100" text-anchor="middle">k 60 · ≤20 đoạn</text>
+<rect x="860" y="63" width="130" height="44" rx="6"/><text x="925" y="85" text-anchor="middle">rerank</text><text class="s" x="925" y="100" text-anchor="middle">Cohere → cục bộ → giữ</text>
+<line x1="110" y1="85" x2="133" y2="85" marker-end="url(#a2)"/>
+<line x1="255" y1="85" x2="278" y2="85" marker-end="url(#a2)"/>
+<line x1="400" y1="85" x2="423" y2="85" marker-end="url(#a2)"/>
+<path d="M545,78 H557 V42 H568" marker-end="url(#a2)"/>
+<path d="M545,92 H557 V128 H568" marker-end="url(#a2)"/>
+<path d="M690,42 H702 V78 H713" marker-end="url(#a2)"/>
+<path d="M690,128 H702 V92 H713" marker-end="url(#a2)"/>
+<line x1="835" y1="85" x2="858" y2="85" marker-end="url(#a2)"/>
+<text class="lb" x="712" y="30">chờ cả hai nhánh</text>
+<!-- branches -->
+<rect x="135" y="200" width="120" height="44" rx="6"/><text x="195" y="220" text-anchor="middle">trả lời trực tiếp</text><text class="s" x="195" y="236" text-anchor="middle">xã giao, không nguồn</text>
+<line x1="195" y1="107" x2="195" y2="198" marker-end="url(#a2)"/>
+<text class="lb" x="201" y="160">xã giao</text>
+<rect x="280" y="200" width="120" height="44" rx="6"/><text x="340" y="220" text-anchor="middle">read_overview</text><text class="s" x="340" y="236" text-anchor="middle">map-reduce theo lô</text>
+<path d="M235,107 V150 H340 V198" marker-end="url(#a2)"/>
+<text class="lb" x="262" y="144">yêu cầu tóm tắt</text>
+<path d="M400,222 H775 V288" marker-end="url(#a2)"/>
+<!-- return chain -->
+<rect x="860" y="290" width="130" height="44" rx="6"/><text x="925" y="310" text-anchor="middle">select_context</text><text class="s" x="925" y="326" text-anchor="middle">bỏ mục lục · top 8</text>
+<line x1="925" y1="107" x2="925" y2="288" marker-end="url(#a2)"/>
+<rect class="m" x="715" y="290" width="120" height="44" rx="6"/><text class="mk" x="775" y="310" text-anchor="middle" style="font-size:12.5px">sinh câu trả lời</text><text class="mk" x="775" y="326" text-anchor="middle">ý kèm mã C1…Cn</text>
+<line x1="860" y1="312" x2="837" y2="312" marker-end="url(#a2)"/>
+<rect x="570" y="290" width="120" height="44" rx="6"/><text x="630" y="310" text-anchor="middle">kiểm trích dẫn</text><text class="s" x="630" y="326" text-anchor="middle">bỏ ý không có nguồn</text>
+<line x1="715" y1="312" x2="692" y2="312" marker-end="url(#a2)"/>
+<rect x="425" y="290" width="120" height="44" rx="6"/><text x="485" y="310" text-anchor="middle">lưu ns_exchanges</text><text class="s" x="485" y="326" text-anchor="middle">trả về giao diện</text>
+<line x1="570" y1="312" x2="547" y2="312" marker-end="url(#a2)"/>
+<path d="M195,244 V312 H423" marker-end="url(#a2)"/>
+</svg>
+<figcaption>Hai ô xanh trên cùng chạy song song. Nếu embedding truy vấn lỗi, nhánh BM25 vẫn trả kết quả. Không còn ý nào có nguồn hợp lệ thì trả <code>insufficient_context</code>.</figcaption>
+</figure>
+
+<div class="cols" style="margin-top:44px">
+<div>
+<h3>Lập chỉ mục tài liệu (chạy nền)</h3>
+<ol class="flow" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
+<li><b>Nhận tệp</b><span>Trả 202; <code>doc_id</code> tính từ byte tệp nên tải trùng không lập lại</span></li>
+<li><b>Trích xuất</b><span>pypdf + dựng LaTeX; python-docx, python-pptx</span></li>
+<li><b>Chia đoạn</b><span>800 ký tự, gối 120, chọn chiến lược theo vùng</span></li>
+<li><b>Embedding + BM25</b><span>Lô 32 đoạn, 4 lô song song; tách từ tiếng Việt bằng regex</span></li>
+<li><b>Ghi Supabase</b><span><code>ns_stage_chunks</code> rồi <code>ns_finish_index</code> chuyển sang sẵn sàng</span></li>
+</ol>
+</div>
+<div>
+<h3>Dữ liệu chính trong Supabase</h3>
+<table class="stack">
+<thead><tr><th>Bảng</th><th>Giữ gì</th></tr></thead>
+<tbody>
+<tr><td><code>ns_notes</code></td><td>Note theo chủ tài khoản</td></tr>
+<tr><td><code>ns_files</code></td><td>Tệp, trạng thái, lượt xử lý, model embedding</td></tr>
+<tr><td><code>ns_chunks</code></td><td>Đoạn văn, vị trí trang, vector, tần suất từ</td></tr>
+<tr><td><code>ns_exchanges</code></td><td>Câu hỏi, câu trả lời, nguồn</td></tr>
+<tr><td><code>ns_study</code></td><td>Quiz, flashcard, mindmap, giữ 30 bản mới nhất</td></tr>
+<tr><td><code>ns_mail_*</code></td><td>Gmail đã kết nối, thư, bản nháp, tệp đính kèm</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</div></section>
+
+<section id="trien-khai"><div class="w">
+<h2>Triển khai: chạy trên máy cá nhân, ra Internet qua Cloudflare Tunnel</h2>
+<p class="lead">Ứng dụng chỉ nghe ở 127.0.0.1. Kết nối đi ra từ <code>cloudflared</code>, nên không cần IP tĩnh hay mở cổng. Ollama không có tên miền công khai.</p>
+<figure>
+<svg class="d" viewBox="0 0 1000 240" role="img" aria-label="Triển khai: trình duyệt qua HTTPS tới Cloudflare, tunnel về cloudflared trên máy cá nhân, tới FastAPI cổng 8000 và Ollama cổng 11434; FastAPI gọi ra Supabase, Gemini, Cohere, Gmail.">
+<defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor" stroke="none"/></marker></defs>
+<rect x="10" y="40" width="150" height="56" rx="6"/><text class="t" x="85" y="64" text-anchor="middle">Trình duyệt</text><text class="s" x="85" y="83" text-anchor="middle">tên miền riêng</text>
+<rect x="210" y="40" width="160" height="56" rx="6"/><text class="t" x="290" y="64" text-anchor="middle">Cloudflare</text><text class="s" x="290" y="83" text-anchor="middle">TLS · Zero Trust</text>
+<rect class="b" x="400" y="12" width="590" height="114"/><text class="s" x="412" y="118">Máy cá nhân Windows · không mở cổng</text>
+<rect x="420" y="40" width="140" height="56" rx="6"/><text class="t" x="490" y="64" text-anchor="middle">cloudflared</text><text class="s" x="490" y="83" text-anchor="middle">Windows service</text>
+<rect class="m" x="610" y="40" width="170" height="56" rx="6"/><text class="mk" x="695" y="64" text-anchor="middle" style="font-size:14px;font-weight:600">FastAPI + giao diện</text><text class="mk" x="695" y="83" text-anchor="middle">127.0.0.1:8000 · 1 worker</text>
+<rect x="830" y="40" width="150" height="56" rx="6"/><text class="t" x="905" y="64" text-anchor="middle">Ollama</text><text class="s" x="905" y="83" text-anchor="middle">127.0.0.1:11434</text>
+<line x1="160" y1="68" x2="208" y2="68" marker-end="url(#a3)"/><text class="lb" x="166" y="60">HTTPS</text>
+<line x1="370" y1="68" x2="418" y2="68" marker-end="url(#a3)"/><text class="lb" x="374" y="60">tunnel</text>
+<line x1="560" y1="68" x2="608" y2="68" marker-end="url(#a3)"/><text class="lb" x="566" y="60">HTTP</text>
+<line x1="780" y1="68" x2="828" y2="68" marker-end="url(#a3)"/>
+<rect x="610" y="170" width="370" height="56" rx="6"/><text class="t" x="795" y="194" text-anchor="middle">Dịch vụ ngoài</text><text class="s" x="795" y="213" text-anchor="middle">Supabase · Gemini · Cohere (tùy chọn) · Gmail API</text>
+<line x1="695" y1="96" x2="695" y2="168" marker-end="url(#a3)"/><text class="lb" x="703" y="150">HTTPS đi ra</text>
+</svg>
+<figcaption>Một worker vì việc lập chỉ mục chạy nền ngay trong tiến trình. Muốn chạy nhiều worker cần tách hàng đợi riêng.</figcaption>
+</figure>
+</div></section>
+
+<section id="gioi-han"><div class="w">
+<h2>Giới hạn đã biết, ghi lại để sửa tiếp</h2>
+<ul class="lim">
+<li><b>Rerank đang tắt</b> trong cấu hình hiện tại: chưa có khóa Cohere, chưa đặt mô hình cục bộ, nên dùng thứ tự RRF. bge-reranker-v2-m3 đã thử, kết quả lẫn lộn.</li>
+<li><b>Tiêu đề mục chưa vào embedding</b>: vector tạo từ nội dung đoạn, tiêu đề chỉ lưu ở metadata.</li>
+<li><b>Ngữ cảnh không vượt ranh giới trang</b>: đoạn gối đầu 120 ký tự chỉ trong một trang, tiêu đề ở trang trước không mang sang trang sau.</li>
+<li><b>4 câu eval còn sai</b>: S12 do truy xuất thiếu trang; W03, W08, W13 có đủ ngữ cảnh nhưng câu trả lời thiếu chi tiết. Mỗi câu mới chạy một lượt nên chênh lệch nhỏ chưa đủ kết luận.</li>
+<li><b>Chỉ một worker</b> vì lập chỉ mục chạy nền trong tiến trình FastAPI.</li>
+</ul>
+</div></section>
+
+<footer><div class="w">Đối chiếu mã nguồn ngày 13/12/2026, nhánh <code>fix/ask-history-save-failure</code>. Số liệu eval: <code>reports/eval-history/</code>; số test: <code>reports/test-history/history.csv</code>.</div></footer>
+</body>
+</html>

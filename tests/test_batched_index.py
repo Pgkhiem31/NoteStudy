@@ -1,10 +1,15 @@
 """A file is indexed in small batches and turns ready only after the last one."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from config.errors import ExternalServiceError
-from ingest.models import ChunkInput
+from ingest.models import ChunkInput, ExtractedPage, PdfExtractionResult
+from ingest.service import IngestService
+from ingest.tokenizer import VietnameseTokenizer
 from retrieval.supabase_store import _INDEX_BATCH_CHUNKS, SupabaseStore
+from tests.conftest import InMemoryDocumentRepository, MockEmbeddingProvider
 
 
 class Recorder(SupabaseStore):
@@ -75,3 +80,29 @@ def test_postgres_timestamps_with_five_fraction_digits_are_read():
     row = {"doc_id": "d", "filename": "a.pdf", "page_count": 1, "chunk_count": 1,
            "uploaded_at": "2026-12-06T10:00:00.12345+00:00"}
     assert _row_to_document_metadata(row).uploaded_at.microsecond == 123450
+
+
+async def test_ingest_indexes_section_titles_and_keeps_citation_text(test_settings, monkeypatch):
+    pages = [
+        ExtractedPage(page_number=1, text="Preface.\n6. Protocol\nFirst message."),
+        ExtractedPage(page_number=2, text="Second message."),
+    ]
+    extraction = PdfExtractionResult(page_count=2, pages=pages)
+    monkeypatch.setattr("ingest.service.extract_document", lambda *_: extraction)
+    repository = InMemoryDocumentRepository()
+    embedder = MockEmbeddingProvider()
+    embed = AsyncMock(wraps=embedder.embed_texts)
+    monkeypatch.setattr(embedder, "embed_texts", embed)
+    tokenizer = VietnameseTokenizer()
+    service = IngestService(settings=test_settings, repository=repository, embedder=embedder, tokenizer=tokenizer)
+
+    # .docx: sections are not joined across pages, so the carried title shows on the second chunk.
+    result = await service.ingest_document(content=b"example", filename="notes.docx")
+    chunks = repository.chunks[result.document.doc_id]
+    expected = ["Preface.", "6. Protocol\nFirst message.", "6. Protocol\nSecond message."]
+    assert [text for call in embed.await_args_list for text in call.args[0]] == expected
+    assert [c.content for c in chunks] == ["Preface.", expected[1], "Second message."]
+    for chunk, text in zip(chunks, expected):
+        tokens = tokenizer.tokenize(text)
+        assert (chunk.tokens, chunk.term_freqs, chunk.doc_len) == (tokens.tokens, tokens.term_freqs, tokens.doc_len)
+    assert result.document.chunking_version.startswith("adaptive-v6:")

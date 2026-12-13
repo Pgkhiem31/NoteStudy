@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { approveMailDraft, attachMailFile, createMailDraft, deleteMailDraft, detachMailFile, editMailDraft, sendMailDraft } from "../api";
+import { approveMailDraft, attachMailFile, createMailDraft, deleteMailDraft, detachMailFile, editMailDraft, getMailDraft, sendMailDraft } from "../api";
 import type { DraftStatus, Mail, MailDraft, MailSender, Provider } from "../api";
 import { authClient } from "../auth";
 import { ButtonLabel } from "../Loading";
@@ -75,6 +75,8 @@ interface DraftsProps {
 /** AI drafts an email; the student edits it, approves exactly that text, then sends it. Nothing is sent without both steps. */
 export function MailDrafts({ drafts, mails, email, provider, canSend, replyTo, onClearReply, onGrant, onChange, onSent }: DraftsProps) {
   const [instruction, setInstruction] = useState("");
+  // An error that must outlive the card remounting with a newer draft, e.g. after some files were attached.
+  const [notices, setNotices] = useState<Record<number, string>>({});
   const [recipients, setRecipients] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState("");
@@ -192,16 +194,17 @@ export function MailDrafts({ drafts, mails, email, provider, canSend, replyTo, o
               <time dateTime={draft.sent_at ?? draft.updated_at}>{timeFormat.format(new Date(draft.sent_at ?? draft.updated_at))}</time>
             </button>
             {open && <DraftCard key={draft.id + draft.updated_at} id={`mailDraft${draft.id}`} draft={draft} email={email} canSend={canSend}
-              source={mails.find((mail) => mail.id === draft.reply_to)} onChange={onChange} onSent={onSent} />}
+              source={mails.find((mail) => mail.id === draft.reply_to)} onChange={onChange} onSent={onSent}
+              notice={notices[draft.id] ?? ""} onNotice={(text) => setNotices((all) => ({ ...all, [draft.id]: text }))} />}
           </li>;
         })}</ul>}
     </aside>
   </div>;
 }
 
-function DraftCard({ id, draft, source, email, canSend, onChange, onSent }: {
+function DraftCard({ id, draft, source, email, canSend, onChange, onSent, notice, onNotice }: {
   id: string; draft: MailDraft; source?: Mail; email: string; canSend: boolean;
-  onChange: DraftsProps["onChange"]; onSent: () => void;
+  onChange: DraftsProps["onChange"]; onSent: () => void; notice: string; onNotice: (text: string) => void;
 }) {
   const [editing, setEditing] = useState(draft.status === "draft" || draft.status === "failed");
   const [to, setTo] = useState(draft.recipients.join(", "));
@@ -218,14 +221,16 @@ function DraftCard({ id, draft, source, email, canSend, onChange, onSent }: {
   async function run(label: string, action: () => Promise<MailDraft>) {
     setBusy(label);
     setError("");
+    if (notice) onNotice("");
     try {
       onChange(draft.id, await action());  // a new updated_at remounts the card with the saved text
     } catch (failure) {
       setError(errorText(failure));
+    } finally {
       setBusy("");
     }
   }
-  const save = () => editMailDraft(draft.id, { recipients: splitAddresses(to), subject, body });
+  const save = () => editMailDraft(draft.id, { recipients: splitAddresses(to), subject, body, updated_at: draft.updated_at });
 
   // Saved first when edited: a file change reloads the card from the server.
   async function addFiles(added: File[]) {
@@ -233,7 +238,15 @@ function DraftCard({ id, draft, source, email, canSend, onChange, onSent }: {
     if (problem) { setError(problem); return; }
     await run("Đang tải tệp", async () => {
       let next = dirty ? await save() : draft;
-      for (const file of added) next = await attachMailFile(draft.id, file);
+      for (const [index, file] of added.entries()) {
+        try {
+          next = await attachMailFile(draft.id, file);
+        } catch (failure) {
+          const remaining = added.slice(index + 1).map((item) => item.name).join(", ");
+          onNotice(`${errorText(failure)} Không xác nhận đính kèm được ${file.name}.${remaining ? ` Chưa thử: ${remaining}.` : ""}`);
+          return await getMailDraft(draft.id).catch(() => next);
+        }
+      }
       return next;
     });
   }
@@ -259,7 +272,10 @@ function DraftCard({ id, draft, source, email, canSend, onChange, onSent }: {
       </label>
       <div className="mail-draft__actions">
         <button type="button" className="btn" disabled={Boolean(busy) || !checked || blanks.length > 0 || !to.trim() || !subject.trim() || !body.trim()}
-          onClick={() => void run("Đang duyệt", async () => { if (dirty) await save(); return approveMailDraft(draft.id); })}>
+          onClick={() => void run("Đang duyệt", async () => {
+            const shown = dirty ? await save() : draft;
+            return approveMailDraft(draft.id, shown.updated_at, draft.attachments.map((file) => file.id));
+          })}>
           <ButtonLabel pending={busy === "Đang duyệt" ? busy : undefined}>Duyệt thư</ButtonLabel>
         </button>
         <button type="button" className="btn btn-secondary" disabled={Boolean(busy) || !dirty} onClick={() => void run("Đang lưu", save)}>
@@ -286,7 +302,7 @@ function DraftCard({ id, draft, source, email, canSend, onChange, onSent }: {
           <button type="button" className="btn btn-quiet danger-text" onClick={() => setAsking("delete")}>Xóa khỏi danh sách</button>}
       </div>
     </div>}
-    {error && <p className="status-bar error" role="alert">{error}</p>}
+    {(error || notice) && <p className="status-bar error" role="alert">{error || notice}</p>}
 
     {asking === "send" && <ActionDialog title="Gửi thư này?" submitLabel="Gửi ngay"
       description={`Thư “${draft.subject}” sẽ được gửi từ ${email} tới ${draft.recipients.join(", ")}. Gửi rồi thì không thu hồi được.`}

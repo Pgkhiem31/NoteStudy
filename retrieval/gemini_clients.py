@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
+import time
 from typing import Any, TypeVar
 
 import httpx
@@ -52,12 +54,19 @@ def _rate_limit_details(response: httpx.Response) -> tuple[float | None, bool]:
     return max(seconds, default=None), daily_limited
 
 
+_COOLDOWN_SECONDS = 20.0  # a per-minute 429 without Retry-After or RetryInfo
+# Indexing runs in the background: it waits out per-minute limits (about 8 minutes at most) instead of failing the file.
+_INDEXING_RATE_LIMIT_RETRIES = 8
+
+
 class _GeminiClient:
     def __init__(self, settings: Settings, http_client: httpx.AsyncClient | None = None) -> None:
         self._settings = settings
         self._client = http_client
         self._owns_client = http_client is None
         self._logger = get_logger("notestudy.gemini", level=settings.log_level)
+        # After a per-minute 429 every request of this client waits, so parallel batches do not all retry at once.
+        self._cooldown_until = 0.0
 
     async def aclose(self) -> None:
         if self._owns_client and self._client is not None:
@@ -65,7 +74,7 @@ class _GeminiClient:
             self._client = None
 
     async def _post(
-        self, *, model: str, method: str, payload: dict[str, Any]
+        self, *, model: str, method: str, payload: dict[str, Any], rate_limit_retries: int | None = None
     ) -> dict[str, Any]:
         settings = self._settings
         api_key = (settings.gemini_api_key or "").strip()
@@ -77,6 +86,9 @@ class _GeminiClient:
         url = f"{settings.gemini_base_url}/models/{model}:{method}"
 
         async def call() -> dict[str, Any]:
+            wait = self._cooldown_until - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
             response = await client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
             if response.status_code == 429:
                 delay, daily_limited = _rate_limit_details(response)
@@ -86,6 +98,7 @@ class _GeminiClient:
                         log_message="Gemini daily quota exhausted",
                         status_code=503,
                     )
+                self._cooldown_until = max(self._cooldown_until, time.monotonic() + (delay or _COOLDOWN_SECONDS))
                 raise TransientHTTPStatusError(429, retry_after_seconds=delay)
             if response.status_code in {401, 403}:
                 raise ExternalServiceError(
@@ -112,6 +125,7 @@ class _GeminiClient:
             base_delay_seconds=settings.retry_base_delay_seconds,
             max_delay_seconds=settings.retry_max_delay_seconds,
             logger=self._logger,
+            rate_limit_retries=rate_limit_retries,
         )
 
 
@@ -189,7 +203,7 @@ class GeminiEmbeddingClient(_GeminiClient):
     async def embed_texts(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        return await self._embed(texts, is_query=False)
+        return await self._embed(texts, is_query=False, rate_limit_retries=_INDEXING_RATE_LIMIT_RETRIES)
 
     async def embed_queries(self, texts: list[str]) -> list[list[float]]:
         if not texts or not all(text.strip() for text in texts):
@@ -210,11 +224,13 @@ class GeminiEmbeddingClient(_GeminiClient):
         request["content"] = {"parts": [{"text": text}]}
         return request
 
-    async def _embed(self, texts: list[str], *, is_query: bool) -> list[list[float]]:
+    async def _embed(self, texts: list[str], *, is_query: bool,
+                     rate_limit_retries: int | None = None) -> list[list[float]]:
         model = self._settings.gemini_embedding_model
         requests = [self._embedding_request(text, is_query=is_query) for text in texts]
         result = await self._post(
-            model=model, method="batchEmbedContents", payload={"requests": requests}
+            model=model, method="batchEmbedContents", payload={"requests": requests},
+            rate_limit_retries=rate_limit_retries,
         )
         vectors = result.get("embeddings")
         if not isinstance(vectors, list) or len(vectors) != len(texts):

@@ -76,8 +76,10 @@ class SourceCitation(BaseModel):
     doc_id: str
     filename: str
     page_number: int
+    page_end: int | None = None
     chunk_id: str
     snippet: str
+    passages: dict[str, str] = Field(default_factory=dict)
 
 
 class GraphState(TypedDict, total=False):
@@ -104,6 +106,7 @@ class GraphState(TypedDict, total=False):
     bm25_results: list[list[RetrievedChunk]]
     merged_results: list[RetrievedChunk]
     reranked_results: list[RerankedChunk]
+    rerank_scored: bool  # rerank_score came from a reranker, not the RRF order, so its threshold applies
     final_chunks: list[RerankedChunk]
     overview_batches: list[list[PersistedBM25Chunk]]
     coverage_note: str

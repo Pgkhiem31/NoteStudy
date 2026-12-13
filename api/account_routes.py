@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Response, UploadFile
+from fastapi.responses import StreamingResponse
 
 from api.account_store import AccountIndex, AccountStore, publishable_key
 from api.app import read_document_upload
@@ -30,6 +32,38 @@ from retrieval.models import SearchFilters
 _HEARTBEAT_SECONDS = 300
 # Quizzes, decks and maps kept per note, newest first.
 _STUDY_KEPT = 30
+_STREAM_HEARTBEAT = 10
+
+
+async def _answer_events(make_answer):
+    queue = asyncio.Queue()
+
+    async def run():
+        try:
+            exchange = await make_answer(queue.put_nowait)
+            queue.put_nowait({"type": "done", "exchange": exchange.model_dump(mode="json")})
+        except NoteStudyError as error:
+            queue.put_nowait({"type": "error", "status": error.status_code, "text": error.user_message})
+        except asyncio.TimeoutError:
+            queue.put_nowait({"type": "error", "status": 504, "text": "Đã hết thời gian chờ câu trả lời."})
+        except Exception as error:
+            get_logger("notestudy.account").error("account_stream_failed type=%s", type(error).__name__)
+            queue.put_nowait({"type": "error", "status": 500, "text": "Không thể hoàn tất câu trả lời."})
+
+    task = asyncio.create_task(run())
+    try:
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=_STREAM_HEARTBEAT)
+            except asyncio.TimeoutError:
+                yield "\n"
+                continue
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+            if event["type"] in ("done", "error"):
+                break
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 def note_tag(note_id: str) -> str:
@@ -264,7 +298,8 @@ def build_account_router(
         return Response(status_code=204)
 
     @router.post("/notes/{note_id}/ask", response_model=NoteExchange)
-    async def ask(note_id: UUID, request: NoteAskRequest, account: AccountStore = Depends(session)):
+    async def ask(note_id: UUID, request: NoteAskRequest, account: AccountStore = Depends(session),
+                  stream: bool = False):
         key = str(note_id)
         asked_at = timestamp()
         await require_note(account, key)
@@ -282,20 +317,40 @@ def build_account_router(
                 if row["answer"]["answer"]:
                     turns.append({"role": "assistant", "content": row["answer"]["answer"][:30_000]})
         graph = graph_for(request.chat_provider, AccountIndex(account, key))
-        result = await graph.run(question=question, history=turns[-settings.max_history_turns:],
-                                 filters=SearchFilters(doc_id=request.doc_id, doc_ids=request.doc_ids, tags=[note_tag(key)]),
-                                 documents=documents)
-        answer = AskResponse.model_validate({**result, "chat_provider": request.chat_provider})
-        try:
-            rows = await account.write("POST", "ns_exchanges", data={
-                "note_id": key, "question": question, "provider": request.chat_provider,
-                "asked_at": asked_at.isoformat(), "answer": answer.model_dump(mode="json"),
-            })
-        except NoteStudyError:
-            # The answer is already made; id 0 tells the page it was not saved to the history.
+
+        async def make_answer(emit=None) -> NoteExchange:
+            def progress(label: str):
+                emit({"type": "stage", "text": label})
+
+            result = await graph.run(
+                question=question, history=turns[-settings.max_history_turns:], documents=documents,
+                filters=SearchFilters(doc_id=request.doc_id, doc_ids=request.doc_ids, tags=[note_tag(key)]),
+                **({"progress": progress} if emit else {}),
+            )
+            answer = AskResponse.model_validate({**result, "chat_provider": request.chat_provider})
+            if emit:
+                for claim in answer.claims:
+                    emit({"type": "part", "text": f"{claim.text} {claim.inline_tag}".strip()})
+                if not answer.claims:
+                    emit({"type": "part", "text": answer.answer})
+                progress("Đang lưu câu trả lời")
+            try:
+                rows = await account.write("POST", "ns_exchanges", data={
+                    "note_id": key, "question": question, "provider": request.chat_provider,
+                    "asked_at": asked_at.isoformat(), "answer": answer.model_dump(mode="json"),
+                })
+                if rows:
+                    return NoteExchange.model_validate(rows[0])
+            except (NoteStudyError, HTTPException, ValueError):
+                # A failed insert, including a 401 or malformed response, cannot invalidate the answer.
+                pass
             logger.warning("account_ask_save_failed")
             return NoteExchange(id=0, question=question, asked_at=asked_at, answered_at=timestamp(), answer=answer)
-        return rows[0]
+
+        if not stream:
+            return await make_answer()
+        return StreamingResponse(_answer_events(make_answer), media_type="application/x-ndjson",
+                                 headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
 
     @router.get("/notes/{note_id}/study", response_model=list[StudyEntry])
     async def list_study(note_id: UUID, account: AccountStore = Depends(session)):
@@ -334,16 +389,19 @@ def build_account_router(
         try:
             rows = await account.write("POST", "ns_study", data={
                 "note_id": key, "kind": result.kind, "result": result.model_dump(mode="json")})
-            # Only the newest _STUDY_KEPT are listed; older ones are deleted so a note's history cannot grow without end.
+        except (NoteStudyError, HTTPException):
+            # The made material is still worth showing, also after a 401; id 0 tells the page it was not saved.
+            logger.warning("account_study_save_failed")
+            return StudyEntry(id=0, created_at=timestamp(), result=result)
+        try:
+            # A cleanup failure must not hide the id of the saved entry.
             old = await account.rows("ns_study", select="id", note_id=f"eq.{key}", order="id.desc",
                                      offset=_STUDY_KEPT, limit=100)
             if old:
                 await account.write("DELETE", "ns_study", params={"id": "in.(" + ",".join(str(row["id"]) for row in old) + ")"})
-            return rows[0]
-        except NoteStudyError:
-            # The made material is still worth showing; id 0 tells the page it was not saved.
-            logger.warning("account_study_save_failed")
-            return StudyEntry(id=0, created_at=timestamp(), result=result)
+        except (NoteStudyError, HTTPException):
+            logger.warning("account_study_prune_failed")
+        return rows[0]
 
     @router.delete("/notes/{note_id}/history", status_code=204)
     async def clear_history(note_id: UUID, account: AccountStore = Depends(session)):

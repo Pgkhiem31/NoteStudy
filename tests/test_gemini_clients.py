@@ -111,12 +111,26 @@ async def test_gemini_reports_an_unavailable_chat_model_without_retrying():
     assert len(calls) == 1
 
 
-async def test_embedding_waits_for_gemini_rate_limit_reset(monkeypatch):
-    waits = []
-    calls = 0
+class FakeClock:
+    """asyncio.sleep and time.monotonic for retry tests: sleeping moves the clock instead of waiting."""
 
-    async def sleep(seconds):
-        waits.append(seconds)
+    def __init__(self, monkeypatch):
+        self.now, self.waits = 1000.0, []
+        monkeypatch.setattr("retrieval.retry.asyncio.sleep", self.sleep)  # the asyncio module, shared
+        monkeypatch.setattr("retrieval.gemini_clients.time.monotonic", lambda: self.now)
+
+    async def sleep(self, seconds):
+        self.waits.append(seconds)
+        self.now += seconds
+
+
+RATE_LIMITED = {"error": {"details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "30s"}]}}
+
+
+async def test_embedding_waits_for_gemini_rate_limit_reset(monkeypatch):
+    clock = FakeClock(monkeypatch)
+    waits = clock.waits
+    calls = 0
 
     def respond(_request):
         nonlocal calls
@@ -127,10 +141,49 @@ async def test_embedding_waits_for_gemini_rate_limit_reset(monkeypatch):
             ]}})
         return httpx.Response(200, json={"embeddings": [{"values": [0.25] * 1536}]})
 
-    monkeypatch.setattr("retrieval.retry.asyncio.sleep", sleep)
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         assert len(await GeminiEmbeddingClient(Settings(gemini_api_key="offline-key"), http).embed_texts(["Mẫu"])) == 1
     assert calls == 2 and len(waits) == 1 and waits[0] >= 30
+
+
+async def test_a_rate_limit_pauses_every_parallel_batch(monkeypatch):
+    """Batches indexed in parallel: after one 429, another batch waits out the pause instead of hitting the limit."""
+    clock = FakeClock(monkeypatch)
+    sent = []
+
+    def respond(_request):
+        sent.append(clock.now)
+        if len(sent) == 1:
+            return httpx.Response(429, json=RATE_LIMITED)
+        return httpx.Response(200, json={"embeddings": [{"values": [0.25] * 1536}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        # No retries: the first batch gives up at once, like a batch that is still waiting its turn elsewhere.
+        client = GeminiEmbeddingClient(Settings(gemini_api_key="offline-key", max_retries=0), http)
+        with pytest.raises(ExternalServiceError):
+            await client.embed_queries(["Câu hỏi"])
+        assert len(await client.embed_texts(["Mẫu"])) == 1  # another batch, sent during the pause
+    assert sent[1] >= sent[0] + 30  # nothing reached Gemini before the 30 s were over
+
+
+async def test_indexing_outlasts_a_long_rate_limit_but_questions_do_not(monkeypatch):
+    FakeClock(monkeypatch)
+    limited = 5  # more 429s in a row than Settings.max_retries (3)
+
+    def respond(_request):
+        nonlocal limited
+        if limited:
+            limited -= 1
+            return httpx.Response(429, json=RATE_LIMITED)
+        return httpx.Response(200, json={"embeddings": [{"values": [0.25] * 1536}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = GeminiEmbeddingClient(Settings(gemini_api_key="offline-key"), http)
+        assert len(await client.embed_texts(["Mẫu"])) == 1
+        limited = 5
+        with pytest.raises(ExternalServiceError) as error:
+            await client.embed_queries(["Câu hỏi"])
+    assert "429" in error.value.user_message
 
 
 async def test_ollama_turns_thinking_off_for_every_qwen3_model(test_settings):

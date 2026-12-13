@@ -73,6 +73,7 @@ Bản một người dùng (không đăng nhập) đã bị gỡ khỏi ứng d�
    - [`sql/009_mail_send.sql`](sql/009_mail_send.sql): thêm cột `can_send` và bảng `ns_mail_drafts` (duyệt bằng SHA-256 digest, gửi 1 lần).
    - [`sql/010_mail_attachments.sql`](sql/010_mail_attachments.sql): tạo bảng `ns_mail_attachments` (tệp đính kèm bản nháp, khóa ngoại ghép theo chủ sở hữu).
    - [`sql/011_hardening_and_mail_fixes.sql`](sql/011_hardening_and_mail_fixes.sql): ràng buộc khóa ngoại ghép `(reply_to, user_id)` giữa `ns_mail_drafts` và `ns_mails`.
+   - [`sql/012_chunk_page_end.sql`](sql/012_chunk_page_end.sql): trả về trang đầu và trang cuối của đoạn trong `ns_search_vector` và `ns_list_chunks`.
 2. Google Cloud Console: tạo dự án, bật **Gmail API**; màn hình đồng ý OAuth ở chế độ **Testing**, thêm scope `gmail.readonly` và `gmail.send`, thêm Gmail người dùng thử vào **Test users** (tối đa 100); tạo OAuth Client loại **Web application** với redirect URI `http://127.0.0.1:8000` và `http://127.0.0.1:5173` (không có dấu `/` cuối).
 3. Ghi `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` và `MAIL_TOKEN_ENCRYPTION_KEY` (khuyến nghị, chuỗi ngẫu nhiên dài để mã hóa `refresh_token` khi lưu DB) vào `.env` rồi khởi động lại backend.
 4. Có thể kiểm tra toàn bộ RLS (gồm cả `ns_study` và 4 bảng mail) bằng [`tests/account_rls.sql`](tests/account_rls.sql) trên DB thử nghiệm.

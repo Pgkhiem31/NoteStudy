@@ -26,6 +26,12 @@ def _clean_filename(filename: str | None) -> str:
     return name or "tai_lieu.pdf"
 
 
+def _index_text(chunk: ChunkInput) -> str:
+    if chunk.section_title and not chunk.content.startswith(chunk.section_title):
+        return f"{chunk.section_title}\n{chunk.content}"
+    return chunk.content
+
+
 def _clean_tags(tags: Iterable[str] | None) -> list[str]:
     if not tags:
         return []
@@ -57,7 +63,7 @@ class IngestService:
         )
         self._logger = get_logger("notestudy.ingest", settings.log_level)
         self._chunking_version = (
-            f"adaptive-v2:{settings.chunk_size}:{settings.chunk_overlap}:"
+            f"adaptive-v6:{settings.chunk_size}:{settings.chunk_overlap}:"
             f"{int(self._tokenizer.fold_accents)}:{int(self._tokenizer.include_bigrams)}"
         )
 
@@ -119,6 +125,7 @@ class IngestService:
         extraction = await asyncio.to_thread(extract_document, content, safe_filename)
         chunks = await chunk_pages_adaptive(
             extraction.pages,
+            page_count=extraction.page_count,
             doc_id=doc_id,
             filename=existing.filename if existing else safe_filename,
             chunk_size=self._settings.chunk_size,
@@ -132,11 +139,13 @@ class IngestService:
             )
 
         # Run tokenization concurrently and stage embedding batches asynchronously.
+        index_texts = [_index_text(chunk) for chunk in chunks]
+
         def tokenize_chunks() -> list[TokenizedText]:
-            return [self._tokenizer.tokenize(chunk.content) for chunk in chunks]
+            return [self._tokenizer.tokenize(text) for text in index_texts]
 
         tokenized_task = asyncio.to_thread(tokenize_chunks)
-        embeddings_task = self._embed_in_batches([chunk.content for chunk in chunks])
+        embeddings_task = self._embed_in_batches(index_texts)
 
         tokenized_list, embeddings = await asyncio.gather(tokenized_task, embeddings_task)
 

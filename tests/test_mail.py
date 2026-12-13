@@ -59,7 +59,7 @@ async def test_read_mail_keeps_only_dates_it_can_read_and_marks_the_email_as_dat
 
 
 async def test_an_answer_cites_only_emails_it_was_given():
-    mails = [{"id": n, "gmail_id": f"g{n}", "sender": "x", "subject": f"Thư {n}", "sent_at": "2026-12-0{n}T00:00:00Z",
+    mails = [{"id": n, "gmail_id": f"g{n}", "sender": "x", "subject": f"Thư {n}", "sent_at": f"2026-12-0{n}T00:00:00Z",
               "category": "lms", "course": "", "summary": "Hạn nộp bài", "body": "Nội dung", "tasks": []} for n in (1, 2)]
     chat = Chat(AnswerDraft(answer="Bạn có hạn nộp bài (M2).", mail_ids=["m2", "M9", "x"]))
     answer, used = await answer_mail_question("hạn nộp", mails, chat, today=datetime(2026, 12, 9))
@@ -241,3 +241,18 @@ async def test_health_security_headers_proxy_origin_and_docs_toggle(test_setting
             # Passes middleware (not 403), then fails connect's redirect_uri check (400) against https://study.example.com.
             assert ok_proxy.status_code == 400
             assert ok_proxy.headers["cache-control"] == "private, no-store"
+
+
+async def test_mail_times_reach_the_model_in_vietnam_time():
+    """B4: a mail sent at 01:30 in Vietnam (18:30 UTC the day before) is dated the day the student got it."""
+    chat = Chat(MailDraft(category="teacher", course="", summary="Nộp bài.", tasks=[]))
+    late = MailText(gmail_id="m1", sender="a", subject="s", sent_at=datetime(2026, 12, 12, 18, 30, tzinfo=timezone.utc),
+                    body="Nộp bài vào ngày mai")
+    await read_mail(late, chat)
+    assert 'sent="2026-12-13 01:30 (Sunday)"' in chat.prompts[0][1]
+
+    mails = [{"id": 1, "gmail_id": "g1", "sender": "x", "subject": "Thư", "sent_at": "2026-12-12T18:30:00.12345+00:00",
+              "category": "lms", "course": "", "summary": "Hạn", "body": "Nội dung", "tasks": []}]
+    asked = Chat(AnswerDraft(answer="Có.", mail_ids=["M1"]))
+    await answer_mail_question("hạn", mails, asked, today=datetime(2026, 12, 13))
+    assert 'sent="2026-12-13 01:30"' in asked.prompts[0][1]

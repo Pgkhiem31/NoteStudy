@@ -6,13 +6,14 @@ import asyncio
 import random
 import re
 from collections.abc import Sequence
+from difflib import SequenceMatcher
 from xml.sax.saxutils import escape
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, OnErrorOmit
 
 from config.errors import ExternalServiceError
-from graph.builder import _format_pdf_context_xml, _spread
+from graph.builder import _format_pdf_context_xml, _share_overview_batches, _spread
 from graph.glossary import vietnamese_names
 from prompts.loader import load_prompt
 from retrieval.interfaces import BM25CorpusReader, StructuredChatProvider
@@ -68,7 +69,7 @@ class Concept(NamedTuple):
 
 
 class CardsPayload(BaseModel):
-    items: list[CardDraft]
+    items: list[OnErrorOmit[CardDraft]]
 
 
 class MindmapPayload(BaseModel):
@@ -79,6 +80,7 @@ class MindmapPayload(BaseModel):
 class StudySource(BaseModel):
     filename: str
     page_number: int
+    page_end: int | None = None
 
 
 class QuizQuestion(BaseModel):
@@ -103,6 +105,7 @@ class MindmapBranch(BaseModel):
 
 class StudyResult(BaseModel):
     kind: StudyKind
+    requested_count: int | None = None
     title: str = ""
     excerpts: int  # how many excerpts the model read, spread over the chosen files
     quiz: list[QuizQuestion] = Field(default_factory=list)
@@ -131,7 +134,43 @@ _IN_VIETNAMESE = "\n\nWrite every field in Vietnamese, even when the excerpts ar
 
 def _source(evidence: dict[str, PersistedBM25Chunk], chunk_id: str) -> StudySource | None:
     chunk = evidence.get(chunk_id.strip())
-    return StudySource(filename=chunk.filename, page_number=chunk.page_number) if chunk else None
+    return StudySource(filename=chunk.filename, page_number=chunk.page_number, page_end=chunk.page_end) if chunk else None
+
+
+_CARD_SYNTAX = re.compile(r"[^\w\s.,:;!?]|_|(?<=\d)!")
+
+
+def _card_text(value: str) -> str:
+    """Comparison key only. Keep mathematical operators, C# and C++ distinct."""
+    value = " ".join(value.split())
+    # LaTeX commands and code identifiers can be case-sensitive.
+    if re.search(r"[\\$=(){}\x60_]|(?<=\d)!", value):
+        return value.strip(" .?…")
+    return re.sub(r"[,;:!?]+(?=\s|$)", "", value.casefold()).strip(" .?!,;:…")
+
+
+def _valid_cards(drafts: Sequence[CardDraft], evidence: dict[str, PersistedBM25Chunk], count: int) -> list[Flashcard]:
+    cards = []
+    seen = set()
+    for draft in drafts:
+        source = _source(evidence, draft.chunk_id)
+        if not source or max(len(draft.front), len(draft.back)) > 2000:
+            continue
+        # Strip citation prefixes without rewriting identifiers like C1 in formulas or code indentation.
+        front, back = (re.sub(r"^(?:theo|trong|từ|ở) C\d{1,3}\b[,:]?\s*", "", text.strip(), flags=re.I)
+                       for text in (draft.front, draft.back))
+        a, b = _card_text(front), _card_text(back)
+        if not a or not b or a in seen or a == b or any(_CHUNK_MENTION.fullmatch(s) for s in (front, back)):
+            continue
+        # One operator or digit can change the answer completely. Fuzzy matching is for prose only.
+        if (not _CARD_SYNTAX.search(a + b) and re.findall(r"\d+", a) == re.findall(r"\d+", b)
+                and SequenceMatcher(None, a, b).ratio() >= 0.9):
+            continue
+        seen.add(a)
+        cards.append(Flashcard(front=front, back=back, source=source))
+        if len(cards) == count:
+            break
+    return cards
 
 
 async def _generate(
@@ -145,9 +184,11 @@ async def _generate(
 ) -> StudyResult:
     """Flashcards or mind map: one model call over the given excerpts; items whose source is not one of them are dropped.
 
-    With concepts, excerpts[i] is the chunk of concepts[i] and the model is told to build the deck or map around them."""
+    With concepts, excerpts[i] is the chunk of concepts[i] (spread excerpts of files without concepts follow) and the
+    model is told to build the deck or map around them."""
     evidence = _evidence(excerpts, budget)
-    plan = "".join(f"C{index}: {c.name} - {c.definition}\n" for index, c in enumerate(concepts, start=1))
+    # Concepts were read from the documents by a model, so they are data like the excerpts.
+    plan = "".join(f"C{index}: {escape(c.name)} - {escape(c.definition)}\n" for index, c in enumerate(concepts, start=1))
     schema = {"flashcards": CardsPayload, "mindmap": MindmapPayload}[kind]
     payload = await chat_provider.complete_structured(
         system_prompt=load_prompt(f"study_{kind}").replace("{{count}}", str(count)),
@@ -156,9 +197,7 @@ async def _generate(
     )
     result = StudyResult(kind=kind, excerpts=len(excerpts))
     if isinstance(payload, CardsPayload):
-        result.cards = [Flashcard(front=_clean(draft.front), back=_clean(draft.back), source=origin)
-                        for draft in payload.items[:count] if (origin := _source(evidence, draft.chunk_id))
-                        and _clean(draft.front) and _clean(draft.back)]
+        result.cards = _valid_cards(payload.items, evidence, count)
     else:
         result.title = _clean(payload.title)
         result.branches = [MindmapBranch(label=_clean(draft.label), points=[p for p in map(_clean, draft.points) if p],
@@ -236,13 +275,13 @@ async def _guided(
     for outcome in found:
         if not isinstance(outcome, (tuple, ExternalServiceError)):
             raise outcome  # a bug, not a model failure
-    # A file whose concepts could not be read still gets its deck or map from spread excerpts below.
-    concepts = [concept for outcome in found if isinstance(outcome, tuple) for concept in outcome[0]][:budget.chunks]
-    if concepts:
-        excerpts = [concept.chunk for concept in concepts]
-    else:
-        spread = max(1, budget.chunks // len(files))
-        excerpts = [chunk for rows in files for chunk in _spread(rows, spread)]
+    # A file whose concepts could not be read still gets spread excerpts, after the concepts' own chunks.
+    per_document = [outcome[0] if isinstance(outcome, tuple) else [] for outcome in found]
+    shares = _share_overview_batches([len(group) or len(rows) for rows, group in zip(files, per_document)], budget.chunks)
+    concepts = [concept for group, share in zip(per_document, shares) for concept in group[:share]]
+    excerpts = [concept.chunk for concept in concepts]
+    excerpts.extend(chunk for rows, group, share in zip(files, per_document, shares) if not group
+                    for chunk in _spread(rows, share))
     async with gate:
         return await _generate(kind=kind, count=count, chat_provider=chat_provider, budget=budget,
                                excerpts=excerpts, concepts=concepts)
@@ -259,11 +298,11 @@ async def _quiz(
 
     async def ask(concept: Concept) -> list[QuizQuestion]:
         evidence = _evidence(_support(concept, rows), budget)
-        related = "; ".join(other.name for other in concepts if other is not concept)
+        related = "; ".join(escape(other.name) for other in concepts if other is not concept)
         async with gate:
             payload = await chat_provider.complete_structured(
                 system_prompt=load_prompt("study_quiz").replace("{{count}}", "1"),
-                user_prompt=(f"<concept>{concept.name}: {concept.definition}</concept>\n"
+                user_prompt=(f"<concept>{escape(concept.name)}: {escape(concept.definition)}</concept>\n"
                              f"<other_concepts>{related}</other_concepts>\n" + _format_pdf_context_xml(evidence) + _IN_VIETNAMESE),
                 schema=QuizPayload)
         questions = []
@@ -338,10 +377,20 @@ async def make_study(
         if not isinstance(outcome, (StudyResult, ExternalServiceError)):
             raise outcome  # a bug, not a model failure
     merged = StudyResult(kind=kind, title=results[0].title if results else "", excerpts=sum(r.excerpts for r in results))
+    seen_fronts = set()
     for result in results:
         merged.quiz += result.quiz
-        merged.cards += result.cards
+        for card in result.cards:
+            key = _card_text(card.front)
+            if key not in seen_fronts:
+                merged.cards.append(card)
+                seen_fronts.add(key)
         merged.branches += result.branches
+    if kind == "flashcards":
+        merged.requested_count = count
+        if not merged.cards:
+            raise ExternalServiceError("Chưa tạo được thẻ có nguồn hợp lệ. Hãy thử tạo lại hoặc chọn tài liệu khác.",
+                                       log_message="No valid flashcards", status_code=502)
     if not (merged.quiz or merged.cards or merged.branches):
         raise ExternalServiceError("Chưa tạo được bài ôn tập từ tài liệu này. Vui lòng thử lại.",
                                    log_message=f"Study {kind} had no valid item", status_code=502)

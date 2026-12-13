@@ -4,8 +4,8 @@ export function Spinner() {
   return <span className="spinner" aria-hidden="true" />;
 }
 
-export function LoadingStatus({ label, className }: { label: string; className?: string }) {
-  return <p className={className} role="status"><Spinner /><span className="sr-only">{label}</span></p>;
+export function LoadingStatus({ label, className, visible }: { label: string; className?: string; visible?: boolean }) {
+  return <p className={className} role="status"><Spinner /><span className={visible ? undefined : "sr-only"}>{label}</span></p>;
 }
 
 export function ButtonLabel({ pending, children }: { pending?: string; children: ReactNode }) {

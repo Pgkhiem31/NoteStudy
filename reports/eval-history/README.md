@@ -134,3 +134,24 @@ App ngày 2026-12-06 (exchange 47, 50; `qwen3:4b`, cùng câu "Trình bày quy t
 | qwen3:8b | Cohere | 0/3 · **8, 8**, 6, 6… | 3/3 · 8, 6, 8… |
 
 Với 4B: hỏng đúng khi chunk bảng p8:c1 đứng ngay sau đoạn mở đầu p8:c0. Thứ tự này do reranker và cách hỏi quyết định. Builder không gộp chunk liền kề. 8B không ổn định hơn 4B ở câu này.
+
+## Đánh giá trích dẫn theo trang (2026-12-13, tính lại offline)
+
+`python -m evals.run_eval --report <file.jsonl>` (đặt `PYTHONIOENCODING=utf-8` trên Windows) tính lại từ kết quả đã lưu, không gọi mô hình. Trang được trích = trang trong `sources` của câu trả lời cuối (sau kiểm chứng), mở rộng `page_number..page_end`; một trang là cặp (tệp, trang). Precision/Recall/F1/All Expected/Exact Match là trung bình theo câu có `pages` (mỗi câu lấy trung bình các lượt trước); câu không có trang chuẩn, câu từ chối (`insufficient: true`) và câu `direct` bị loại (cột "Không có nguồn chuẩn"). Trang thiếu/ngoài chuẩn là tổng qua các lượt. "Ngoài chuẩn" chỉ là ngoài danh sách `pages` đã khai, chưa chắc là nguồn sai. Recall candidate/context lấy từ `score.retrieval` đã lưu lúc chạy.
+
+Giới hạn: các file cũ không lưu `sources`, nên dùng `score.cited_pages` và coi mọi trang là của tài liệu của câu hỏi (đúng vì mỗi dump chỉ có một tệp). Chưa có kết quả cho Lịch sử 12, Chương 1, Chương 2 (chưa có dump). Một lượt mỗi câu, Ollama `qwen3:4b`, Cohere.
+
+Socket (20 câu, 15 có trang chuẩn) + WorkspaceAI (17 câu, 15 có trang chuẩn), file `H:/NoteStudy_diag/v5work/eval_v{2,6,7}.jsonl` (ngoài repo, chạy 13/12):
+
+| Dataset | Pass | Candidate Recall | Context Recall | Citation Precision | Citation Recall | Citation F1 | All Expected | Exact Match | Trang thiếu | Ngoài chuẩn |
+|---|---|---|---|---|---|---|---|---|---|---|
+| v2 · Socket | 18/20 | 100.0% | 95.6% | 82.2% | 88.9% | 84.3% | 73.3% | 53.3% | 4 | 7 |
+| v2 · WorkspaceAI | 14/17 | 100.0% | 96.7% | 83.3% | 81.1% | 79.1% | 66.7% | 53.3% | 5 | 6 |
+| v6 · Socket | 19/20 | 100.0% | 95.6% | 80.6% | 80.0% | 77.9% | 60.0% | 40.0% | 7 | 8 |
+| v6 · WorkspaceAI | 10/17 | 86.7% | 83.3% | 58.9% | 63.3% | 57.8% | 53.3% | 33.3% | 9 | 9 |
+| v7 · Socket | 19/20 | 100.0% | 95.6% | 78.3% | 83.3% | 78.8% | 66.7% | 40.0% | 6 | 9 |
+| v7 · WorkspaceAI | 13/17 | 100.0% | 93.3% | 78.9% | 83.3% | 77.8% | 73.3% | 53.3% | 4 | 7 |
+| v7 · Tổng | 32/37 | 100.0% | 94.4% | 78.6% | 83.3% | 78.3% | 70.0% | 46.7% | 10 | 16 |
+
+- Ba tầng tách rời: ở v7 candidate recall 100% và context recall 94,4% nhưng citation recall 83,3%: nguồn đã đến mô hình, câu trả lời cuối chỉ trích một phần trang chuẩn.
+- v7 so với v2 (một lượt, chưa đủ kết luận): Socket citation F1 84,3% → 78,8%, nhiều trang ngoài chuẩn hơn (7 → 9) do chunk xuyên trang kéo thêm trang; WorkspaceAI F1 79,1% → 77,8%, recall 81,1% → 83,3%.

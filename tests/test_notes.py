@@ -23,6 +23,7 @@ class ScopedSearch:
 
     def __init__(self, index):
         self.index = index
+        self.listed = set()
 
     def _chunks(self, filters):
         assert filters.tags and len(filters.tags) == 1
@@ -45,6 +46,7 @@ class ScopedSearch:
         ][:top_k]
 
     async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
+        self.listed.update(doc_id for doc_id, _ in self._chunks(filters))
         return [PersistedBM25Chunk.model_validate(chunk.model_dump())
                 for _, chunk in self._chunks(filters)][offset:offset + limit]
 
@@ -99,9 +101,16 @@ async def test_note_question_scopes_named_document_for_search_and_overview(test_
 
     assert await sources("Nội dung trong tệp Đạo hàm.pdf là gì?") == {filenames[0]}
     assert await sources("Nội dung các tài liệu là gì?") == set(filenames)
+    # R5: two named files leave the third ticked file out, in search and in overview.
+    assert await sources("So sánh Đạo hàm.pdf và Tích phân.pdf") == {filenames[0], filenames[2]}
 
     chat.route_response.retrieval_mode = "overview"
     assert await sources("Tom tat file DAO_HAM_NANG_CAO") == {filenames[1]}
+    # R11: the same idea in two files stays in each file's summary.
+    assert await sources("Tóm tắt các tài liệu") == set(filenames)
+    search.listed.clear()
+    await sources("Tóm tắt Đạo hàm.pdf và Tích phân.pdf")
+    assert search.listed == {doc_ids[filenames[0]], doc_ids[filenames[2]]}
     overview = await graph.run(question="Tom tat file DAO_HAM_NANG_CAO", documents=documents,
                                filters=SearchFilters(tags=[tag]))
     assert overview["retrieval_mode"] == "overview"
@@ -113,3 +122,16 @@ async def test_note_question_scopes_named_document_for_search_and_overview(test_
     assert await sources("Tóm tắt Đạo hàm.pdf", doc_id=doc_ids[filenames[2]]) == {filenames[2]}
     with pytest.raises(ValidationError):
         await sources("Tóm tắt Tài liệu khác.pdf")
+
+
+def test_an_ambiguous_name_is_an_error_only_when_the_student_wrote_it():
+    """B5: two files share a name; the model's rewritten question naming it must not fail the request."""
+    from graph.document_scope import resolve_document
+    from ingest.models import DocumentMetadata
+
+    twins = [DocumentMetadata(doc_id=doc_id, filename="Bài tập.pdf", page_count=1, chunk_count=1) for doc_id in ("a", "b")]
+    with pytest.raises(ValidationError):
+        resolve_document("Tóm tắt Bài tập.pdf", twins)
+    assert resolve_document("Tóm tắt Bài tập.pdf", twins, strict=False) == set()
+    other = DocumentMetadata(doc_id="c", filename="Bài.pdf", page_count=1, chunk_count=1)
+    assert resolve_document("Tóm tắt Bài tập.pdf", [*twins, other], strict=False) == set()

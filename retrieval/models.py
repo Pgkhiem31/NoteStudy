@@ -50,6 +50,7 @@ class PersistedBM25Chunk(BaseModel):
     doc_id: str
     filename: str
     page_number: int = Field(ge=1)
+    page_end: int | None = None
     chunk_index: int = Field(ge=0)
     content: str
     term_freqs: dict[str, int]
@@ -63,6 +64,7 @@ class RetrievedChunk(BaseModel):
     doc_id: str
     filename: str
     page_number: int = Field(ge=1)
+    page_end: int | None = None
     chunk_index: int = Field(ge=0)
     content: str
     score: float
@@ -78,6 +80,7 @@ class RerankedChunk(BaseModel):
     doc_id: str
     filename: str
     page_number: int = Field(ge=1)
+    page_end: int | None = None
     chunk_index: int = Field(ge=0)
     content: str
     rerank_score: float

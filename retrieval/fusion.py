@@ -61,6 +61,7 @@ class ReciprocalRankFusion:
                 doc_id=entry.chunk.doc_id,
                 filename=entry.chunk.filename,
                 page_number=entry.chunk.page_number,
+                page_end=entry.chunk.page_end,
                 chunk_index=entry.chunk.chunk_index,
                 content=entry.chunk.content,
                 score=entry.rrf_score,

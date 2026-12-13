@@ -28,8 +28,8 @@ from api.app import effective_origin
 from config.errors import ExternalServiceError, NoteStudyError
 from config.logging import get_logger
 from config.settings import Settings
-from graph.mail import (MailDraft, MailTask, MailText, StudentProfile, answer_mail_question, compose_mail, read_mail,
-                        related_mails)
+from graph.mail import (VIETNAM_TIME, MailDraft, MailTask, MailText, StudentProfile, answer_mail_question, compose_mail,
+                        read_mail, related_mails)
 from retrieval.interfaces import StructuredChatProvider
 from retrieval.models import SMALL_MODEL_OVERVIEW
 
@@ -121,6 +121,7 @@ class DraftEdit(BaseModel):
     recipients: list[str] = Field(max_length=10)
     subject: str = Field(max_length=200)
     body: str = Field(max_length=5_000)
+    updated_at: str | None = Field(default=None, min_length=1, max_length=64)
     _check = field_validator("recipients")(classmethod(lambda cls, value: _recipients(value)))
 
     @field_validator("subject")
@@ -133,6 +134,9 @@ class DraftEdit(BaseModel):
 
 class DraftApprove(BaseModel):
     confirm: bool
+    # The attachment rows can change separately from the draft row's timestamp.
+    updated_at: str = Field(min_length=1, max_length=64)
+    attachment_ids: list[int] = Field(default_factory=list)
 
 
 class DraftSend(BaseModel):
@@ -454,7 +458,7 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
         if not mails:
             raise HTTPException(400, "Chưa có thư nào. Hãy đồng bộ Gmail trước.")
         # Dates are compared in Vietnam's time, where the student reads them.
-        today = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=7)))
+        today = datetime.now(timezone.utc).astimezone(VIETNAM_TIME)
         turns = [(turn.role, turn.content) for turn in body.history]
         answer, used = await answer_mail_question(body.question, mails, chat(body.chat_provider), today=today, history=turns)
         return {"answer": answer, "sources": [{key: mail[key] for key in ("id", "gmail_id", "sender", "subject", "sent_at")}
@@ -478,12 +482,18 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
             raise HTTPException(404, "Không tìm thấy thư nháp này.")
         return (await with_files(account, rows))[0]
 
-    async def reopen(account: AccountStore, draft_id: int, changes: dict | None = None) -> dict:
+    async def reopen(account: AccountStore, draft_id: int, changes: dict | None = None,
+                     *, updated_at: str | None = None) -> dict:
         """Any change takes the approval back; a draft being sent or already sent cannot change."""
-        rows = await account.write("PATCH", "ns_mail_drafts", data={**(changes or {}), "status": "draft", "digest": None, "error": ""},
-                                   params={"id": f"eq.{draft_id}", "status": "in.(draft,approved,failed)", "select": _DRAFT_COLUMNS})
+        params = {"id": f"eq.{draft_id}", "status": "in.(draft,approved,failed)", "select": _DRAFT_COLUMNS}
+        if updated_at is not None:
+            params["updated_at"] = f"eq.{updated_at}"
+        rows = await account.write("PATCH", "ns_mail_drafts",
+                                   data={**(changes or {}), "status": "draft", "digest": None, "error": ""}, params=params)
         if not rows:
-            await own_draft(account, draft_id)
+            draft = await own_draft(account, draft_id)
+            if updated_at is not None and draft["updated_at"] != updated_at:
+                raise HTTPException(409, "Thư vừa được sửa ở nơi khác. Hãy tải lại rồi sửa.")
             raise HTTPException(409, "Thư này đã gửi hoặc đang gửi nên không sửa được.")
         return rows[0]
 
@@ -511,10 +521,15 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
             "instruction": body.instruction, "warnings": warnings}, params={"select": _DRAFT_COLUMNS})
         return {**rows[0], "attachments": []}
 
+    @router.get("/drafts/{draft_id}")
+    async def get_draft(draft_id: int, account: AccountStore = Depends(session)):
+        return await own_draft(account, draft_id)
+
     @router.patch("/drafts/{draft_id}")
     async def edit_draft(draft_id: int, body: DraftEdit, account: AccountStore = Depends(session)):
         # Editing an approved draft takes the approval back: it has to be read and approved again.
-        return (await with_files(account, [await reopen(account, draft_id, body.model_dump())]))[0]
+        draft = await reopen(account, draft_id, body.model_dump(exclude={"updated_at"}), updated_at=body.updated_at)
+        return (await with_files(account, [draft]))[0]
 
     @router.post("/drafts/{draft_id}/attachments")
     async def attach(draft_id: int, file: Annotated[UploadFile, File()], account: AccountStore = Depends(session)):
@@ -554,11 +569,14 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
         draft = await own_draft(account, draft_id)
         if draft["status"] not in ("draft", "failed"):
             raise HTTPException(409, "Thư này đã được duyệt hoặc đã gửi.")
+        if (draft["updated_at"] != body.updated_at
+                or sorted(body.attachment_ids) != sorted(file["id"] for file in draft["attachments"])):
+            raise HTTPException(409, "Thư vừa được sửa ở nơi khác. Hãy tải lại và đọc lại rồi duyệt.")
         if not draft["recipients"] or not draft["subject"] or not draft["body"].strip():
             raise HTTPException(400, "Thư cần có người nhận, tiêu đề và nội dung trước khi duyệt.")
         if re.search(r"\[[^\]\n]{1,60}\]", draft["subject"] + draft["body"]):
             raise HTTPException(400, "Thư còn chỗ trống trong ngoặc vuông như [Họ và tên]. Hãy điền trước khi duyệt.")
-        # Approves exactly the version read: an edit in between changes updated_at and the approval fails.
+        # Approves exactly the version the student read: an edit since then changes updated_at and the approval fails.
         rows = await account.write("PATCH", "ns_mail_drafts", data={"status": "approved", "digest": draft_digest(draft), "error": ""},
                                    params={"id": f"eq.{draft_id}", "updated_at": f"eq.{draft['updated_at']}",
                                            "status": "in.(draft,failed)", "select": _DRAFT_COLUMNS})

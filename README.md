@@ -65,9 +65,10 @@ Có thể truyền triển khai khác của `RankFusionStrategy`, `KeywordRetrie
 
 ## 3. Khởi tạo Cơ sở dữ liệu Supabase
 
-Chạy lần lượt các script SQL trong thư mục `sql/` từ `004` đến `011` trong SQL Editor của Supabase theo [SUPABASE.md](SUPABASE.md):
+Chạy lần lượt các script SQL trong thư mục `sql/` từ `004` đến `012` trong SQL Editor của Supabase theo [SUPABASE.md](SUPABASE.md):
 - `004_account_notestudy.sql` → `006_batched_index.sql` → `005_study_history.sql` → `008_delete_account_cascade.sql` (tài khoản, Note, chỉ mục theo lô, ôn tập).
 - `007_study_mail.sql` → `009_mail_send.sql` → `010_mail_attachments.sql` → `011_hardening_and_mail_fixes.sql` (Hộp thư học tập, soạn/duyệt/gửi thư, đính kèm tệp và ràng buộc khóa ngoại ghép).
+- `012_chunk_page_end.sql` (trả về khoảng trang của đoạn khi truy xuất).
 
 ---
 

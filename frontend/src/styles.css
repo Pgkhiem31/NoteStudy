@@ -363,6 +363,17 @@ h1 { font-size: 21px; line-height: 1.25; font-weight: 600; }
 .message-role { margin-block-end: 5px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .message-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .citation-tag { margin-inline-start: .35em; color: var(--accent); font-size: 13px; font-weight: 500; }
+button.citation-tag {
+  background: none; border: 0; padding: 2px 0; cursor: pointer; text-align: start;
+  max-width: 100%; overflow-wrap: anywhere; text-decoration: underline dotted; text-underline-offset: 3px;
+}
+button.citation-tag:hover, button.citation-tag[aria-pressed="true"] { text-decoration-style: solid; }
+button.citation-tag:active { opacity: .75; }
+button.citation-tag[aria-pressed="true"] { text-decoration-thickness: 2px; }
+.source-snippet.cited-passage {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  border-inline-start: 3px solid var(--accent); padding: 8px 12px; scroll-margin-block-start: 56px; color: var(--text);
+}
 .answer-title { margin-block: 0 8px; font-size: 20px; font-weight: 600; line-height: 1.3; }
 .answer-coverage { margin-block-end: 12px; color: var(--muted); font-size: 14px; }
 .answer-body { overflow-wrap: anywhere; font-size: 16px; line-height: 1.65; }
@@ -618,7 +629,7 @@ summary.source-summary::after {
 .loading-center { display: grid; justify-items: center; padding-block: 20px; color: var(--accent); }
 .loading-center .spinner { font-size: 22px; }
 .chat-empty > [role="status"] { color: var(--accent); }
-.answer-loading { inline-size: fit-content; color: var(--accent); }
+.answer-loading { display: flex; align-items: center; gap: 8px; inline-size: fit-content; color: var(--accent); }
 .button-label { position: relative; }
 .button-label-hidden { visibility: hidden; }
 .button-spinner { position: absolute; inset: 0; display: grid; place-items: center; }
@@ -689,6 +700,11 @@ summary.source-summary::after {
 .study-result { display: grid; gap: 16px; }
 .study-source { display: block; margin-block-start: 4px; color: var(--muted); font-size: 12px; }
 .study-quiz { display: grid; gap: 18px; }
+.study-progress {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
+  width: 100%; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.study-cards .btn[aria-pressed="true"] { color: var(--accent); background: var(--active); border-color: var(--accent); }
 .study-question { display: grid; gap: 8px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .study-question legend { margin-block-end: 8px; padding: 0; font-weight: 600; }
 .study-option {
@@ -725,7 +741,7 @@ summary.source-summary::after {
   .flashcard-inner { transition: none; }
   .flashcard:not(.is-back):hover .flashcard-inner { transform: none; }
 }
-.study-cards-nav { display: flex; align-items: center; gap: 16px; }
+.study-cards-nav { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 12px; }
 .mm { display: grid; gap: 12px; }
 .mm-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .mm-tools p { margin: 0; }

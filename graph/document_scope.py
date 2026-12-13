@@ -41,10 +41,12 @@ def resolve_document(question: str, documents: list[DocumentMetadata], strict: b
         if any(left <= start and end <= right for left, right in spans):
             continue
         matched = mentions[start, end]
+        spans.append((start, end))
+        if len(matched) > 1 and not strict:
+            continue  # a name the model wrote, not the student: no error over it
         if len(matched) > 1:
             raise ValidationError("Tên này khớp nhiều tệp. Hãy chọn tệp cần hỏi trong thư viện.",
                                   log_message="Ambiguous notebook document name")
-        spans.append((start, end))
         ids.update(matched)
 
     if strict and not ids and _FILE_EXTENSION.search(question):

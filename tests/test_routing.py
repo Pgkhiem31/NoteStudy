@@ -107,7 +107,8 @@ async def test_a_failed_translation_keeps_the_grounded_answer(test_settings, rep
     assert [claim.text for claim in result["claims"]] == [original]
 
 
-async def test_a_failed_reranker_falls_back_to_the_rrf_order(test_settings):
+@pytest.mark.parametrize("threshold", [None, 0.3])  # R10: a threshold for Cohere scores must not drop RRF ones
+async def test_a_failed_reranker_falls_back_to_the_rrf_order(test_settings, threshold):
     class OutOfQuota:
         async def rerank(self, **_):
             raise ExternalServiceError("Cohere hết lượt", log_message="cohere_rerank rate limited after 4 attempts")
@@ -115,15 +116,17 @@ async def test_a_failed_reranker_falls_back_to_the_rrf_order(test_settings):
     hits = [RetrievedChunk(chunk_id=f"k{i}", doc_id="d", filename="a.pdf", page_number=i, chunk_index=0,
                            content=f"Nội dung trang {i} của tài liệu kiểm thử.", score=1, source="keyword")
             for i in (1, 2)]
+    hits[1].page_end = 3
     chat = MockStructuredChatProvider()
     chat.route_response = RouteDecision(route="pdf", answer_language="vi")
     chat.rag_response = GroundedAnswerPayload(claims=[ClaimItem(text="Ý từ trang 1.", chunk_ids=["C1"])])
-    service = GraphService(settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+    service = GraphService(settings=test_settings.model_copy(update={"rerank_score_threshold": threshold}), chat_provider=chat, embedder=MockEmbeddingProvider(),
                            vector_retriever=MockVectorRetriever(hits), keyword_retriever=MockKeywordRetriever(hits),
                            fusion_strategy=ReciprocalRankFusion(), reranker=OutOfQuota())
     result = await service.run(question="Nội dung trang 1 là gì?")
     assert [claim.text for claim in result["claims"]] == ["Ý từ trang 1."]
-    assert result["context_pages"] == [("a.pdf", 1), ("a.pdf", 2)]
+    assert result["context_pages"] == [("a.pdf", 1), ("a.pdf", 2), ("a.pdf", 3)]
+    assert result["candidate_pages"] == result["context_pages"]
 
 
 @pytest.mark.asyncio
@@ -923,3 +926,101 @@ async def test_a_file_name_the_rewriter_adds_neither_narrows_nor_breaks_the_tick
 def test_whole_file_summary_requests_skip_the_rewriter(question, summary):
     from graph.builder import _document_summary_language
     assert (_document_summary_language(question) == "vi") == summary
+
+
+def test_every_document_keeps_a_batch_when_documents_outnumber_the_budget():
+    """R6: 12 files on a 10-batch budget used to leave the last two out of the summary."""
+    from graph.builder import _share_overview_batches
+
+    assert _share_overview_batches([3] * 12, 10) == [1] * 12
+    assert _share_overview_batches([0, 2], 1) == [0, 1]
+    assert _share_overview_batches([1, 5, 9], 10) == [1, 4, 5]
+
+
+def test_long_past_questions_are_cut_like_past_answers():
+    """R7: five pasted 8,000-character questions used to fill the small model's window before the new question."""
+    from graph.builder import _HISTORY_ANSWER_CHARS, _HISTORY_QUESTION_CHARS, _format_history_xml
+
+    history = [{"role": "user", "content": "q" * 8_000}, {"role": "assistant", "content": "a" * 8_000}] * 5
+    formatted = _format_history_xml(history)
+    assert formatted.count("q" * _HISTORY_QUESTION_CHARS + "…") == 5 and "q" * (_HISTORY_QUESTION_CHARS + 1) not in formatted
+    assert "a" * (_HISTORY_ANSWER_CHARS + 1) not in formatted
+    assert "Ngắn?" in _format_history_xml([{"role": "user", "content": "Ngắn?"}])
+    escaped = _format_history_xml([{"role": "user", "content": "&" * 8_000}])
+    assert "&amp;" * (_HISTORY_QUESTION_CHARS // 5) + "…" in escaped
+    assert len(escaped) < _HISTORY_QUESTION_CHARS + 100
+
+
+async def test_an_english_query_equal_to_the_question_keeps_its_results(test_settings):
+    """R2: on Vietnamese material, an English question echoed as english_query lost its only result list."""
+    question = "Which port does the HELLO packet use?"
+    main = RetrievedChunk(chunk_id="main", doc_id="d", filename="tailieu.pdf", page_number=1, chunk_index=0,
+                          content="Mỗi máy phát gói HELLO tới cổng UDP 9999 sau mỗi ba giây.", score=0.9, source="keyword")
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language="en", english_query=question)
+    service = GraphService(settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+                           vector_retriever=MockVectorRetriever([main]), keyword_retriever=MockKeywordRetriever([main]),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker())
+    result = await service.run(question=question)
+    assert result["candidate_pages"] == [("tailieu.pdf", 1)] and not result["insufficient_context"]
+
+
+async def test_context_keeps_a_numeric_table_and_skips_contents(test_settings):
+    hits = [
+        RetrievedChunk(chunk_id=str(i), doc_id="d", filename="tailieu.pdf", page_number=i, chunk_index=0,
+                       content=content, score=0.9, source="keyword")
+        for i, content in enumerate([
+            "Nhóm A | 12\nNhóm B | 18\nNhóm C | 24",
+            "Giới thiệu ........ 5\nKiến trúc hệ thống ........ 7\nKết luận ........ 12",
+        ], 1)
+    ]
+    service = GraphService(settings=test_settings, chat_provider=MockStructuredChatProvider(),
+                           embedder=MockEmbeddingProvider(), vector_retriever=MockVectorRetriever(hits),
+                           keyword_retriever=MockKeywordRetriever(hits), fusion_strategy=ReciprocalRankFusion(),
+                           reranker=MockReranker())
+    result = await service.run(question="Nhóm B có bao nhiêu thành viên?")
+    assert result["context_pages"] == [("tailieu.pdf", 1)]
+
+
+@pytest.mark.parametrize(("question", "route", "mode", "expected"), [
+    ("Xin chào", "direct", "search", ["Đang soạn câu trả lời"]),
+    ("Tóm tắt tài liệu", "pdf", "overview", ["Đang tổng hợp nội dung", "Đang soạn và kiểm tra nguồn"]),
+])
+async def test_progress_tracks_only_executed_nodes(test_settings, question, route, mode, expected):
+    class Corpus:
+        async def list_filtered_bm25_chunks(self, **kwargs):
+            return [PersistedBM25Chunk(chunk_id="c", doc_id="d", filename="a.pdf", page_number=1,
+                                       chunk_index=0, content="Tài liệu", term_freqs={}, doc_len=1)]
+
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route=route, retrieval_mode=mode, answer_language="vi")
+    graph = GraphService(settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+                         vector_retriever=MockVectorRetriever([]), keyword_retriever=MockKeywordRetriever([]),
+                         fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker(), corpus_reader=Corpus())
+    stages = []
+    streamed = await graph.run(question=question, progress=stages.append)
+    normal = await graph.run(question=question)
+    assert stages == ["Đang phân tích câu hỏi", *expected]
+    assert {k: v for k, v in streamed.items() if k != "request_id"} == {
+        k: v for k, v in normal.items() if k != "request_id"}
+
+
+async def test_a_sub_question_also_sent_as_english_query_keeps_its_results(test_settings):
+    """R2: when the router puts one query in both sub_questions and english_query, its only hits were dropped."""
+    english = "Which UDP port does HELLO use?"
+    vietnamese = RetrievedChunk(chunk_id="vi", doc_id="d", filename="tailieu.pdf", page_number=1, chunk_index=0,
+                                content="Hệ thống gồm nhiều máy trong cùng mạng nội bộ.", score=0.9, source="keyword")
+    target = RetrievedChunk(chunk_id="port", doc_id="d", filename="tailieu.pdf", page_number=4, chunk_index=0,
+                            content="HELLO packets go to UDP port 9999.", score=0.9, source="keyword")
+
+    class ByQuery(MockKeywordRetriever):
+        async def search(self, *, query_text, filters, top_k):
+            return [target] if query_text == english else [vietnamese]
+
+    chat = MockStructuredChatProvider()
+    chat.route_response = RouteDecision(route="pdf", answer_language="vi", sub_questions=[english], english_query=english)
+    service = GraphService(settings=test_settings, chat_provider=chat, embedder=MockEmbeddingProvider(),
+                           vector_retriever=MockVectorRetriever([]), keyword_retriever=ByQuery(),
+                           fusion_strategy=ReciprocalRankFusion(), reranker=MockReranker())
+    result = await service.run(question="Hệ thống dùng cổng nào cho gói HELLO?")
+    assert ("tailieu.pdf", 4) in result["candidate_pages"]

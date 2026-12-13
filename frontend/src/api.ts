@@ -1,4 +1,5 @@
 import { accessToken } from "./auth";
+import { readAnswerStream, type AnswerUpdate } from "./answerStream";
 
 export type Provider = "gemini" | "ollama";
 
@@ -7,6 +8,13 @@ export function documentLocationUnit(filename: string) {
   if (name.endsWith(".docx")) return "mục";
   if (name.endsWith(".pptx")) return "slide";
   return "trang";
+}
+
+export function documentLocation({ filename, page_number, page_end }: StudySource, capitalize = false) {
+  const unit = documentLocationUnit(filename);
+  const span = page_end != null && page_end > page_number;
+  const label = capitalize ? unit[0].toUpperCase() + unit.slice(1) : unit;
+  return `${label} ${span ? `${page_number}–${page_end}` : page_number}`;
 }
 
 export interface StudyDocument {
@@ -20,8 +28,8 @@ export interface Answer {
   answer: string;
   chat_provider: Provider;
   coverage_note?: string;
-  claims: { text: string; inline_tag?: string; heading?: string; document?: string }[];
-  sources: { filename: string; page_number: number; snippet?: string | null }[];
+  claims: { text: string; chunk_ids?: string[]; inline_tag?: string; heading?: string; document?: string }[];
+  sources: (StudySource & { snippet?: string | null; passages?: Record<string, string> })[];
 }
 
 export interface Note {
@@ -61,15 +69,20 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchResponse(path: string, init?: RequestInit, refreshForIndexing = false) {
   const headers = new Headers(init?.headers);
-  const token = await accessToken();
+  const token = await accessToken(refreshForIndexing);
   if (token) headers.set("Authorization", "Bearer " + token);
   const response = await fetch(path, { ...init, headers, cache: "no-store" });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new ApiError(typeof body?.detail === "string" ? body.detail : "Không thể kết nối đến NoteStudy.", response.status);
   }
+  return response;
+}
+
+async function request<T>(path: string, init?: RequestInit, refreshForIndexing = false): Promise<T> {
+  const response = await fetchResponse(path, init, refreshForIndexing);
   return response.status === 204 ? undefined as T : response.json();
 }
 
@@ -85,16 +98,17 @@ export const renameNote = (id: string, name: string) => request<Note>(notePath(i
 export const deleteNote = (id: string) => request<void>(notePath(id), { method: "DELETE" });
 export const getNote = (id: string, signal?: AbortSignal) => request<NoteDetail>(notePath(id), { signal });
 export const clearNoteHistory = (id: string) => request<void>(notePath(id) + "/history", { method: "DELETE" });
-export const listUploads = (id: string, signal?: AbortSignal) => request<NoteUpload[]>(notePath(id) + "/uploads", { signal });
+export const listUploads = (id: string, signal?: AbortSignal) =>
+  request<NoteUpload[]>(notePath(id) + "/uploads", { signal }, true);
 
 export function uploadDocument(id: string, file: File) {
   const body = new FormData();
   body.append("file", file);
-  return request<NoteUpload>(notePath(id) + "/uploads", { method: "POST", body });
+  return request<NoteUpload>(notePath(id) + "/uploads", { method: "POST", body }, true);
 }
 
 export function retryUpload(id: string, uploadId: string) {
-  return request<NoteUpload>(notePath(id) + "/uploads/" + encodeURIComponent(uploadId) + "/retry", { method: "POST" });
+  return request<NoteUpload>(notePath(id) + "/uploads/" + encodeURIComponent(uploadId) + "/retry", { method: "POST" }, true);
 }
 
 export function deleteUpload(id: string, uploadId: string) {
@@ -102,13 +116,19 @@ export function deleteUpload(id: string, uploadId: string) {
 }
 
 /** docIds: the ticked documents, or undefined for all of them. */
-export function ask(id: string, question: string, chatProvider: Provider, docIds?: string[]) {
-  return request<NoteExchange>(notePath(id) + "/ask", json("POST", { question, chat_provider: chatProvider, doc_ids: docIds }));
+export async function ask(id: string, question: string, chatProvider: Provider, docIds?: string[],
+  update?: (event: AnswerUpdate) => void, signal?: AbortSignal): Promise<NoteExchange> {
+  const init = json("POST", { question, chat_provider: chatProvider, doc_ids: docIds });
+  const response = await fetchResponse(notePath(id) + (update ? "/ask?stream=true" : "/ask"), { ...init, signal });
+  if (!response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
+  if (!response.body) throw new ApiError("Không nhận được câu trả lời.", 502);
+  return readAnswerStream(response.body, (text, status) => new ApiError(text, status), update);
 }
 
 export type StudyKind = "quiz" | "flashcards" | "mindmap";
-export interface StudySource { filename: string; page_number: number }
+export interface StudySource { filename: string; page_number: number; page_end?: number | null }
 export interface StudyResult {
+  requested_count?: number | null;
   kind: StudyKind;
   title: string;
   excerpts: number;
@@ -165,9 +185,11 @@ export interface MailSender { name: string; student_id: string; class_name: stri
 export const createMailDraft = (instruction: string, replyTo: number | null, recipients: string[], attachments: string[],
   sender: MailSender, chatProvider: Provider) =>
   draftRequest("/mail/drafts", json("POST", { instruction, reply_to: replyTo, recipients, attachments, sender, chat_provider: chatProvider }));
-export const editMailDraft = (id: number, edit: Pick<MailDraft, "recipients" | "subject" | "body">) =>
+export const getMailDraft = (id: number) => draftRequest(draftPath(id));
+export const editMailDraft = (id: number, edit: Pick<MailDraft, "recipients" | "subject" | "body" | "updated_at">) =>
   draftRequest(draftPath(id), json("PATCH", edit));
-export const approveMailDraft = (id: number) => draftRequest(draftPath(id) + "/approve", json("POST", { confirm: true }));
+export const approveMailDraft = (id: number, updatedAt: string, attachmentIds: number[]) =>
+  draftRequest(draftPath(id) + "/approve", json("POST", { confirm: true, updated_at: updatedAt, attachment_ids: attachmentIds }));
 export const sendMailDraft = (id: number, digest: string) => draftRequest(draftPath(id) + "/send", json("POST", { digest }));
 export function attachMailFile(id: number, file: File) {
   const body = new FormData();

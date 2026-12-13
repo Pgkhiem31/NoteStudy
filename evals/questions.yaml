@@ -278,7 +278,7 @@ questions:
     expect: {route: pdf, mode: search, language: vi, insufficient: false}
     pages: [12, 27]
     must:
-      - {idea: 100 × số câu đúng / số câu thực tế, any: ['100\s*([×x*]|nhân|times)']}
+      - {idea: 100 × số câu đúng / số câu thực tế, any: ['100\s*\\?\s*([×x*]|nhân|times|cdot)']}
       - {idea: câu bỏ trống tính là sai, any: ['(trống|blank).{0,60}(sai|incorrect)']}
 
   - id: W04
@@ -446,3 +446,420 @@ questions:
       - {idea: kiểm chứng bằng chứng / trích dẫn, any: ['bằng chứng', 'trích dẫn', 'nguồn', 'evidence', 'citation']}
       - {idea: phê duyệt trước khi gửi, any: ['phê duyệt', 'duyệt', 'approv']}
     min_hits: 4
+
+  # ======== Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf ========
+  # Sổ tay 48 trang, nhiều bảng hai cột (nhãn | nội dung) và gạch đầu dòng chứa ngày tháng.
+
+  - id: H01
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: ASEAN được thành lập vào ngày nào, tại đâu và gồm bao nhiêu quốc gia đầu tiên?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: năm 1967, any: ['1967']}
+      - {idea: tại Băng Cốc, any: ['băng cốc', 'bangkok']}
+      - {idea: 5 quốc gia, any: ['\b5\s*(quốc gia|nước|thành viên)', '\bnăm (quốc gia|nước|thành viên)']}
+
+  - id: H02
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Việt Nam gia nhập ASEAN năm nào và là thành viên thứ mấy?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [5]
+    must:
+      - {idea: năm 1995, any: ['1995']}
+      - {idea: thành viên thứ 7, any: ['thứ\s*(7|bảy)']}
+
+  - id: H03
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Chiến dịch Điện Biên Phủ kéo dài bao lâu, bắt đầu và kết thúc vào ngày nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14]
+    must:
+      - {idea: 56 ngày đêm, any: ['56\s*ngày']}
+      - {idea: bắt đầu 13/3/1954, any: ['13\s*/\s*3', '13\s*tháng\s*(3|ba)']}
+      - {idea: kết thúc 7/5/1954, any: ['7\s*/\s*5', '7\s*tháng\s*(5|năm)']}
+
+  - id: H04
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Hiệp định Pa-ri được ký kết vào ngày nào và có điều khoản quan trọng gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [27]
+    must:
+      - {idea: ký ngày 27/1/1973, any: ['27\s*/\s*1\s*/\s*1973', '27\s*tháng\s*(1|một)']}
+      - {idea: Mỹ cam kết tôn trọng độc lập và toàn vẹn lãnh thổ, any: ['toàn vẹn lãnh thổ', 'tôn trọng độc lập']}
+
+  - id: H05
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: multi
+    question: Trình bày diễn biến ba đợt tiến công của chiến dịch Điện Biên Phủ.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14]
+    must:
+      - {idea: đợt 1 đánh Him Lam và đồi Độc Lập, any: ['him lam', 'độc lập']}
+      - {idea: đợt 2 kiểm soát sân bay Mường Thanh, any: ['mường thanh', 'sân bay']}
+      - {idea: đợt 3 tiến công phân khu Trung tâm và phân khu Nam, any: ['phân khu (trung tâm|nam)']}
+      - {idea: tướng Đờ Ca-xtơ-ri đầu hàng ngày 7/5, any: ['ca-?xtơ-?ri', 'castries', 'đầu hàng']}
+    min_hits: 3
+
+  - id: H06
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: why
+    question: Vì sao Cách mạng tháng Tám năm 1945 giành được thắng lợi?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [10]
+    must:
+      - {idea: Đồng minh thắng phát xít tạo thời cơ, any: ['đồng minh', 'phát xít']}
+      - {idea: đường lối lãnh đạo đúng đắn của Đảng, any: ['đường lối', 'lãnh đạo']}
+      - {idea: truyền thống yêu nước và đoàn kết, any: ['yêu nước', 'đoàn kết']}
+      - {idea: chuẩn bị lâu dài 15 năm, any: ['15\s*năm', 'chuẩn bị']}
+    min_hits: 3
+
+  - id: H07
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Trong Tổng khởi nghĩa tháng Tám, bốn tỉnh nào giành chính quyền sớm nhất cả nước?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [10]
+    must:
+      - {idea: Bắc Giang, any: ['bắc giang']}
+      - {idea: Hải Dương, any: ['hải dương']}
+      - {idea: Hà Tĩnh, any: ['hà tĩnh']}
+      - {idea: Quảng Nam, any: ['quảng nam']}
+    min_hits: 3
+
+  - id: H08
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Nguyễn Tất Thành ra đi tìm đường cứu nước vào ngày nào, từ bến nào và trên con tàu nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [30]
+    must:
+      - {idea: ngày 5/6/1911, any: ['5\s*/\s*6\s*/\s*1911', '5\s*tháng\s*(6|sáu)', '1911']}
+      - {idea: Bến Nhà Rồng, any: ['nhà rồng']}
+      - {idea: tàu La-tu-sơ Tơ-rê-vin, any: ['la-?tu-?sơ', 'tơ-?rê-?vin', 'latouche', 'tréville']}
+
+  - id: H09
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: multi
+    question: Cuộc kháng chiến chống quân Thanh năm 1789 diễn ra như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [43]
+    must:
+      - {idea: Tôn Sĩ Nghị dẫn 29 vạn quân, any: ['tôn sĩ nghị', '29\s*vạn']}
+      - {idea: Nguyễn Huệ lên ngôi lấy hiệu Quang Trung, any: ['quang trung']}
+      - {idea: hạ đồn Ngọc Hồi, any: ['ngọc hồi']}
+      - {idea: hạ đồn Đống Đa, any: ['đống đa']}
+    min_hits: 3
+
+  - id: H10
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: multi
+    question: ASEAN đã trải qua những giai đoạn phát triển chính nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [6]
+    must:
+      - {idea: 1967-1976 thành lập và bước đầu phát triển, any: ['1967\s*[-–]\s*1976']}
+      - {idea: 1976-1999 mở rộng thành viên, any: ['1976\s*[-–]\s*1999']}
+      - {idea: 1999-2015 hoàn thiện cơ cấu, any: ['1999\s*[-–]\s*2015']}
+      - {idea: từ 2015 Cộng đồng ASEAN, any: ['2015 (đến nay|tới nay)', 'cộng đồng asean']}
+    min_hits: 3
+
+  - id: H11
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Việt Nam phê chuẩn Công ước Luật biển UNCLOS năm nào và Quốc hội thông qua Luật biển Việt Nam năm nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [19]
+    must:
+      - {idea: phê chuẩn UNCLOS năm 1994, any: ['1994']}
+      - {idea: Luật biển Việt Nam năm 2012, any: ['2012']}
+
+  - id: H12
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: fact
+    question: Với tàu Thần Châu 5, Trung Quốc trở thành quốc gia thứ mấy đưa con người vào vũ trụ và vào năm nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [40]
+    must:
+      - {idea: quốc gia thứ ba, any: ['thứ\s*(3|ba)']}
+      - {idea: năm 2003, any: ['2003']}
+
+  - id: H13
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: follow_up
+    history:
+      - {role: user, content: "Chiến dịch Điện Biên Phủ diễn ra khi nào?"}
+      - {role: assistant, content: "Chiến dịch diễn ra từ ngày 13/3 đến 7/5/1954, kéo dài 56 ngày đêm."}
+    question: Thắng lợi đó tạo cơ sở cho việc ký hiệp định nào, vào ngày nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [14, 27]
+    must:
+      - {idea: Hiệp định Giơ-ne-vơ, any: ['giơ-?ne-?vơ', 'genève', 'geneva']}
+      - {idea: ngày 21/7/1954, any: ['21\s*/\s*7', '21\s*tháng\s*(7|bảy)']}
+
+  - id: H14
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: abstain
+    question: Tổng thống Mỹ nào đã ra lệnh ký Hiệp định Pa-ri năm 1973?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['nixon', 'kissinger']
+
+  - id: H15
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: english
+    question: By 2021, with how many countries had Vietnam established diplomatic relations?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [23]
+    must:
+      - {idea: 189 of 193 countries, any: ['189']}
+
+  - id: H16
+    doc: Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf
+    kind: summary
+    question: Tóm tắt các chuyên đề chính của tài liệu.
+    expect: {route: pdf, mode: overview, language: vi, insufficient: false}
+    pages: []
+    must:
+      - {idea: thế giới trong và sau Chiến tranh lạnh, any: ['chiến tranh lạnh', 'liên hợp quốc']}
+      - {idea: ASEAN, any: ['asean']}
+      - {idea: Cách mạng tháng Tám và các cuộc kháng chiến, any: ['cách mạng tháng tám', 'kháng chiến']}
+      - {idea: công cuộc Đổi mới từ 1986, any: ['đổi mới']}
+      - {idea: lịch sử đối ngoại, any: ['đối ngoại']}
+      - {idea: Hồ Chí Minh, any: ['hồ chí minh']}
+      - {idea: chủ nghĩa xã hội từ 1917, any: ['chủ nghĩa xã hội']}
+    min_hits: 4
+
+  # ===================== Chuong 1.pdf =====================
+  # Bài giảng Beamer 107 trang "Chương 1: Hàm nhiều biến"; công thức được trích thành LaTeX.
+
+  - id: C101
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Môn học được đánh giá theo những thành phần nào và mỗi phần chiếm bao nhiêu phần trăm?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [3]
+    must:
+      - {idea: bài tập 20%, any: ['20\s*\\?%']}
+      - {idea: giữa kì 30%, any: ['30\s*\\?%']}
+      - {idea: cuối kì 40%, any: ['40\s*\\?%']}
+
+  - id: C102
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Định lí Clairaut phát biểu điều gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [64]
+    must:
+      - {idea: f_xy = f_yx, any: ['f_\{?xy\}?.{0,40}=\s*f_\{?yx', 'f_\{?yx\}?.{0,40}=\s*f_\{?xy', 'bằng nhau']}
+      - {idea: khi f_xy và f_yx liên tục, any: ['liên tục']}
+
+  - id: C103
+    doc: Chuong 1.pdf
+    kind: procedure
+    question: Trình bày các bước tìm cực trị tự do của hàm hai biến.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [103, 104]
+    must:
+      - {idea: tìm điểm dừng, any: ['điểm dừng']}
+      - {idea: tính D = f_xx f_yy - f_xy^2, any: ['f_\{?xx\}?', 'fxx']}
+      - {idea: D > 0 và f_xx > 0 thì cực tiểu, any: ['cực tiểu']}
+      - {idea: D > 0 và f_xx < 0 thì cực đại, any: ['cực đại']}
+      - {idea: D < 0 thì điểm yên ngựa, any: ['yên ngựa']}
+      - {idea: D = 0 phải xét bằng định nghĩa, any: ['định nghĩa', 'chưa (thể )?(kết luận|đưa ra)']}
+    min_hits: 5
+
+  - id: C104
+    doc: Chuong 1.pdf
+    kind: why
+    question: Làm thế nào để chứng tỏ hàm hai biến không có giới hạn tại một điểm, và vì sao cách đó dùng được?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [33, 34]
+    must:
+      - {idea: điểm có thể tiến về theo vô số hướng, any: ['vô số (hướng|đường)', 'nhiều hướng', 'mọi hướng']}
+      - {idea: hai đường hoặc hai dãy cho giới hạn khác nhau, any: ['khác nhau', '\\neq', '≠']}
+    min_hits: 2
+
+  - id: C105
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Giá trị lớn nhất của đạo hàm theo hướng là bao nhiêu và đạt được khi nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [81]
+    must:
+      - {idea: bằng độ dài vectơ gradient, any: ['∇', 'nabla', 'gradient']}
+      - {idea: khi u cùng hướng với gradient, any: ['cùng hướng']}
+
+  - id: C106
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Điều kiện đủ để hàm hai biến khả vi tại một điểm là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [66]
+    must:
+      - {idea: đạo hàm riêng tồn tại trong lân cận, any: ['lân cận']}
+      - {idea: và liên tục tại điểm đó, any: ['liên tục']}
+
+  - id: C107
+    doc: Chuong 1.pdf
+    kind: fact
+    question: Mặt mức của hàm ba biến là gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [28]
+    must:
+      - {idea: mặt có phương trình f(x,y,z) = k với k hằng số, any: ['=\s*k\b', 'hằng số']}
+      - {idea: giá trị của f không đổi trên mặt mức, any: ['không đổi']}
+    min_hits: 1
+
+  - id: C108
+    doc: Chuong 1.pdf
+    kind: follow_up
+    history:
+      - {role: user, content: "Vectơ gradient được định nghĩa thế nào?"}
+      - {role: assistant, content: "Vectơ gradient của f là ∇f(x,y) = (f_x(x,y), f_y(x,y))."}
+    question: Nó liên hệ thế nào với đạo hàm theo hướng?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [80, 81]
+    must:
+      - {idea: D_u f bằng tích vô hướng của gradient và u, any: ['tích vô hướng', 'nhân vô hướng', '⟨', '\\langle', '\\cdot', '·']}
+      - {idea: u là vectơ đơn vị, any: ['đơn vị', 'a\^\{?2\}?\s*\+\s*b\^\{?2\}?\s*=\s*1']}
+
+  - id: C109
+    doc: Chuong 1.pdf
+    kind: abstain
+    question: Tài liệu hướng dẫn dùng phương pháp nhân tử Lagrange để tìm cực trị có điều kiện như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['λ', '\\lambda']
+
+  - id: C110
+    doc: Chuong 1.pdf
+    kind: english
+    question: What do the spacing of level curves tell you about how steep a surface is?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [17]
+    must:
+      - {idea: steep where level curves are close together, any: ['steep']}
+      - {idea: flatter where they are far apart, any: ['flat', 'far']}
+
+  - id: C111
+    doc: Chuong 1.pdf
+    kind: summary
+    question: Tóm tắt nội dung chính của chương này.
+    expect: {route: pdf, mode: overview, language: vi, insufficient: false}
+    pages: []
+    must:
+      - {idea: miền xác định và đồ thị, any: ['miền xác định', 'đồ thị']}
+      - {idea: đường mức, any: ['đường mức', 'đẳng trị']}
+      - {idea: giới hạn và liên tục, any: ['giới hạn', 'liên tục']}
+      - {idea: đạo hàm riêng, any: ['đạo hàm riêng']}
+      - {idea: vi phân và khả vi, any: ['vi phân', 'khả vi']}
+      - {idea: đạo hàm theo hướng và gradient, any: ['theo hướng', 'gradient']}
+      - {idea: đạo hàm hàm hợp và hàm ẩn, any: ['hàm hợp', 'hàm ẩn']}
+      - {idea: cực trị, any: ['cực trị']}
+    min_hits: 5
+
+  # ===================== Chuong 2.pdf =====================
+  # Bài giảng Beamer 41 trang "Chương 2: Tích phân kép".
+
+  - id: C201
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Công thức đổi biến tích phân kép sang tọa độ cực là gì, cần nhân thêm thừa số nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [26]
+    must:
+      - {idea: x = r cos θ và y = r sin θ, any: ['r\s*\\?cos', 'r\s*\\?sin']}
+      - {idea: nhân thêm r (r dr dθ), any: ['r\s*(\\[,;!]\s*)?d\s*r', 'jacobi', 'nhân (thêm )?(với )?r\b', 'thừa số r\b']}
+
+  - id: C202
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Định lí Fubini cho tích phân kép trên hình chữ nhật nói gì?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [13]
+    must:
+      - {idea: f liên tục trên hình chữ nhật, any: ['liên tục']}
+      - {idea: tính bằng tích phân lặp, any: ['tích phân lặp']}
+      - {idea: đổi được thứ tự dx dy, any: ['thứ tự', 'hoán đổi', 'đổi chỗ', 'dy\s*(\\,\s*)?dx.{0,80}dx\s*(\\,\s*)?dy']}
+    min_hits: 2
+
+  - id: C203
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Giá trị trung bình của hàm hai biến trên miền D được định nghĩa thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [8]
+    must:
+      - {idea: chia cho diện tích A(D), any: ['a\s*\(\s*d\s*\)', 'diện tích']}
+      - {idea: tích phân kép của f trên D, any: ['tích phân', '\\iint', '∬']}
+
+  - id: C204
+    doc: Chuong 2.pdf
+    kind: why
+    question: Giá trị trung bình của hàm hai biến có ý nghĩa trực quan gì khi f mô tả địa hình?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [9]
+    must:
+      - {idea: cắt bỏ các chỏm đồi, any: ['đồi']}
+      - {idea: lấp các thung lũng, any: ['thung lũng']}
+      - {idea: được vùng bằng phẳng có độ cao f_ave, any: ['bằng phẳng', 'phẳng']}
+    min_hits: 2
+
+  - id: C205
+    doc: Chuong 2.pdf
+    kind: fact
+    question: Trong ví dụ điện tích phân bố trên miền D với mật độ σ(x,y) = xy, tổng điện tích bằng bao nhiêu?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [35]
+    must:
+      - {idea: Q = 5/24, any: ['5\s*/\s*24', '=\s*5\s+24\b', 'frac\s*\{?5\}?\s*\{?24', '5 phần 24']}
+
+  - id: C206
+    doc: Chuong 2.pdf
+    kind: multi
+    question: Tìm khối lượng và tọa độ khối tâm của bản kim loại tam giác có đỉnh (0,0), (1,0), (0,2) với mật độ ρ = 1 + 3x + y.
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [38, 39]
+    must:
+      - {idea: khối lượng m = 8/3, any: ['8\s*/\s*3', '=\s*8\s+3\b', 'frac\s*\{?8\}?\s*\{?3\b']}
+      - {idea: hoành độ khối tâm 3/8, any: ['3\s*/\s*8', '=\s*3\s+8\b', 'frac\s*\{?3\}?\s*\{?8\b']}
+      - {idea: tung độ khối tâm 11/16, any: ['11\s*/\s*16', '=\s*11\s+16\b', 'frac\s*\{?11\}?\s*\{?16']}
+    min_hits: 2
+
+  - id: C207
+    doc: Chuong 2.pdf
+    kind: procedure
+    question: Khi miền D là hình tròn tâm (x0, y0) bán kính R thì đổi biến tích phân kép như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [28]
+    must:
+      - {idea: x = x0 + r cos θ và y = y0 + r sin θ, any: ['x_?\{?0\}?\s*\+\s*r', 'y_?\{?0\}?\s*\+\s*r']}
+      - {idea: coi gốc tọa độ dời về tâm khi lấy cận, any: ['tâm']}
+      - {idea: nhân thêm r, any: ['r\s*(\\[,;!]\s*)?d\s*r', 'jacobi', 'nhân (thêm )?(với )?r\b']}
+    min_hits: 2
+
+  - id: C208
+    doc: Chuong 2.pdf
+    kind: abstain
+    question: Tài liệu hướng dẫn tính tích phân bội ba trong tọa độ cầu như thế nào?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['\\varphi', 'φ', 'sin\s*\\?(φ|phi)']
+
+  - id: C209
+    doc: Chuong 2.pdf
+    kind: english
+    question: How is the total mass of a thin plate with density ρ(x,y) over a region D computed?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [34]
+    must:
+      - {idea: double integral over D, any: ['double integral', '\\iint', '∬']}
+      - {idea: of the density function, any: ['ρ', '\\rho', 'density']}

@@ -157,6 +157,7 @@ class SupabaseStore:
             found = [chunk for scope in scopes
                      for chunk in await self.search_vector(query_embedding=query_embedding, filters=scope, top_k=top_k)]
             return sorted(found, key=lambda chunk: (-chunk.score, chunk.chunk_id))[:top_k]
+        filters = scopes[0]  # one ticked file arrives as doc_ids=[x]: send it as the doc_id
         rows = await self._rpc(
             "match_chunks_vector",
             {
@@ -173,6 +174,7 @@ class SupabaseStore:
                 doc_id=row["doc_id"],
                 filename=row["filename"],
                 page_number=int(row["page_number"]),
+                page_end=row.get("page_end"),
                 chunk_index=int(row["chunk_index"]),
                 content=row["content"],
                 score=float(row["similarity"]),
@@ -193,6 +195,7 @@ class SupabaseStore:
             found = [chunk for scope in scopes
                      for chunk in await self.list_filtered_bm25_chunks(filters=scope, limit=offset + limit, offset=0)]
             return found[offset:offset + limit]
+        filters = scopes[0]
         rows = await self._rpc(
             "list_filtered_chunks_bm25",
             {
@@ -209,6 +212,7 @@ class SupabaseStore:
                 doc_id=row["doc_id"],
                 filename=row["filename"],
                 page_number=int(row["page_number"]),
+                page_end=row.get("page_end"),
                 chunk_index=int(row["chunk_index"]),
                 content=row["content"],
                 term_freqs={str(k): int(v) for k, v in (row.get("term_freqs") or {}).items()},

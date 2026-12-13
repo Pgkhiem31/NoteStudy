@@ -34,13 +34,15 @@ function exchangeMessages(exchange: NoteExchange): Message[] {
 
 const excludedKey = (noteId: string) => "notestudy:unticked:" + noteId;
 
-export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" | "study" }) {
+export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId: string; view: "chat" | "study" }) {
   const [note, setNote] = useState<Note | null>(null);
   const [loadError, setLoadError] = useState("");
   const [retryKey, setRetryKey] = useState(0);
   const [uploads, setUploads] = useState<NoteUpload[]>([]);
   const [uploadError, setUploadError] = useState("");
   const [uploadLoading, setUploadLoading] = useState(true);
+  // Until the library has loaded once the ticked files are unknown, and a question without doc_ids reads every file.
+  const [libraryReady, setLibraryReady] = useState(false);
   const [refreshingUploads, setRefreshingUploads] = useState(false);
   const [retryingUploads, setRetryingUploads] = useState<string[]>([]);
   const [localUploads, setLocalUploads] = useState<LocalUpload[]>([]);
@@ -58,16 +60,24 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
   const fileInput = useRef<HTMLInputElement>(null);
   const questionInput = useRef<HTMLTextAreaElement>(null);
   const chatHistory = useRef<HTMLDivElement>(null);
+  // Off once the student scrolls up (e.g. to read a cited passage), so new output does not pull them away.
+  const followChat = useRef(true);
   const libraryToggle = useRef<HTMLButtonElement>(null);
   const nextId = useRef(0);
   const uploadRevision = useRef(0);
-  const asking = useRef(false);
+  const asking = useRef<AbortController | null>(null);
+  const [stage, setStage] = useState("");
+  const [parts, setParts] = useState<string[]>([]);
+  useEffect(() => () => asking.current?.abort(), []);
 
   useEffect(() => {
     const request = new AbortController();
     setLoadError("");
     void getNote(noteId, request.signal).then((result) => {
-      if (!request.signal.aborted) { setNote(result.note); setMessages(result.history.flatMap(exchangeMessages)); }
+      if (!request.signal.aborted) {
+        followChat.current = true;
+        setNote(result.note); setMessages(result.history.flatMap(exchangeMessages));
+      }
     }).catch((error) => {
       if (!request.signal.aborted) setLoadError(error instanceof ApiError ? error.message : "Không mở được NoteStudy.");
     });
@@ -78,7 +88,7 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
     const revision = uploadRevision.current;
     try {
       const result = await listUploads(noteId, signal);
-      if (!signal?.aborted && revision === uploadRevision.current) { setUploads(result); setUploadError(""); }
+      if (!signal?.aborted && revision === uploadRevision.current) { setUploads(result); setUploadError(""); setLibraryReady(true); }
     } catch {
       if (!signal?.aborted) setUploadError("Không tải được danh sách tài liệu.");
     } finally {
@@ -116,8 +126,8 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
   }, [libraryOpen]);
 
   useLayoutEffect(() => {
-    if (chatHistory.current) chatHistory.current.scrollTop = chatHistory.current.scrollHeight;
-  }, [messages, busy]);
+    if (chatHistory.current && followChat.current) chatHistory.current.scrollTop = chatHistory.current.scrollHeight;
+  }, [messages, busy, parts]);
 
   function replaceUpload(upload: NoteUpload) {
     uploadRevision.current++;
@@ -170,24 +180,41 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
     event.preventDefault();
     const text = question.trim();
     if (!note || !text || asking.current || showClear) return;
+    if (!libraryReady) {
+      setMessages((items) => [...items, { id: "draft:" + nextId.current++ + ":error", kind: "error", canSwitch: false,
+        text: uploadLoading ? "Thư viện tài liệu đang tải. Hãy hỏi lại sau giây lát."
+          : "Chưa tải được thư viện tài liệu nên chưa biết hỏi trong tệp nào. Hãy tải lại thư viện rồi hỏi." }]);
+      return;
+    }
     if (documents.length && !used.length) {
       setMessages((items) => [...items, { id: "draft:" + nextId.current++ + ":error", kind: "error",
         text: "Hãy tick ít nhất một tài liệu trong thư viện trước khi hỏi.", canSwitch: false }]);
       return;
     }
     const id = "draft:" + nextId.current++;
-    asking.current = true;
+    const request = new AbortController();
+    asking.current = request;
+    setStage("Đang gửi câu hỏi");
+    setParts([]);
     setBusy(true);
+    followChat.current = true;
     setQuestion("");
     setMessages((items) => [...items, { id, kind: "question", text, time: new Date().toISOString() }]);
     try {
       const exchange = await ask(noteId, text, provider,
-        used.length < documents.length ? used.map((document) => document.doc_id) : undefined);
+        used.length < documents.length ? used.map((document) => document.doc_id) : undefined,
+        (event) => {
+          if (request.signal.aborted) return;
+          if (event.type === "stage") setStage(event.text);
+          else setParts(current => [...current, event.text]);
+        }, request.signal);
+      if (request.signal.aborted) return;
       const [savedQuestion, answer] = exchangeMessages(exchange);
       // An unsaved exchange has id 0 for every answer, so its answer takes the draft's id to stay unique.
       setMessages((items) => [...items.map((item) => item.id === id ? { ...savedQuestion, id } : item),
         exchange.id === 0 ? { ...answer, id: id + ":answer" } : answer]);
     } catch (error) {
+      if (request.signal.aborted) return;
       setMessages((items) => [...items, {
         id: id + ":error", kind: "error",
         text: error instanceof ApiError ? error.message : "Không thể kết nối đến máy chủ NoteStudy.",
@@ -195,9 +222,12 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
       }]);
       setQuestion((draft) => draft || text);
     } finally {
-      asking.current = false;
-      setBusy(false);
-      if (document.activeElement === document.body) questionInput.current?.focus();
+      asking.current = null;
+      if (!request.signal.aborted) {
+        setBusy(false);
+        setParts([]);
+        if (document.activeElement === document.body) questionInput.current?.focus();
+      }
     }
   }
 
@@ -320,7 +350,8 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
               </div>
             </div>
 
-            <div ref={chatHistory} hidden={view !== "chat"} className="chat-history" role="log" aria-label="Hội thoại" tabIndex={0}>
+            <div ref={chatHistory} hidden={view !== "chat"} className="chat-history" role="log" aria-label="Hội thoại" tabIndex={0}
+              onScroll={(event) => { const el = event.currentTarget; followChat.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }}>
               <div className="reading-column">
                 {messages.length === 0 && <div className="chat-empty">
                   <div className="study-figure" aria-hidden="true">
@@ -354,7 +385,11 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
                   </>}
                   {message.time && <time className="message-time" dateTime={message.time}>{dateFormat.format(new Date(message.time))}</time>}
                 </article>)}
-                {busy && <LoadingStatus className="message-card assistant-msg answer-loading" label="Đang tìm câu trả lời" />}
+                {busy && <article className="message-card assistant-msg">
+                  <div className="message-role">NoteStudy</div>
+                  <div aria-live="off">{parts.map((text, index) => <p className="message-text" key={index}>{text}</p>)}</div>
+                  <LoadingStatus className="answer-loading" label={stage} visible />
+                </article>}
               </div>
             </div>
 
@@ -379,7 +414,7 @@ export function NoteWorkspace({ noteId, view }: { noteId: string; view: "chat" |
                 </div>
               </form>
             </div>
-            <StudyPanel noteId={noteId} provider={provider} onProvider={setProvider} documentCount={used.length}
+            <StudyPanel userId={userId} noteId={noteId} provider={provider} onProvider={setProvider} documentCount={used.length}
               hidden={view !== "study"}
               docIds={used.length < documents.length ? used.map((document) => document.doc_id) : undefined} />
             <p className="ai-disclaimer">NoteStudy có thể mắc sai sót. Hãy kiểm tra thông tin quan trọng.</p>

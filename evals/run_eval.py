@@ -7,6 +7,7 @@ Retrieval follows account mode: BM25 in python mode, vector search ordered like 
 Usage:
   python -m evals.run_eval --dump a.json --dump b.json --provider ollama --provider gemini \
       --runs 2 --out results.jsonl [--only S01,W03] [--label baseline]
+  python -m evals.run_eval --report results.jsonl [--report older.jsonl]   # citation table offline, no model calls
 Settings come from the environment and .env as usual (for example RERANK_TOP_N, LOCAL_RERANK_MODEL).
 """
 
@@ -42,8 +43,17 @@ def normalize(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).lower().split())
 
 
+# Not prose: the source list, "[file, trang 3]" citations (file names keep their own language) and code names
+# such as DRAFT or DELIVERY_UNKNOWN, which a Vietnamese answer quotes as they are.
+_SOURCES_LIST = re.compile(r"\n\s*(?:Nguồn|Sources)\s*\n.*\Z", re.DOTALL)
+_CITATION = re.compile(r"\[[^\[\]]*\b(?:trang|page|pages|slide|mục|section)\b[^\[\]]*\]", re.IGNORECASE)
+_CODE_NAME = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\b[A-Z]{2,}[0-9]*\b")
+
+
 def language_of(text: str) -> str:
-    letters = [ch for ch in normalize(text) if ch.isalpha()]
+    """The language of the answer's prose; text with no prose left is judged whole."""
+    prose = _CODE_NAME.sub(" ", _CITATION.sub(" ", _SOURCES_LIST.sub("", unicodedata.normalize("NFC", text))))
+    letters = [ch for ch in normalize(prose) if ch.isalpha()] or [ch for ch in normalize(text) if ch.isalpha()]
     vietnamese = sum(ch in _VIETNAMESE for ch in letters)
     return "vi" if letters and vietnamese / len(letters) > 0.02 else "en"
 
@@ -57,12 +67,51 @@ def retrieval_metrics(question: dict, result: dict) -> dict | None:
     if not expected or result["route"] != "pdf" or result["retrieval_mode"] != "search" or "context_pages" not in result:
         return None
     metrics = {}
-    for name, key in (("context", "context_pages"), ("candidates", "candidate_pages")):
-        pages = [page for _, page in result[key]]
-        rank = next((i for i, page in enumerate(pages, 1) if page in expected), None)
-        metrics[name] = {"recall": round(len(expected & set(pages)) / len(expected), 3), "rank": rank,
+    for name, key in (("context", "context"), ("candidates", "candidate")):
+        # One span per chunk, so rank stays the chunk's rank however many pages it covers; older results: one per page.
+        spans = result.get(key + "_spans") or [(filename, page, page) for filename, page in result[key + "_pages"]]
+        hits = [expected.intersection(range(start, max(start, end) + 1)) for _, start, end in spans]
+        rank = next((i for i, hit in enumerate(hits, 1) if hit), None)
+        metrics[name] = {"recall": round(len(set().union(*hits)) / len(expected), 3), "rank": rank,
                          "mrr": round(1 / rank, 3) if rank else 0.0}
     return metrics
+
+
+def cited_pages(sources: list[dict], doc: str | None) -> tuple[set[tuple[str | None, int]], list[str]]:
+    """(file, page) of every page the final sources cover, and the sources whose page_end is before page_number."""
+    pages, invalid = set(), []
+    for source in sources:
+        start, end = source["page_number"], source.get("page_end") or source["page_number"]
+        if end < start:
+            invalid.append(f"{source.get('filename', doc)} {start}-{end}")
+            end = start
+        pages.update((source.get("filename", doc), page) for page in range(start, end + 1))
+    return pages, invalid
+
+
+def citation_metrics(question: dict, cited: set[tuple[str | None, int]], invalid: list[str] = ()) -> dict | None:
+    """How the cited pages match the declared ones; None without declared pages or when the answer should abstain.
+
+    A page is (file, page), so page 8 of another file is never page 8 of the question's document.
+    """
+    expect = question["expect"]
+    if not question["pages"] or expect.get("route") != "pdf" or expect.get("insufficient") is True:
+        return None
+    doc = question.get("doc")
+    expected = {(doc, page) for page in question["pages"]}
+    hit = cited & expected
+    precision = len(hit) / len(cited) if cited else 0.0
+    recall = len(hit) / len(expected)
+
+    def labels(pages):  # this document's pages as numbers, another file's as "file#page"
+        return [page if name == doc else f"{name}#{page}" for name, page in sorted(pages, key=lambda p: (p[0] != doc, str(p[0]), p[1]))]
+
+    return {"expected_pages": labels(expected), "cited_pages": labels(cited),
+            "precision": round(precision, 4), "recall": round(recall, 4),
+            "f1": round(2 * precision * recall / (precision + recall), 4) if precision + recall else 0.0,
+            "all_expected": expected <= cited, "exact_match": cited == expected,
+            "missing_pages": labels(expected - cited), "extra_pages": labels(cited - expected),
+            "invalid_ranges": list(invalid)}
 
 
 def score(question: dict, result: dict) -> dict:
@@ -73,7 +122,8 @@ def score(question: dict, result: dict) -> dict:
     missed = [m["idea"] for m in question["must"] if m["idea"] not in hits]
     min_hits = question.get("min_hits", len(question["must"]))
     bad = [p for p in question.get("must_not", []) if re.search(p, answer, re.I)]
-    pages = sorted({source["page_number"] for source in result["sources"]})
+    pages = sorted({page for source in result["sources"]
+                    for page in range(source["page_number"], (source.get("page_end") or source["page_number"]) + 1)})
     checks = {
         "route": result["route"] == expect["route"],
         "ideas": len(hits) >= min_hits,
@@ -89,9 +139,11 @@ def score(question: dict, result: dict) -> dict:
         checks["answered"] = not result["insufficient_context"] and bool(result["claims"])
     if question["pages"]:
         checks["cites_expected_page"] = bool(set(pages) & set(question["pages"]))
+    citation = citation_metrics(question, *cited_pages(result["sources"], question.get("doc")))
     return {
         "passed": all(checks.values()), "checks": checks, "retrieval": retrieval_metrics(question, result), "idea_score": round(len(hits) / len(question["must"]), 3)
         if question["must"] else None, "hits": hits, "missed": missed, "fabricated": bad, "cited_pages": pages,
+        "citation": citation,
     }
 
 
@@ -114,7 +166,7 @@ class DumpStore(SupabaseStore):
     def _chunk(self, row: dict, score: float, source: str) -> RetrievedChunk:
         return RetrievedChunk(chunk_id=row["chunk_id"], doc_id=row["_doc"], filename=self.files[row["_doc"]]["filename"],
                               page_number=row["page_number"], chunk_index=row["chunk_index"], content=row["content"],
-                              score=score, source=source)
+                              page_end=row.get("page_end"), score=score, source=source)
 
     async def search_vector(self, *, query_embedding, filters, top_k):
         query_norm = math.sqrt(sum(x * x for x in query_embedding))
@@ -128,7 +180,7 @@ class DumpStore(SupabaseStore):
     async def list_filtered_bm25_chunks(self, *, filters, limit, offset):
         return [PersistedBM25Chunk(chunk_id=row["chunk_id"], doc_id=row["_doc"],
                                    filename=self.files[row["_doc"]]["filename"], page_number=row["page_number"],
-                                   chunk_index=row["chunk_index"], content=row["content"],
+                                   page_end=row.get("page_end"), chunk_index=row["chunk_index"], content=row["content"],
                                    term_freqs=row["term_freqs"], doc_len=row["doc_len"])
                 for row in self._rows(filters)[offset:offset + min(limit, 2000)]]
 
@@ -190,19 +242,74 @@ def summarize(rows: list[dict]) -> None:
                 print(f"   {row['id']} run {row['run']}: failed {failed} missed {row['score']['missed']}")
 
 
+def rescore_citation(row: dict, question: dict) -> dict | None:
+    """The row's citation metrics, recomputed offline: from its sources, or for results saved before sources were
+    kept, from `score.cited_pages`, which counts every cited page as a page of the question's document."""
+    if "sources" in row:
+        return citation_metrics(question, *cited_pages(row["sources"], question.get("doc")))
+    return citation_metrics(question, {(question.get("doc"), page) for page in row["score"]["cited_pages"]})
+
+
+def citation_table(rows: list[dict], questions: dict[str, dict]) -> str:
+    """Markdown table per document and overall. Citation figures are macro-averages over questions with declared
+    pages (each question's runs averaged first); missing/extra pages are summed over runs."""
+    def mean(values):
+        return f"{sum(values) / len(values):.1%}" if values else "-"
+
+    groups = defaultdict(list)
+    for row in rows:
+        question = questions.get(row["id"])
+        if question:
+            groups[question["doc"]].append((row, question))
+    lines = ["| Dataset | Câu | Pass | Candidate Recall | Context Recall | Citation Precision | Citation Recall | "
+             "Citation F1 | All Expected | Exact Match | Trang thiếu | Trang ngoài chuẩn | Không có nguồn chuẩn | Lỗi |",
+             "|" + "---|" * 14]
+    for name, group in [*sorted(groups.items()), ("Tổng", [item for g in groups.values() for item in g])]:
+        scored = [(row, q) for row, q in group if "score" in row]
+        per_question, retrieval, missing, extra, excluded = defaultdict(list), [], 0, 0, set()
+        for row, question in scored:
+            citation = rescore_citation(row, question)
+            if citation is None:
+                excluded.add(question["id"])
+                continue
+            per_question[question["id"]].append(citation)
+            missing += len(citation["missing_pages"])
+            extra += len(citation["extra_pages"])
+            if row["score"].get("retrieval"):
+                retrieval.append(row["score"]["retrieval"])
+
+        def macro(key):
+            return mean([sum(float(c[key]) for c in runs) / len(runs) for runs in per_question.values()])
+        passed = sum(row["score"]["passed"] for row, _ in scored)
+        lines.append(f"| {name} | {len(per_question)} | {passed}/{len(scored)} | "
+                     f"{mean([r['candidates']['recall'] for r in retrieval])} | {mean([r['context']['recall'] for r in retrieval])} | "
+                     f"{macro('precision')} | {macro('recall')} | {macro('f1')} | {macro('all_expected')} | "
+                     f"{macro('exact_match')} | {missing} | {extra} | {len(excluded)} | {len(group) - len(scored)} |")
+    return "\n".join(lines)
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dump", action="append", required=True, help="note dump JSON (files + chunks), one per note")
-    ap.add_argument("--provider", action="append", choices=["ollama", "gemini"], required=True)
+    ap.add_argument("--dump", action="append", help="note dump JSON (files + chunks), one per note")
+    ap.add_argument("--provider", action="append", choices=["ollama", "gemini"])
     ap.add_argument("--runs", type=int, default=2)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
+    ap.add_argument("--report", action="append", help="print the citation table of a results .jsonl, run nothing")
     ap.add_argument("--only", default="", help="comma-separated question ids")
     ap.add_argument("--label", default="")
     ap.add_argument("--questions", default=str(QUESTIONS))
     args = ap.parse_args()
 
-    settings = Settings().model_copy(update={"bm25_page_size": 100})  # as AccountIndex
     questions = yaml.safe_load(open(args.questions, encoding="utf-8"))["questions"]
+    if args.report:
+        by_id = {q["id"]: q for q in questions}
+        for path in args.report:
+            rows = [json.loads(line) for line in open(path, encoding="utf-8") if line.strip()]
+            print(f"\n{path}: {len(rows)} rows\n" + citation_table(rows, by_id))
+        return
+    if not (args.dump and args.provider and args.out):
+        ap.error("--dump, --provider and --out are required unless --report is given")
+    settings = Settings().model_copy(update={"bm25_page_size": 100})  # as AccountIndex
     if args.only:
         wanted = set(args.only.split(","))
         questions = [q for q in questions if q["id"] in wanted]
@@ -212,6 +319,10 @@ async def main() -> None:
         store = DumpStore(settings, data)
         for f in data["files"]:
             notes[f["filename"]] = (store, [DocumentMetadata.model_validate(f["document"]) for f in data["files"]])
+    # Questions about a document with no dump this run are skipped by name, so a run on some notes still works.
+    if skipped := sorted({q["doc"] for q in questions} - notes.keys()):
+        print("skipped (no dump): " + ", ".join(skipped), flush=True)
+    questions = [q for q in questions if q["doc"] in notes]
     embedder = CachedEmbedder(GeminiEmbeddingClient(settings=settings))
     # Same choice as api/main.py: Cohere, then a local cross-encoder, else RRF order.
     if settings.cohere_api_key:
@@ -229,7 +340,8 @@ async def main() -> None:
         for question in questions:
             store, documents = notes[question["doc"]]
             for run in range(1, args.runs + 1):
-                row = {**config, "provider": provider, "id": question["id"], "kind": question["kind"], "run": run}
+                row = {**config, "provider": provider, "id": question["id"], "doc": question["doc"],
+                       "kind": question["kind"], "run": run}
                 started = time.time()
                 try:
                     result = await graphs[question["doc"]].run(
@@ -240,7 +352,9 @@ async def main() -> None:
                     result = {**result, "sources": sources, "claims": [c.model_dump() for c in result["claims"]]}
                     row.update(score=score(question, result), route=result["route"], mode=result["retrieval_mode"],
                                standalone=result["standalone_question"], answer=result["answer"],
-                               request_id=result["request_id"], context_pages=result.get("context_pages"))
+                               request_id=result["request_id"], context_pages=result.get("context_pages"),
+                               sources=[{key: source.get(key) for key in ("doc_id", "filename", "page_number", "page_end")}
+                                        for source in sources])
                 except Exception as exc:  # one failing question must not stop the whole run
                     row["error"] = f"{type(exc).__name__}: {exc}"
                 row["seconds"] = round(time.time() - started, 1)
@@ -250,6 +364,7 @@ async def main() -> None:
                 status = "ERROR" if "error" in row else ("pass" if row["score"]["passed"] else "FAIL")
                 print(f"{provider} {question['id']} run {run}: {status} {row['seconds']}s", flush=True)
     summarize(rows)
+    print("\n" + citation_table(rows, {q["id"]: q for q in questions}))
 
 
 if __name__ == "__main__":

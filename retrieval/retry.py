@@ -50,8 +50,13 @@ async def with_retries(
     base_delay_seconds: float,
     max_delay_seconds: float,
     logger: logging.Logger | None = None,
+    rate_limit_retries: int | None = None,
 ) -> T:
-    """Execute an async upstream operation with exponential backoff and clear Vietnamese errors."""
+    """Execute an async upstream operation with exponential backoff and clear Vietnamese errors.
+
+    rate_limit_retries, when given, is the retry budget for HTTP 429 instead of max_retries: background work can
+    wait out a per-minute limit that a person waiting for an answer should not.
+    """
     attempt = 0
     while True:
         try:
@@ -78,7 +83,8 @@ async def with_retries(
                     status_code=502,
                 ) from exc
 
-            if attempt >= max_retries:
+            budget = rate_limit_retries if upstream_status == 429 and rate_limit_retries is not None else max_retries
+            if attempt >= budget:
                 is_timeout = isinstance(exc, httpx.TimeoutException)
                 if logger is not None:
                     logger.error(
