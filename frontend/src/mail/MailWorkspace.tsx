@@ -2,9 +2,9 @@ import { AppNav, mailHref } from "../AppNav";
 import type { MailView } from "../AppNav";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { ApiError, connectMail, disconnectMail, getMailbox, setMailSenders, setMailTasks, syncMail } from "../api";
+import { ApiError, connectMail, disconnectMail, getMailbox, setMailSenders, setMailTasks } from "../api";
 import type { Mail, MailDraft, MailTask, Mailbox, Provider } from "../api";
-import { ButtonLabel, LoadingStatus } from "../Loading";
+import { LoadingStatus } from "../Loading";
 import { ActionDialog, Brand } from "../NoteManagement";
 import { StudyIcon } from "../StudyIcon";
 import { errorText, timeFormat } from "./format";
@@ -13,6 +13,7 @@ import { MAIL_RETURN, MailConnect, startConnect } from "./MailConnect";
 import { COMPOSE_FIELD, MailDrafts } from "./MailDrafts";
 import { MailDeadlines } from "./MailDeadlines";
 import { MailList } from "./MailList";
+import { MAIL_SYNC_EVERY_MS, markMailSeen, requestMailSync, saveProvider, savedProvider, takeMailbox, useMailState } from "./mailSync";
 import "./mail.css";
 
 export { MAIL_RETURN, MAIL_STATE } from "./MailConnect";
@@ -22,12 +23,13 @@ export function MailWorkspace({ view }: { view: MailView }) {
   const [box, setBox] = useState<Mailbox | null>(null);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
-  const [provider, setProvider] = useState<Provider>("gemini");
-  const [syncing, setSyncing] = useState("");
+  const [provider, setProvider] = useState<Provider>(savedProvider);
   const [senders, setSenders] = useState("");
   const [leaving, setLeaving] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [replyTo, setReplyTo] = useState<Mail | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<number>>(new Set());
+  const { box: latest, unseen, syncing, error: syncError } = useMailState();
 
   useEffect(() => {
     const request = new AbortController();
@@ -39,27 +41,37 @@ export function MailWorkspace({ view }: { view: MailView }) {
       : connectMail(returned, window.location.origin).then(() => undefined);
     connecting.catch((failure) => setError(errorText(failure)))
       .then(() => getMailbox(request.signal))
-      .then((loaded) => { if (!request.signal.aborted) { setBox(loaded); setSenders(loaded.account?.senders.join(", ") ?? ""); } })
+      .then((loaded) => {
+        if (request.signal.aborted) return;
+        setBox(loaded);
+        setSenders(loaded.account?.senders.join(", ") ?? "");
+        takeMailbox(loaded);
+        if (loaded.account) requestMailSync();  // opening the mailbox reads new mail at once
+      })
       .catch((failure) => { if (!request.signal.aborted) setLoadError(errorText(failure)); });
     return () => request.abort();
   }, [retryKey]);
 
-  async function sync() {
-    setError("");
-    let added = 0;
-    try {
-      for (let more = true; more;) {
-        setSyncing(`Đang đọc thư mới${added ? ` (đã thêm ${added})` : ""}`);
-        const result = await syncMail(provider);
-        added += result.added;
-        more = result.more;
-      }
-      setBox(await getMailbox());
-    } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      setSyncing("");
-    }
+  // Mail read in the background joins the list; mail already shown keeps its unsaved task edits.
+  useEffect(() => {
+    if (!latest) return;
+    setBox((current) => {
+      if (!current) return current;
+      const shown = new Map(current.mails.map((mail) => [mail.id, mail]));
+      return { ...current, account: latest.account, mails: latest.mails.map((mail) => shown.get(mail.id) ?? mail) };
+    });
+  }, [latest]);
+
+  // Mail that arrives while the inbox is open counts as seen, and keeps a "Mới" label until the page closes.
+  useEffect(() => {
+    if (view !== "inbox" || unseen.length === 0) return;
+    const ids = markMailSeen();
+    setFresh((current) => new Set([...current, ...ids]));
+  }, [view, unseen]);
+
+  function chooseProvider(next: Provider) {
+    setProvider(next);
+    saveProvider(next);
   }
 
   async function saveSenders(event: FormEvent) {
@@ -69,6 +81,7 @@ export function MailWorkspace({ view }: { view: MailView }) {
       const account = await setMailSenders(senders.split(/[,\s]+/).filter(Boolean));
       setBox((current) => current && { ...current, account });
       setSenders(account.senders.join(", "));
+      requestMailSync(true);  // read mail from the new senders now
     } catch (failure) {
       setError(errorText(failure));
     }
@@ -121,23 +134,22 @@ export function MailWorkspace({ view }: { view: MailView }) {
   const account = box.account;
   const waiting = box.drafts.filter((draft) => draft.status === "draft" || draft.status === "approved").length;
   return <>{header}<main className="mail-page">
-    {error && <p className="mail-alert" role="alert">{error}</p>}
+    {(error || (account && syncError)) && <p className="mail-alert" role="alert">{error || syncError}</p>}
     {!account ? <MailConnect clientId={box.client_id} scope={box.scope} /> : <>
       <section className="mail-hero" aria-labelledby="mailTitle">
         <div>
           <span className="mail-eyebrow"><StudyIcon name="mail" />{account.email}</span>
           <h1 id="mailTitle">Hộp thư học tập</h1>
-          <p>{account.synced_at ? "Đồng bộ lần cuối " + timeFormat.format(new Date(account.synced_at)) : "Chưa đồng bộ lần nào."}</p>
+          <p role="status">{syncing ? "Đang đọc thư mới…"
+            : account.synced_at ? "Đồng bộ lần cuối " + timeFormat.format(new Date(account.synced_at)) : "Đang chờ lần đồng bộ đầu tiên."}
+            {" "}NoteStudy tự đọc thư mới mỗi {MAIL_SYNC_EVERY_MS / 60_000} phút khi đang mở.</p>
         </div>
         <div className="mail-hero__actions">
           <label className="model-field">Mô hình
-            <select value={provider} disabled={Boolean(syncing)} onChange={(event) => setProvider(event.currentTarget.value === "ollama" ? "ollama" : "gemini")}>
+            <select value={provider} onChange={(event) => chooseProvider(event.currentTarget.value === "ollama" ? "ollama" : "gemini")}>
               <option value="gemini">Gemini</option><option value="ollama">Ollama (cục bộ)</option>
             </select>
           </label>
-          <button type="button" className="btn btn-light" disabled={Boolean(syncing)} onClick={() => void sync()}>
-            <ButtonLabel pending={syncing || undefined}><StudyIcon name="sync" />Đồng bộ thư</ButtonLabel>
-          </button>
         </div>
       </section>
       <nav className="view-tabs mail-tabs" aria-label="Chức năng hộp thư">
@@ -161,7 +173,7 @@ export function MailWorkspace({ view }: { view: MailView }) {
         </aside>
         <div className="mail-main">
           <MailAssistant email={account.email} provider={provider} />
-          <MailList mails={box.mails} email={account.email} onToggle={toggleTask} onUpdateTasks={(mail, tasks) => void saveTasks(mail, tasks)} onReply={reply} />
+          <MailList mails={box.mails} email={account.email} fresh={fresh} onToggle={toggleTask} onUpdateTasks={(mail, tasks) => void saveTasks(mail, tasks)} onReply={reply} />
         </div>
       </div> : <MailDrafts drafts={box.drafts} mails={box.mails} email={account.email} provider={provider} canSend={account.can_send}
         replyTo={replyTo} onClearReply={() => setReplyTo(null)} onChange={putDraft}

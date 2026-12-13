@@ -520,6 +520,15 @@ summary.source-summary::after {
 .app-nav__item[aria-current="page"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px var(--shadow), 0 4px 10px -4px var(--shadow-strong); }
 .app-nav__item[aria-current="page"] .icon { color: var(--accent); }
 .app-nav__item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.app-nav__count { min-inline-size: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent-2); color: #3b2400; font: 600 12px/1.6 var(--mono-face); text-align: center; }
+/* "Có N thư mới", shown on every signed-in page by MailWatch */
+.mail-notice-region { position: fixed; inset-block-end: 20px; inset-inline-end: 20px; z-index: 40; max-inline-size: min(420px, calc(100vw - 40px)); }
+.mail-notice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 1px 2px var(--shadow), 0 10px 30px -8px var(--shadow-strong);
+}
+.mail-notice > .icon { inline-size: 20px; block-size: 20px; color: var(--accent); }
+.mail-notice__text { flex: 1 1 160px; font-weight: 600; overflow-wrap: anywhere; }
 .notes-page { width: min(100%, 1100px); margin-inline: auto; padding: 8px var(--frame) 48px; }
 .note-management {
   width: min(100%, 1056px);

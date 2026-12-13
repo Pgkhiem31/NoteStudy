@@ -9,8 +9,8 @@ const filters = ["all", "lms", "teacher", "school", "other"] as const;
 const kindOptions = ["deadline", "exam", "event", "todo"] as const;
 
 /** The read emails with their summary and tasks; "Học tập" hides the ones the AI put under "Khác". */
-export function MailList({ mails, email, onToggle, onUpdateTasks, onReply }: {
-  mails: Mail[]; email: string; onToggle: ToggleTask;
+export function MailList({ mails, email, fresh, onToggle, onUpdateTasks, onReply }: {
+  mails: Mail[]; email: string; fresh: ReadonlySet<number>; onToggle: ToggleTask;
   onUpdateTasks: (mail: Mail, tasks: MailTask[]) => void;
   onReply: (mail: Mail) => void;
 }) {
@@ -41,12 +41,13 @@ export function MailList({ mails, email, onToggle, onUpdateTasks, onReply }: {
           {key === "all" ? "Học tập" : categories[key]}<span>{count(key)}</span></button>)}
       </div>
     </div>
-    {mails.length === 0 ? <p className="mail-empty">Chưa có thư. Bấm “Đồng bộ thư” để đọc thư 60 ngày gần đây.</p>
+    {mails.length === 0 ? <p className="mail-empty">Chưa có thư. NoteStudy đang tự đọc thư 60 ngày gần đây từ những người gửi đã chọn.</p>
       : shown.length === 0 ? <p className="mail-empty">Không có thư nào trong mục này.</p>
       : <ul className="mail-list">{shown.map((mail) => <li key={mail.id} className={"mail-item mail-item--" + mail.category}>
           <span className="mail-avatar" aria-hidden="true">{senderName(mail.sender).slice(0, 1).toUpperCase()}</span>
           <div className="mail-item__body">
             <div className="mail-item__meta">
+              {fresh.has(mail.id) && <span className="mail-new">Mới</span>}
               <span className="mail-tag">{categories[mail.category]}</span>
               {mail.course && <span className="mail-course">{mail.course}</span>}
               <time dateTime={mail.sent_at}>{timeFormat.format(new Date(mail.sent_at))}</time>

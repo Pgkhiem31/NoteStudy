@@ -4,6 +4,7 @@ import type { Session } from "@supabase/supabase-js";
 import { authClient, loadAuth } from "./auth";
 import { AppNav, parseRoute, routeKey, type Route } from "./AppNav";
 import { Landing } from "./Landing";
+import { MailWatch } from "./mail/MailNotice";
 import { MailWorkspace } from "./mail/MailWorkspace";
 import { Brand, NoteManagement } from "./NoteManagement";
 import { NoteWorkspace } from "./NoteWorkspace";
@@ -76,19 +77,23 @@ export function App() {
     }
   }
 
-  if (ready && session && route.page === "mail") return <MailWorkspace key={session.user.id} view={route.view} />;
-  if (ready && session && route.page === "note") {
-    return <NoteWorkspace key={session.user.id + route.noteId} noteId={route.noteId} view={route.view} />;
-  }
-  if (ready && session && route.page === "notes") {
-    return <>
+  let page;
+  if (ready && session && route.page === "mail") page = <MailWorkspace key={session.user.id} view={route.view} />;
+  else if (ready && session && route.page === "note") {
+    page = <NoteWorkspace key={session.user.id + route.noteId} noteId={route.noteId} view={route.view} />;
+  } else if (ready && session && route.page === "notes") {
+    page = <>
       <header className="app-header">
         <div className="workspace-navigation"><Brand /></div>
         <AppNav route={route} />
       </header>
       <main className="notes-page" key={session.user.id}><NoteManagement /></main>
     </>;
+  } else {
+    page = <Landing key={session?.user.id ?? "visitor"} signedIn={Boolean(session)} ready={ready}
+      error={error} signingOut={signingOut} signOut={() => void signOut()} />;
   }
-  return <Landing key={session?.user.id ?? "visitor"} signedIn={Boolean(session)} ready={ready}
-    error={error} signingOut={signingOut} signOut={() => void signOut()} />;
+  // New mail is read in the background on every signed-in page. No key here: the pages use the user id as theirs, and
+  // a sibling with the same key left the old page on screen. The watcher restarts on its own when userId changes.
+  return <>{page}{ready && session && <MailWatch userId={session.user.id} />}</>;
 }

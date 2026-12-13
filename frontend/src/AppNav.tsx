@@ -1,3 +1,4 @@
+import { useMailState } from "./mail/mailSync";
 import { StudyIcon } from "./StudyIcon";
 
 export type MailView = "inbox" | "compose";
@@ -37,11 +38,13 @@ const ITEMS = [
 /** Feature bar shown on every signed-in page. Inside a note, "Sổ tay" is the current item. */
 export function AppNav({ route }: { route: Route }) {
   const current = route.page === "note" ? "notes" : route.page;
+  const unseen = useMailState().unseen.length;
   return (
     <nav className="app-nav" aria-label="Chức năng">
       {ITEMS.map((item) => (
         <a key={item.id} href={item.href} className="app-nav__item" aria-current={item.id === current ? "page" : undefined}>
           <StudyIcon name={item.icon} /><span>{item.label}</span>
+          {item.id === "mail" && unseen > 0 && <span className="app-nav__count" aria-label={`${unseen} thư mới`}>{unseen > 99 ? "99+" : unseen}</span>}
         </a>
       ))}
     </nav>
