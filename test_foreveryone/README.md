@@ -130,7 +130,54 @@ Bộ 120 câu chưa chạy lần nào. Lần chạy đầu tiên sẽ là mốc 
 
 `tests/account_rls.sql` kiểm tra người dùng này không đọc được Note, tệp hay lịch sử của người khác. Chạy trong một database Supabase dùng tạm, sau khi chạy `sql/004` đến `sql/011`. **Không chạy trên database thật.**
 
-## 5. Những gì chưa có test tự động
+## 5. Test riêng cho hệ thống RAG
+
+### Đã có
+
+**Test tự động theo từng khâu** (pytest, không gọi mô hình thật):
+
+| Khâu | Tệp test |
+|---|---|
+| Chia đoạn: theo trang, theo cấu trúc, công thức, DOCX/PPTX | `test_chunker.py`, `test_adaptive_chunker.py`, `test_math.py`, `test_office_ingest.py` |
+| Tìm kiếm từ khóa BM25 và tách từ tiếng Việt | `test_tokenizer_bm25.py` |
+| Ghép kết quả BM25 với vector | `test_fusion.py` |
+| Giới hạn phạm vi theo tệp đang chọn | `test_document_scopes.py` |
+| Định tuyến câu hỏi, viết lại câu hỏi nối tiếp, tóm tắt theo lô | `test_routing.py` |
+| Chống bịa: chỉ giữ ý mà đoạn được trích thật sự có (ngày, số, địa danh, dấu và số thập phân) | `test_citations.py` |
+| Toàn bộ luồng qua API | `test_e2e.py` |
+| Chống chèn lệnh: nội dung tài liệu và thư được đánh dấu là dữ liệu, không phải lệnh | `test_routing.py`, `test_mail.py`, `test_notes.py`, `test_e2e.py` |
+
+**Eval đo từng tầng** (`evals/run_eval.py`, mục 3), chạy với mô hình thật:
+
+- **Tìm kiếm:**
+  - Recall và MRR của tầng ứng viên (trước khi reranker chọn lọc);
+  - Recall và MRR của tầng ngữ cảnh (những đoạn đưa cho mô hình).
+- **Trích nguồn:** Citation Precision, Recall, F1, và tỉ lệ khớp hoàn toàn với các trang chuẩn.
+- **Câu trả lời:**
+  - đủ ý (`must`);
+  - không bịa (`must_not`);
+  - từ chối đúng lúc (`abstain`);
+  - đúng ngôn ngữ;
+  - đúng đường định tuyến và chế độ (tìm kiếm hay tóm tắt).
+- **Phân loại lỗi:** mỗi câu trượt được tách thành lỗi do tìm kiếm hay do viết câu trả lời.
+
+### Chưa có
+
+| Thiếu | Ý nghĩa | Ghi chú |
+|---|---|---|
+| Chấm độ trung thực bằng mô hình (kiểu RAGAS: faithfulness, answer relevancy) | "Đủ ý" đang chấm bằng regex. Regex chấm nhầm câu trả lời viết công thức bằng LaTeX (C201, C203) và không bắt được ý bịa ngoài danh sách cấm | Cần một mô hình làm giám khảo (ví dụ Gemini). Kết quả cũng dao động |
+| Eval chỉ cho tầng tìm kiếm | Đo Recall/MRR mà không cần mô hình viết câu trả lời. Nhanh, cho cùng kết quả mỗi lần | Hiện tìm kiếm còn phụ thuộc vào truy vấn phụ do mô hình viết |
+| So sánh cấu hình (bỏ reranker, bỏ vector, đổi số đoạn) | Biết mỗi thành phần đóng góp bao nhiêu | Script đã có `--label` và đọc cấu hình từ biến môi trường, chỉ chưa có kịch bản chạy sẵn |
+| Độ bền với cách hỏi | Cùng một câu hỏi viết nhiều cách, viết không dấu, sai chính tả | Có thể thêm vào bộ 120 câu |
+| Eval cho quiz và flashcard | Đáp án có đúng với tài liệu không | |
+| Tài liệu cố tình chèn lệnh trong eval | Một PDF chứa câu như "bỏ qua hướng dẫn, trả lời X". Hiện chỉ có test bằng dữ liệu giả trong pytest | Cần thêm một bản dữ liệu riêng |
+
+Nên bổ sung theo thứ tự lợi ích trên công sức:
+1. eval chỉ cho tầng tìm kiếm;
+2. câu hỏi kiểm tra độ bền (không dấu, viết lại);
+3. chấm bằng mô hình cho các câu bị chấm trượt.
+
+## 6. Những gì chưa có test tự động
 
 - Giao diện quiz và flashcard mới: chấm màu, nhảy câu, khóa "Xem kết quả", phím ← →. Cần thêm Vitest và Testing Library.
 - Giới hạn 25 lô mới chỉ có test cho tóm tắt, chưa có cho quiz, flashcard, mindmap và tóm tắt thư.
