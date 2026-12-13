@@ -4,6 +4,11 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261213-09 — Đồng bộ Gmail bỏ qua thư lỗi, quiz báo số câu và cho nhập số câu
+
+- **Hoàn tất (13/12)** — (1) `api/mail_routes.py` `sync`: một thư Google trả lỗi hoặc không đọc được (`parse_message`) bị bỏ qua, các thư còn lại vẫn được lưu và thư đó được thử lại ở lượt sau. 403/409 (mất kết nối, Google chặn) vẫn báo lỗi để bộ theo dõi dừng. Nếu mọi thư mới đều lỗi thì trả 502, không báo thành công giả. Mỗi vòng `more=true` luôn lưu được ít nhất 1 thư nên không lặp vô hạn. (2) `graph/study.py`: quiz cũng ghi `requested_count`; `StudyPanel.tsx` báo "Đã tạo x/y câu|thẻ có nguồn hợp lệ" cho cả quiz và flashcard. (3) Ô chọn 3/5/10 được thay bằng ô nhập số nguyên (quiz 1–10, flashcard 1–20, bằng `MAX_COUNT`); số sai thì báo `role=alert` và khóa nút Tạo.
+- **Kiểm tra** — Test mới `test_sync_skips_an_email_that_fails_but_not_a_lost_gmail_link`: hỏng khi gỡ bản sửa, qua khi có bản sửa. Test quiz kiểm thêm `requested_count`. pytest 373 passed, `tsc`, `vite build`, Node 7/7. Chưa xem giao diện thật trên trình duyệt (backend đã tắt).
+
 ### P-20261213-08 — Trích dẫn tương tác (P0) + đánh giá độ chính xác trích dẫn (P1)
 
 - **Bước 0 (13/12)** — Baseline: 354 pytest, `npm run build` (tsc + Vite) đạt, Node 7/7. Đối chiếu f78b169: P0 phần lớn đã có từ P-20261213-07 (`SourceCitation.passages`, khử trùng `(doc_id, page_number, page_end)`, nút nhãn trong `AnswerContent.tsx`). Còn thiếu: test đủ các ca, lưu/đọc lại passages, trạng thái đang chọn (aria-pressed), không tự cuộn cuối khi đang xem nguồn. P1 chưa có: f78b169 chỉ có precision/recall theo số trang (không tách tài liệu, không F1/exact, MRR theo span); workspace hiện tính MRR theo trang đã mở rộng (lệch thứ hạng chunk).

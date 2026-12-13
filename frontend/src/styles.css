@@ -697,6 +697,7 @@ summary.source-summary::after {
 .study-kind:disabled { cursor: default; }
 .study-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; margin-block: 16px; }
 .study-controls .model-field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.study-controls .study-count { inline-size: 8em; color: var(--text); }
 .study-result { display: grid; gap: 16px; }
 .study-source { display: block; margin-block-start: 4px; color: var(--muted); font-size: 12px; }
 .study-quiz { display: grid; gap: 18px; }

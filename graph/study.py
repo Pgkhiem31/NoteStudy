@@ -386,8 +386,9 @@ async def make_study(
                 merged.cards.append(card)
                 seen_fronts.add(key)
         merged.branches += result.branches
+    if kind != "mindmap":
+        merged.requested_count = count  # the page says so when fewer questions or cards came out valid
     if kind == "flashcards":
-        merged.requested_count = count
         if not merged.cards:
             raise ExternalServiceError("Chưa tạo được thẻ có nguồn hợp lệ. Hãy thử tạo lại hoặc chọn tài liệu khác.",
                                        log_message="No valid flashcards", status_code=502)

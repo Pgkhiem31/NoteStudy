@@ -182,6 +182,57 @@ async def test_sync_follows_next_page_token(test_settings):
     assert [row["gmail_id"] for row in inserted] == ["m1", "m2"]
 
 
+async def test_sync_skips_an_email_that_fails_but_not_a_lost_gmail_link(test_settings):
+    settings = test_settings.model_copy(update={
+        "supabase_url": "https://supabase.test", "supabase_publishable_key": "sb_publishable_test",
+        "google_client_id": "cid", "google_client_secret": "secret"})
+    inserted, listed = [], []
+
+    def handler(request: httpx.Request):
+        path, host = request.url.path, request.url.host
+        if host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": "at"})
+        if host == "gmail.googleapis.com":
+            if path.endswith("/messages"):
+                return httpx.Response(200, json={"messages": [{"id": mail_id} for mail_id in listed]})
+            mail_id = path.rsplit("/", 1)[1]
+            if mail_id == "down":
+                return httpx.Response(500)
+            if mail_id == "refused":
+                return httpx.Response(403)
+            if mail_id == "odd":
+                return httpx.Response(200, json={"id": "odd", "internalDate": "not a date"})  # cannot be parsed
+            return httpx.Response(200, json=message(mail_id, "<p>Nội dung</p>"))
+        if path == "/auth/v1/user":
+            return httpx.Response(200, json={"id": OWNER})
+        if path == "/rest/v1/ns_mail_accounts":
+            if request.method == "PATCH":
+                return httpx.Response(200, json=[])
+            row = {"email": "sv@gmail.com", "senders": ["edu.vn"], "synced_at": None, "refresh_token": "rt", "can_send": False}
+            return httpx.Response(200, json=[{k: row[k] for k in request.url.params["select"].split(",")}])
+        if path == "/rest/v1/ns_mails":
+            if request.method == "POST":
+                inserted.extend(json.loads(request.content))
+                return httpx.Response(201, json=[])
+            return httpx.Response(200, json=[])
+        raise AssertionError(path)
+
+    chat = Chat(MailDraft(category="teacher", summary="Tóm tắt.", tasks=[]))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as service:
+        app = create_app(settings=settings, account_router=build_mail_router(settings, {"gemini": chat}, client=service))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            sync = lambda: client.post("/mail/sync", json={}, headers={"Authorization": "Bearer owner"})
+            listed[:] = ["down", "good", "odd"]
+            res = await sync()
+            assert res.status_code == 200 and res.json() == {"added": 1, "more": False}
+            assert [row["gmail_id"] for row in inserted] == ["good"]
+            listed[:] = ["down", "odd"]
+            assert (await sync()).status_code == 502  # nothing could be read: the student sees an error
+            listed[:] = ["refused", "good"]
+            assert (await sync()).status_code == 403  # the watcher must stop, not report success
+    assert [row["gmail_id"] for row in inserted] == ["good"]
+
+
 async def test_mail_ask_uses_conversation_history_for_follow_up():
     mails = [
         {"id": 1, "gmail_id": "g1", "sender": "gv@edu.vn", "subject": "Bài tập Giải tích 2",

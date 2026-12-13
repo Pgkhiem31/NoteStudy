@@ -8,10 +8,11 @@ import { ActionDialog } from "./NoteManagement";
 import { MathText } from "./MathText";
 import { progressKey, readProgress, saveProgress } from "./progress";
 
-const kinds: { kind: StudyKind; label: string; hint: string; counts: number[] }[] = [
-  { kind: "quiz", label: "Quiz", hint: "Câu hỏi trắc nghiệm có giải thích", counts: [3, 5, 10] },
-  { kind: "flashcards", label: "Flashcard", hint: "Thẻ ghi nhớ hai mặt", counts: [5, 10, 20] },
-  { kind: "mindmap", label: "Mindmap", hint: "Sơ đồ các chủ đề chính", counts: [] },
+// max matches MAX_COUNT in graph/study.py.
+const kinds: { kind: StudyKind; label: string; hint: string; count?: { unit: string; initial: number; max: number } }[] = [
+  { kind: "quiz", label: "Quiz", hint: "Câu hỏi trắc nghiệm có giải thích", count: { unit: "câu", initial: 5, max: 10 } },
+  { kind: "flashcards", label: "Flashcard", hint: "Thẻ ghi nhớ hai mặt", count: { unit: "thẻ", initial: 10, max: 20 } },
+  { kind: "mindmap", label: "Mindmap", hint: "Sơ đồ các chủ đề chính" },
 ];
 
 const where = (source: StudySource) => `${source.filename}, ${documentLocation(source)}`;
@@ -131,7 +132,7 @@ export function StudyPanel({ userId, noteId, provider, onProvider, docIds, docum
   hidden: boolean;
 }) {
   const [kind, setKind] = useState<StudyKind>("quiz");
-  const [counts, setCounts] = useState<Partial<Record<StudyKind, number>>>({});
+  const [counts, setCounts] = useState<Partial<Record<StudyKind, string>>>({});
   const [entries, setEntries] = useState<StudyEntry[]>([]);
   const [picked, setPicked] = useState<Partial<Record<StudyKind, number>>>({});
   const [historyState, setHistoryState] = useState<"loading" | "ready" | "failed">("loading");
@@ -157,7 +158,9 @@ export function StudyPanel({ userId, noteId, provider, onProvider, docIds, docum
   }, [noteId]);
 
   const current = kinds.find((item) => item.kind === kind)!;
-  const count = counts[kind] ?? current.counts[1];
+  const countText = counts[kind] ?? String(current.count?.initial ?? "");
+  const count = current.count ? Number(countText) : undefined;
+  const countOk = !current.count || (Number.isInteger(count) && count! >= 1 && count! <= current.count.max);
   const ofKind = entries.filter((entry) => entry.result.kind === kind);
   const shown = ofKind.find((entry) => entry.id === picked[kind]) ?? ofKind[0];
   const storage = shown ? progressKey(userId, noteId, shown) : "";
@@ -187,20 +190,22 @@ export function StudyPanel({ userId, noteId, provider, onProvider, docIds, docum
         </button>)}
       </div>
       <div className="study-controls">
-        {current.counts.length > 0 && <label className="model-field">Số lượng
-          <select value={count} disabled={busy} onChange={(event) => setCounts({ ...counts, [kind]: Number(event.currentTarget.value) })}>
-            {current.counts.map((value) => <option key={value} value={value}>{value}</option>)}
-          </select>
+        {current.count && <label className="model-field">Số {current.count.unit} (1–{current.count.max})
+          <input className="input-field study-count" type="number" inputMode="numeric" min={1} max={current.count.max} step={1} value={countText} disabled={busy}
+            aria-invalid={!countOk} aria-describedby={countOk ? undefined : "study-count-error"}
+            onChange={(event) => setCounts({ ...counts, [kind]: event.currentTarget.value })} />
         </label>}
         <label className="model-field">Mô hình
           <select value={provider} disabled={busy} onChange={(event) => onProvider(event.currentTarget.value === "ollama" ? "ollama" : "gemini")}>
             <option value="gemini">Gemini</option><option value="ollama">Ollama (cục bộ)</option>
           </select>
         </label>
-        <button type="button" className="btn" disabled={busy || documentCount === 0} onClick={() => void generate()}>
+        <button type="button" className="btn" disabled={busy || documentCount === 0 || !countOk} onClick={() => void generate()}>
           <ButtonLabel pending={busy ? "Đang tạo " + current.label : undefined}>{"Tạo " + current.label + (ofKind.length ? " mới" : "")}</ButtonLabel>
         </button>
         {documentCount === 0 && <span className="doc-meta">Hãy tick ít nhất một tài liệu.</span>}
+        {!countOk && current.count && <span id="study-count-error" className="doc-meta danger-text" role="alert">
+          Nhập số nguyên từ 1 đến {current.count.max}.</span>}
       </div>
       {error && <p className="status-bar error" role="alert">{error}</p>}
       {historyState === "failed" && <p className="status-bar error" role="alert">Chưa tải được các bài đã tạo trước đó.</p>}
@@ -223,8 +228,12 @@ export function StudyPanel({ userId, noteId, provider, onProvider, docIds, docum
       {shown && !busy && <section className="message-card assistant-msg study-result" aria-label={current.label}>
         {shown.id < 0 && <p className="status-bar error" role="status">Bài này chưa được lưu vào lịch sử nên sẽ mất khi bạn tải lại trang. Hãy thử tạo lại sau.</p>}
         {kind === "quiz" && <Quiz key={storage || shown.id} storage={storage} items={shown.result.quiz} />}
-        {kind === "flashcards" && shown.result.requested_count != null && shown.result.cards.length < shown.result.requested_count &&
-          <p className="doc-meta" role="status">Đã tạo {shown.result.cards.length}/{shown.result.requested_count} thẻ có nguồn hợp lệ.</p>}
+        {(() => {
+          const made = kind === "quiz" ? shown.result.quiz.length : shown.result.cards.length;
+          const asked = shown.result.requested_count;
+          return current.count && asked != null && made < asked &&
+            <p className="doc-meta" role="status">Đã tạo {made}/{asked} {current.count.unit} có nguồn hợp lệ. Bấm "Tạo {current.label} mới" để thử thêm.</p>;
+        })()}
         {kind === "flashcards" && <Cards key={storage || shown.id} storage={storage} items={shown.result.cards} />}
         {kind === "mindmap" && <Mindmap key={shown.id} result={shown.result} />}
         <p className="doc-meta">Tạo từ {shown.result.excerpts} đoạn rải đều trong các tài liệu đã chọn.</p>

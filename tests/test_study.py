@@ -117,7 +117,7 @@ async def test_quiz_keeps_the_right_answer_after_shuffling_and_drops_bad_items()
         good.model_copy(update={"options": ["A", "B", " ", "C"]}),  # an empty option
     ])
     result, _, _ = await run("quiz", payload)
-    assert len(result.quiz) == 2  # one concept per file, one good question for each
+    assert len(result.quiz) == 2 and result.requested_count == 5  # one concept per file, one good question for each
     for question, name in zip(result.quiz, ["a.pdf", "b.pdf"]):
         assert question.question == "Thủ đô? hỏi" and question.explanation == "đoạn trích nói vậy."  # no "C2" left
         assert sorted(question.options) == sorted(good.options)

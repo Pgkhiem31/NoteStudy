@@ -436,7 +436,19 @@ def build_mail_router(settings: Settings, providers: dict[str, StructuredChatPro
                     draft = MailDraft(category="other", summary="")
                 return {**message.model_dump(mode="json"), **draft.model_dump(mode="json")}
 
-        rows = await asyncio.gather(*(one(mail_id) for mail_id in new[:_SYNC_BATCH]))
+        outcomes = await asyncio.gather(*(one(mail_id) for mail_id in new[:_SYNC_BATCH]), return_exceptions=True)
+        for outcome in outcomes:
+            if isinstance(outcome, HTTPException) or not isinstance(outcome, (dict, Exception)):
+                raise outcome  # the link expired or Google refused: every email would fail the same way
+        rows = [outcome for outcome in outcomes if isinstance(outcome, dict)]
+        if failed := [outcome for outcome in outcomes if isinstance(outcome, Exception)]:
+            # One email Google cannot send or we cannot parse must not stop the others; it is tried again next sync.
+            logger.warning("mail_fetch_failed count=%d type=%s", len(failed), type(failed[0]).__name__)
+            if not rows:
+                if isinstance(failed[0], NoteStudyError):
+                    raise failed[0]
+                raise ExternalServiceError("Chưa đọc được thư mới từ Gmail. Vui lòng thử lại.",
+                                           log_message="Every new email failed to load", status_code=502)
         if rows:
             await account.write("POST", "ns_mails", data=rows, ignore_duplicate=True)
         await account.write("PATCH", "ns_mail_accounts", data={"synced_at": datetime.now(timezone.utc).isoformat()},
