@@ -297,6 +297,7 @@ async def main() -> None:
     ap.add_argument("--report", action="append", help="print the citation table of a results .jsonl, run nothing")
     ap.add_argument("--only", default="", help="comma-separated question ids")
     ap.add_argument("--label", default="")
+    ap.add_argument("--thinking", choices=["on", "off"], help="let the model think before it answers (default: model default)")
     ap.add_argument("--questions", default=str(QUESTIONS))
     args = ap.parse_args()
 
@@ -332,7 +333,9 @@ async def main() -> None:
     else:
         reranker = NoOpReranker()
     config = {"label": args.label, "rerank_top_n": settings.rerank_top_n, "reranker": type(reranker).__name__,
-              "ollama_model": settings.ollama_chat_model, "gemini_model": settings.gemini_chat_model}
+              "ollama_model": settings.ollama_chat_model, "gemini_model": settings.gemini_chat_model,
+              "thinking": args.thinking}
+    thinking = None if args.thinking is None else args.thinking == "on"
 
     rows = []
     for provider in args.provider:
@@ -346,7 +349,7 @@ async def main() -> None:
                 try:
                     result = await graphs[question["doc"]].run(
                         question=question["question"], history=question.get("history", []),
-                        filters=SearchFilters(), documents=documents,
+                        filters=SearchFilters(), documents=documents, thinking=thinking,
                     )
                     sources = [s.model_dump() if hasattr(s, "model_dump") else s for s in result["sources"]]
                     result = {**result, "sources": sources, "claims": [c.model_dump() for c in result["claims"]]}

@@ -39,14 +39,17 @@ class StructuredChatProvider(Protocol):
         system_prompt: str,
         user_prompt: str,
         schema: type[TModel],
+        think: bool | None = None,
     ) -> TModel:
-        """Execute a structured completion validated against a Pydantic model."""
+        """Execute a structured completion validated against a Pydantic model. think: let the model reason first
+        (True), keep it from doing so (False), or use its default (None)."""
 
     async def complete_text(
         self,
         *,
         system_prompt: str,
         user_prompt: str,
+        think: bool | None = None,
     ) -> str:
         """Execute a plain Vietnamese text completion."""
 

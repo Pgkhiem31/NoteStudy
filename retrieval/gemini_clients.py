@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import time
 from typing import Any, TypeVar
 
@@ -137,7 +138,7 @@ class GeminiChatClient(_GeminiClient):
     overview_budget = OverviewBudget(batches=12, chunks=28, chars=26_000, parallel=4)
 
     async def complete_structured(
-        self, *, system_prompt: str, user_prompt: str, schema: type[T]
+        self, *, system_prompt: str, user_prompt: str, schema: type[T], think: bool | None = None
     ) -> T:
         text = await self._generate(
             system_prompt=system_prompt,
@@ -147,6 +148,7 @@ class GeminiChatClient(_GeminiClient):
                 "responseJsonSchema": schema.model_json_schema(),
                 "temperature": 0,  # same evidence, same claims: keeps runs comparable, like Ollama
             },
+            think=think,
         )
         try:
             return schema.model_validate_json(repair_latex_escapes(text))
@@ -156,16 +158,18 @@ class GeminiChatClient(_GeminiClient):
                 log_message="Invalid Gemini structured response",
             ) from exc
 
-    async def complete_text(self, *, system_prompt: str, user_prompt: str) -> str:
-        return await self._generate(system_prompt=system_prompt, user_prompt=user_prompt)
+    async def complete_text(self, *, system_prompt: str, user_prompt: str, think: bool | None = None) -> str:
+        return await self._generate(system_prompt=system_prompt, user_prompt=user_prompt, think=think)
 
     async def _generate(
-        self, *, system_prompt: str, user_prompt: str, generation_config: dict | None = None
+        self, *, system_prompt: str, user_prompt: str, generation_config: dict | None = None, think: bool | None = None
     ) -> str:
         payload: dict[str, Any] = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         }
+        if think is not None and (thinking := thinking_config(self._settings.gemini_chat_model, think)):
+            generation_config = {**(generation_config or {}), "thinkingConfig": thinking}
         if generation_config:
             payload["generationConfig"] = generation_config
         response = await self._post(
@@ -195,6 +199,16 @@ class GeminiChatClient(_GeminiClient):
         if not text:
             raise ExternalServiceError("Gemini không trả về nội dung câu trả lời.")
         return text
+
+
+def thinking_config(model: str, think: bool) -> dict[str, Any] | None:
+    """Gemini 2.5 takes a token budget, Gemini 3 and later a level; Pro models cannot stop thinking, so "off" is
+    their lowest setting. Older models cannot think and get nothing."""
+    if model.startswith("gemini-2.5"):
+        return {"thinkingBudget": -1 if think else (128 if "pro" in model else 0)}
+    if re.match(r"gemini-([3-9]|\d\d)", model):
+        return {"thinkingLevel": "high" if think else ("low" if "pro" in model else "minimal")}
+    return None
 
 
 class GeminiEmbeddingClient(_GeminiClient):

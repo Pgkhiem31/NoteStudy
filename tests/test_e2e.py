@@ -49,9 +49,11 @@ async def test_index_ask_and_cite_the_actual_indexed_page(test_settings, monkeyp
     repo = InMemoryDocumentRepository()
     embedder = MockEmbeddingProvider()
     chat = MockStructuredChatProvider()
-    ollama_calls = []
+    ollama_calls, thoughts = [], []
 
     def ollama_response(request: Request) -> Response:
+        if request.url.path == "/api/show":
+            return Response(200, json={"capabilities": ["completion", "thinking"]})
         assert request.url.path == "/api/chat"
         payload = json.loads(request.content)
         assert payload["model"] == test_settings.ollama_chat_model
@@ -60,6 +62,7 @@ async def test_index_ask_and_cite_the_actual_indexed_page(test_settings, monkeyp
         assert [message["role"] for message in payload["messages"]] == ["system", "user"]
         schema = payload.get("format", {}).get("title")
         ollama_calls.append(schema)
+        thoughts.append((schema, payload["think"]))
         if schema == "RewriteResult":
             assert "Tôi muốn hỏi về học bổng." in payload["messages"][1]["content"]
         if schema == "GroundedAnswerPayload":
@@ -156,6 +159,14 @@ async def test_index_ask_and_cite_the_actual_indexed_page(test_settings, monkeyp
         direct = await ollama.run(question="Xin chào")
         assert direct["answer"] == "Xin chào từ Ollama!"
         assert ollama_calls[-2:] == ["RouteDecision", None]
+        assert {think for _, think in thoughts} == {False}  # a thinking model never thinks unless the student asks
+
+        # Thinking, when asked for, is only for the calls that write the answer.
+        thoughts.clear()
+        await ollama.run(**ask, thinking=True)
+        await ollama.run(question="Xin chào", thinking=True)
+        assert thoughts == [("RouteDecision", False), ("RewriteResult", False), ("GroundedAnswerPayload", True),
+                            ("RouteDecision", False), (None, True)]
 
         async def ollama_offline(*args, **kwargs):
             raise httpx.ConnectError("Simulated connection failure")

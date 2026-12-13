@@ -76,6 +76,8 @@ class NoteDetail(BaseModel):
 class NoteAskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
     chat_provider: ChatProviderName = "gemini"
+    # Let the model think before it answers: slower, sometimes better on multi-step questions. None: model default.
+    thinking: bool | None = None
     doc_id: str | None = Field(default=None, min_length=1, max_length=128)
     # The documents ticked in the note; None or a missing field means all of them.
     doc_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(default=None, min_length=1,

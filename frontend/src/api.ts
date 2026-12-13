@@ -117,8 +117,8 @@ export function deleteUpload(id: string, uploadId: string) {
 
 /** docIds: the ticked documents, or undefined for all of them. */
 export async function ask(id: string, question: string, chatProvider: Provider, docIds?: string[],
-  update?: (event: AnswerUpdate) => void, signal?: AbortSignal): Promise<NoteExchange> {
-  const init = json("POST", { question, chat_provider: chatProvider, doc_ids: docIds });
+  update?: (event: AnswerUpdate) => void, signal?: AbortSignal, thinking = false): Promise<NoteExchange> {
+  const init = json("POST", { question, chat_provider: chatProvider, doc_ids: docIds, thinking });
   const response = await fetchResponse(notePath(id) + (update ? "/ask?stream=true" : "/ask"), { ...init, signal });
   if (!response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
   if (!response.body) throw new ApiError("Không nhận được câu trả lời.", 502);

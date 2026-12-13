@@ -186,24 +186,69 @@ async def test_indexing_outlasts_a_long_rate_limit_but_questions_do_not(monkeypa
     assert "429" in error.value.user_message
 
 
-async def test_ollama_turns_thinking_off_for_every_qwen3_model(test_settings):
+async def test_ollama_thinks_only_when_asked_and_only_with_a_model_that_can(test_settings):
     import json
 
     from httpx import AsyncClient, MockTransport, Response
 
     from retrieval.ollama_client import OllamaChatClient
 
+    sent, shown = [], []
+    capabilities = {"qwen3:4b": ["completion", "thinking"], "llama3.2:3b": ["completion"]}
+
+    def reply(request):
+        payload = json.loads(request.content)
+        if request.url.path == "/api/show":
+            shown.append(payload["model"])
+            if payload["model"] in capabilities:
+                return Response(200, json={"capabilities": capabilities[payload["model"]]})
+            return Response(200, json={})  # an older Ollama lists no capabilities
+        sent.append(payload)
+        return Response(200, json={"message": {"content": "<think>x</think>Xin chào"}, "done": True})
+
+    async with AsyncClient(transport=MockTransport(reply)) as http:
+        for model in ("qwen3:4b", "llama3.2:3b", "qwen3.5:4b"):
+            client = OllamaChatClient(test_settings.model_copy(update={"ollama_chat_model": model}), http)
+            for think in (None, False, True):
+                assert await client.complete_text(system_prompt="s", user_prompt="u", think=think) == (
+                    "Xin chào" if model != "llama3.2:3b" else "<think>x</think>Xin chào")
+    assert [payload.get("think") for payload in sent] == [False, False, True, None, None, None, False, False, True]
+    assert shown == ["qwen3:4b", "llama3.2:3b", "qwen3.5:4b"]  # asked once per model
+
+
+async def test_a_thinking_structured_call_gets_room_for_its_thoughts(test_settings):
+    import json
+
+    from httpx import AsyncClient, MockTransport, Response
+
+    from graph.state import RouteDecision
+    from retrieval.ollama_client import OllamaChatClient
+
     sent = []
 
     def reply(request):
+        if request.url.path == "/api/show":
+            return Response(200, json={"capabilities": ["completion", "thinking"]})
         sent.append(json.loads(request.content))
-        return Response(200, json={"message": {"content": "Xin chào"}, "done": True})
+        return Response(200, json={"message": {"content": '{"route": "pdf", "answer_language": "vi"}'}, "done": True})
 
     async with AsyncClient(transport=MockTransport(reply)) as http:
-        for model in ("qwen3:4b", "qwen3.5:4b", "llama3.2:3b"):
-            client = OllamaChatClient(test_settings.model_copy(update={"ollama_chat_model": model}), http)
-            assert await client.complete_text(system_prompt="s", user_prompt="u") == "Xin chào"
-    assert [payload.get("think") for payload in sent] == [False, False, None]
+        client = OllamaChatClient(test_settings, http)
+        for think in (None, True):
+            await client.complete_structured(system_prompt="s", user_prompt="u", schema=RouteDecision, think=think)
+    assert [payload["options"]["num_predict"] for payload in sent] == [3072, 3072 + 6144]
+
+
+def test_gemini_thinking_follows_each_model_family():
+    from retrieval.gemini_clients import thinking_config
+
+    assert thinking_config("gemini-3.1-flash-lite", True) == {"thinkingLevel": "high"}
+    assert thinking_config("gemini-3.1-flash-lite", False) == {"thinkingLevel": "minimal"}
+    assert thinking_config("gemini-3-pro-preview", False) == {"thinkingLevel": "low"}  # Pro cannot stop thinking
+    assert thinking_config("gemini-2.5-flash", False) == {"thinkingBudget": 0}
+    assert thinking_config("gemini-2.5-flash", True) == {"thinkingBudget": -1}
+    assert thinking_config("gemini-2.5-pro", False) == {"thinkingBudget": 128}
+    assert thinking_config("gemini-2.0-flash", True) is None  # cannot think: nothing is sent
 
 
 async def test_ollama_structured_calls_cap_output_length(test_settings):
@@ -217,6 +262,8 @@ async def test_ollama_structured_calls_cap_output_length(test_settings):
     sent = []
 
     def reply(request):
+        if request.url.path == "/api/show":
+            return Response(200, json={"capabilities": ["completion", "thinking"]})
         sent.append(json.loads(request.content))
         return Response(200, json={"message": {"content": '{"route": "pdf", "answer_language": "vi"}'}, "done": True})
 

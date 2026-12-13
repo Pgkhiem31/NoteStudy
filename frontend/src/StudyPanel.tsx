@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { ApiError, deleteStudy, documentLocation, listStudy, study } from "./api";
 import type { Provider, StudyEntry, StudyKind, StudyResult, StudySource } from "./api";
-import { ButtonLabel, LoadingStatus } from "./Loading";
+import { ButtonLabel, LoadingStatus, WorkingStatus } from "./Loading";
 import { Mindmap } from "./Mindmap";
 import { ActionDialog } from "./NoteManagement";
 import { MathText } from "./MathText";
@@ -224,7 +224,7 @@ export function StudyPanel({ userId, noteId, provider, onProvider, docIds, docum
         </ul>
       </section>}
       {historyState === "loading" && !busy && ofKind.length === 0 && <LoadingStatus className="loading-center" label="Đang tải các bài đã tạo" />}
-      {busy && <LoadingStatus className="message-card assistant-msg answer-loading" label={"Đang tạo " + current.label} />}
+      {busy && <WorkingStatus className="message-card assistant-msg answer-loading" label={"Đang tạo " + current.label + "…"} />}
       {shown && !busy && <section className="message-card assistant-msg study-result" aria-label={current.label}>
         {shown.id < 0 && <p className="status-bar error" role="status">Bài này chưa được lưu vào lịch sử nên sẽ mất khi bạn tải lại trang. Hãy thử tạo lại sau.</p>}
         {kind === "quiz" && <Quiz key={storage || shown.id} storage={storage} items={shown.result.quiz} />}

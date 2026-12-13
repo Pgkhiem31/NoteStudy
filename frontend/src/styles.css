@@ -467,11 +467,25 @@ summary.source-summary::after {
 .model-field { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .model-field label { color: var(--muted); }
 .model-field select { padding: 2px 8px; }
-.composer-actions { display: flex; align-items: center; gap: 12px; margin-inline-start: auto; }
-.shortcut { color: var(--muted); font-size: 12px; }
-.shortcut kbd { font: inherit; font-weight: 600; }
-.send-btn { min-width: 82px; }
-.send-btn .icon { inline-size: 17px; block-size: 17px; }
+.composer-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+.send-btn { inline-size: 42px; block-size: 42px; min-block-size: 0; padding: 0; border-radius: 50%; }
+.send-btn .icon { inline-size: 20px; block-size: 20px; }
+.send-btn.is-stop .icon { inline-size: 16px; block-size: 16px; }
+.message-card.stopped-msg .message-role { color: var(--muted); }
+.icon-toggle {
+  display: grid;
+  place-items: center;
+  inline-size: 42px;
+  block-size: 42px;
+  padding: 0;
+  border: 1px solid var(--control);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+.icon-toggle .icon { inline-size: 21px; block-size: 21px; }
+.icon-toggle:not(:disabled):hover { border-color: var(--accent); color: var(--accent); }
+.icon-toggle.is-on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 
 @media (max-width: 900px) {
   .app-header { min-block-size: 66px; }
@@ -501,7 +515,7 @@ summary.source-summary::after {
   .starter .icon { grid-column: auto; }
   .chat-input-area { padding: 8px; border-radius: 16px; }
   .chat-textarea { min-block-size: 46px; }
-  .shortcut { display: none; }
+  .send-btn, .icon-toggle { inline-size: 44px; block-size: 44px; }
 }
 @media (max-width: 360px) {
   .sheet-heading { align-items: flex-start; }
@@ -630,12 +644,22 @@ summary.source-summary::after {
 .loading-center .spinner { font-size: 22px; }
 .chat-empty > [role="status"] { color: var(--accent); }
 .answer-loading { display: flex; align-items: center; gap: 8px; inline-size: fit-content; color: var(--accent); }
+.working-text { color: var(--accent); font-weight: 500; }
 .button-label { position: relative; }
 .button-label-hidden { visibility: hidden; }
 .button-spinner { position: absolute; inset: 0; display: grid; place-items: center; }
 
 @media (prefers-reduced-motion: no-preference) {
   .spinner { animation: spin 750ms linear infinite; }
+  /* A band of light runs over the words, left to right. */
+  .working-text {
+    background: linear-gradient(100deg, var(--accent) 40%, color-mix(in srgb, var(--accent) 25%, white) 50%, var(--accent) 60%)
+      0 0 / 300% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: sweep 1.6s linear infinite;
+  }
   .btn, .doc-item, .starter, .source-summary {
     transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, translate 120ms ease-out;
   }
@@ -652,6 +676,7 @@ summary.source-summary::after {
 }
 
 @keyframes spin { to { transform: rotate(1turn); } }
+@keyframes sweep { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @keyframes appear { from { opacity: .45; } }
 @keyframes enter { from { opacity: .45; translate: 0 6px; } }
 @media (max-width: 560px) {

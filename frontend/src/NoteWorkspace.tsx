@@ -7,7 +7,7 @@ import { ActionDialog, Brand } from "./NoteManagement";
 import { StudyIcon } from "./StudyIcon";
 import { AppNav, noteHref } from "./AppNav";
 import { StudyPanel } from "./StudyPanel";
-import { ButtonLabel, LoadingStatus, Spinner } from "./Loading";
+import { ButtonLabel, LoadingStatus, Spinner, WorkingStatus } from "./Loading";
 
 const suggestions = [
   { icon: "summary", label: "Tóm tắt tài liệu", prompt: "Tóm tắt những ý chính trong tài liệu." },
@@ -22,6 +22,7 @@ type Message = { id: string; time?: string } & (
   | { kind: "question"; text: string }
   | { kind: "answer"; answer: Answer; unsaved?: boolean }
   | { kind: "error"; text: string; canSwitch: boolean }
+  | { kind: "stopped"; text: string }
 );
 type LocalUpload = { id: number; file: File; status: "waiting" | "uploading" | "error"; error?: string };
 
@@ -52,6 +53,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
   });
   const [removing, setRemoving] = useState<NoteUpload | null>(null);
   const [provider, setProvider] = useState<Provider>("gemini");
+  const [thinking, setThinking] = useState(false);
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
@@ -207,7 +209,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
           if (request.signal.aborted) return;
           if (event.type === "stage") setStage(event.text);
           else setParts(current => [...current, event.text]);
-        }, request.signal);
+        }, request.signal, thinking);
       if (request.signal.aborted) return;
       const [savedQuestion, answer] = exchangeMessages(exchange);
       // An unsaved exchange has id 0 for every answer, so its answer takes the draft's id to stay unique.
@@ -222,13 +224,26 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
       }]);
       setQuestion((draft) => draft || text);
     } finally {
-      asking.current = null;
+      if (asking.current === request) asking.current = null;  // a stop may already have let a new question start
       if (!request.signal.aborted) {
         setBusy(false);
         setParts([]);
         if (document.activeElement === document.body) questionInput.current?.focus();
       }
     }
+  }
+
+  /** The student stopped the answer: the request is cancelled and the chat says so. */
+  function stop() {
+    const request = asking.current;
+    if (!request) return;
+    request.abort();
+    asking.current = null;
+    setBusy(false);
+    setParts([]);
+    setMessages((items) => [...items, { id: "draft:" + nextId.current++ + ":stopped", kind: "stopped",
+      text: "Bạn đã dừng câu trả lời này." }]);
+    questionInput.current?.focus();
   }
 
   function questionKey(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -374,10 +389,11 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                     onClick={() => chooseFiles(true)}><StudyIcon name="plus" />Thêm tài liệu</button>}
                 </div>}
                 {messages.map((message) => <article key={message.id}
-                  className={"message-card " + (message.kind === "question" ? "user-msg" : message.kind === "error" ? "assistant-msg error-msg" : "assistant-msg")}>
+                  className={"message-card " + (message.kind === "question" ? "user-msg" : message.kind === "error" ? "assistant-msg error-msg"
+                    : message.kind === "stopped" ? "assistant-msg stopped-msg" : "assistant-msg")}>
                   {message.kind === "answer" ? <><AnswerContent answer={message.answer} />
                     {message.unsaved && <p className="status-bar" role="status">Câu trả lời này chưa được lưu vào lịch sử, nên sẽ mất khi tải lại trang.</p>}</> : <>
-                    <div className="message-role">{message.kind === "question" ? "Bạn" : "Chưa có câu trả lời"}</div>
+                    <div className="message-role">{message.kind === "question" ? "Bạn" : message.kind === "stopped" ? "Đã dừng" : "Chưa có câu trả lời"}</div>
                     <div className="message-text">{message.text}</div>
                     {message.kind === "error" && message.canSwitch && <button type="button" className="btn btn-quiet" onClick={() => {
                       setProvider("ollama"); questionInput.current?.focus();
@@ -388,7 +404,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                 {busy && <article className="message-card assistant-msg">
                   <div className="message-role">NoteStudy</div>
                   <div aria-live="off">{parts.map((text, index) => <p className="message-text" key={index}>{text}</p>)}</div>
-                  <LoadingStatus className="answer-loading" label={stage} visible />
+                  <WorkingStatus className="answer-loading" label={stage} />
                 </article>}
               </div>
             </div>
@@ -408,8 +424,17 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                     </select>
                   </div>
                   <div className="composer-actions">
-                    <span className="shortcut" aria-hidden="true"><kbd>Enter</kbd> để gửi</span>
-                    <button type="submit" className="btn send-btn" disabled={busy}>Gửi <StudyIcon name="send" /></button>
+                    <button type="button" className={"icon-toggle think-btn" + (thinking ? " is-on" : "")} aria-pressed={thinking}
+                      disabled={busy} onClick={() => setThinking(!thinking)} aria-label="Suy nghĩ kỹ"
+                      title={"Suy nghĩ kỹ: " + (thinking ? "đang bật" : "đang tắt") + ". Chậm hơn, có thể tốt hơn với câu hỏi cần suy luận nhiều bước."}>
+                      <StudyIcon name="brain" />
+                    </button>
+                    {/* One button, so focus stays on it when sending turns it into "stop". */}
+                    <button type={busy ? "button" : "submit"} className={"btn send-btn" + (busy ? " is-stop" : "")}
+                      onClick={busy ? stop : undefined} disabled={!busy && !question.trim()}
+                      aria-label={busy ? "Dừng trả lời" : "Gửi câu hỏi"} title={busy ? "Dừng trả lời" : "Gửi"}>
+                      <StudyIcon name={busy ? "stop" : "send"} />
+                    </button>
                   </div>
                 </div>
               </form>

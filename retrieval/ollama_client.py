@@ -13,20 +13,25 @@ from retrieval.interfaces import TModel
 from retrieval.structured_json import repair_latex_escapes
 
 
+_THINKING_TOKENS = 6144
+
+
 class OllamaChatClient:
     """Run chat completions through Ollama's native API."""
 
     def __init__(self, settings: Settings, http_client: httpx.AsyncClient | None = None) -> None:
         self._settings = settings
         self._http = http_client
+        self._can_think: dict[str, bool] = {}
 
     async def complete_structured(
-        self, *, system_prompt: str, user_prompt: str, schema: type[TModel]
+        self, *, system_prompt: str, user_prompt: str, schema: type[TModel], think: bool | None = None
     ) -> TModel:
         content = await self._chat(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             format_schema=schema.model_json_schema(),
+            think=think,
         )
         try:
             return schema.model_validate_json(repair_latex_escapes(content))
@@ -36,8 +41,27 @@ class OllamaChatClient:
                 log_message=f"Ollama response failed {schema.__name__} validation",
             ) from exc
 
-    async def complete_text(self, *, system_prompt: str, user_prompt: str) -> str:
-        return await self._chat(system_prompt=system_prompt, user_prompt=user_prompt)
+    async def complete_text(self, *, system_prompt: str, user_prompt: str, think: bool | None = None) -> str:
+        return await self._chat(system_prompt=system_prompt, user_prompt=user_prompt, think=think)
+
+    async def _thinks(self, model: str) -> bool:
+        """Whether the model can think, from Ollama's own list of its capabilities; asked once per model."""
+        if model not in self._can_think:
+            capabilities = None
+            try:
+                if self._http is None:
+                    async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
+                        response = await client.post(f"{self._settings.ollama_base_url}/api/show", json={"model": model})
+                else:
+                    response = await self._http.post(f"{self._settings.ollama_base_url}/api/show", json={"model": model})
+                body = response.json() if response.is_success else None
+                capabilities = body.get("capabilities") if isinstance(body, dict) else None
+            except (httpx.HTTPError, ValueError):
+                pass
+            # An older Ollama does not list capabilities: then only the Qwen3 family is known to think.
+            self._can_think[model] = ("thinking" in capabilities if isinstance(capabilities, list)
+                                      else model.startswith("qwen3"))
+        return self._can_think[model]
 
     async def _chat(
         self,
@@ -45,9 +69,11 @@ class OllamaChatClient:
         system_prompt: str,
         user_prompt: str,
         format_schema: dict[str, Any] | None = None,
+        think: bool | None = None,
     ) -> str:
+        """think: True when the student asked for it; None or False keep a thinking model from thinking."""
         model = self._settings.ollama_chat_model
-        is_qwen3 = model.startswith("qwen3")  # qwen3, qwen3.5, qwen3-coder…
+        thinks = await self._thinks(model)
         payload: dict[str, Any] = {
             "model": model,
             "messages": [
@@ -57,13 +83,15 @@ class OllamaChatClient:
             "stream": False,
             "options": {"num_ctx": self._settings.ollama_num_ctx},
         }
-        if is_qwen3:
-            payload["think"] = False
+        if thinks:
+            # A model that cannot think gets no flag: Ollama refuses it.
+            payload["think"] = bool(think)
         if format_schema is not None:
             payload["format"] = format_schema
             payload["options"]["temperature"] = 0
-            # Bounds a run-away repetition loop; the longest real answer is under 2,000 tokens.
-            payload["options"]["num_predict"] = 3072
+            # Bounds a run-away repetition loop; the longest real answer is under 2,000 tokens. Thinking tokens
+            # count too, so a thinking call gets room for them.
+            payload["options"]["num_predict"] = 3072 + (_THINKING_TOKENS if thinks and think else 0)
 
         try:
             if self._http is None:
@@ -102,7 +130,7 @@ class OllamaChatClient:
             body = response.json()
             message = body.get("message") if isinstance(body, dict) else None
             content = message.get("content") if isinstance(message, dict) else None
-            if is_qwen3 and isinstance(content, str):
+            if thinks and isinstance(content, str):
                 # Qwen3 can emit a closing thinking tag inside content even with thinking disabled.
                 _, marker, final = content.partition("</think>")
                 if marker:

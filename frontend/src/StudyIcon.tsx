@@ -9,6 +9,10 @@ const icons = {
   explain: <><circle cx="10.5" cy="10.5" r="5.5" /><path d="m15 15 4 4M8 10.5h5m-2.5-2.5v5" /></>,
   quiz: <><path d="M6 6h3m4 0h5M6 12h3m4 0h5M6 18h3m4 0h5" /><circle cx="4" cy="6" r=".5" /><circle cx="4" cy="12" r=".5" /><circle cx="4" cy="18" r=".5" /></>,
   send: <path d="M12 19V5m-5 5 5-5 5 5" />,
+  brain: <><path d="M12 5.5A2.5 2.5 0 0 0 7.2 4.6 2.5 2.5 0 0 0 5 8a3 3 0 0 0-.6 5.3A2.8 2.8 0 0 0 7 17.5a2.5 2.5 0 0 0 5 .5z" />
+    <path d="M12 5.5a2.5 2.5 0 0 1 4.8-.9A2.5 2.5 0 0 1 19 8a3 3 0 0 1 .6 5.3 2.8 2.8 0 0 1-2.6 4.2 2.5 2.5 0 0 1-5 .5M12 5.5V18" />
+    <path d="M8.5 9.5a2 2 0 0 0 2 1.5M15.5 9.5a2 2 0 0 1-2 1.5M9 14.5h1.5m4.5 0h-1.5" /></>,
+  stop: <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />,
   trash: <><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" /></>,
   mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m4 7 8 6 8-6" /></>,
   calendar: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v4m8-4v4" /></>,
