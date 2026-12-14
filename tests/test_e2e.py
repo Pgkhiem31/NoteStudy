@@ -156,6 +156,11 @@ async def test_index_ask_and_cite_the_actual_indexed_page(test_settings, monkeyp
         assert same_answer(await ollama.run(**ask)) == same_answer(answer)
         assert ollama_calls == ["RouteDecision", "RewriteResult", "GroundedAnswerPayload"]
 
+        timings: dict[str, float] = {}  # timing the run through astream must not change the answer
+        assert same_answer(await ollama.run(**ask, timings=timings)) == same_answer(answer)
+        assert {"route_query", "rerank_candidates", "generate_grounded_answer"} <= timings.keys()
+        del ollama_calls[3:]
+
         direct = await ollama.run(question="Xin chào")
         assert direct["answer"] == "Xin chào từ Ollama!"
         assert ollama_calls[-2:] == ["RouteDecision", None]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -79,8 +80,12 @@ class GraphService:
         documents: list[DocumentMetadata] | None = None,
         progress: Callable[[str], None] | None = None,
         thinking: bool | None = None,
+        timings: dict[str, float] | None = None,
     ) -> dict[str, Any]:
-        """Execute a student query and return structured answers, claims, and verified citations."""
+        """Execute a student query and return structured answers, claims, and verified citations.
+
+        When `timings` is given it is filled with seconds per graph node (a node that runs twice adds up).
+        Parallel nodes overlap, so the values do not sum to the wall time."""
         initial_state: GraphState = {
             "question": question,
             "history": history or [],
@@ -93,14 +98,22 @@ class GraphService:
         rid = uuid4().hex[:12]
         token = request_id.set(rid)
         try:
-            if progress is None:
+            if progress is None and timings is None:
                 final_state = await self.app.ainvoke(initial_state)
             else:
                 # Only task starts drive the UI. Task inputs and intermediate states stay private.
+                started: dict[str, float] = {}
                 async for mode, data in self.app.astream(initial_state, stream_mode=["tasks", "values"]):
                     if mode == "values":
                         final_state = data
-                    elif "input" in data and data["name"] in _STAGES:
+                    elif "input" not in data:  # a task finished
+                        if timings is not None and data["id"] in started:
+                            timings[data["name"]] = round(
+                                timings.get(data["name"], 0.0) + perf_counter() - started.pop(data["id"]), 2)
+                    else:
+                        started[data["id"]] = perf_counter()
+                        if progress is None or data["name"] not in _STAGES:
+                            continue
                         if data["name"] == "rerank_candidates" and not data["input"].get("merged_results"):
                             continue
                         if data["name"] == "generate_grounded_answer" and not (

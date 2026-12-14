@@ -58,19 +58,31 @@ def language_of(text: str) -> str:
     return "vi" if letters and vietnamese / len(letters) > 0.02 else "en"
 
 
+def expected_sources(question: dict) -> set[tuple[str | None, int]]:
+    """A list describes one file. A mapping specifies required pages for each file in the note."""
+    pages = question["pages"]
+    if isinstance(pages, dict):
+        return {(name, page) for name, numbers in pages.items() for page in numbers}
+    return {(question.get("doc"), page) for page in pages}
+
+
 def retrieval_metrics(question: dict, result: dict) -> dict | None:
     """Did the expected pages reach the model (`context`) or at least the reranked candidates? None when not applicable.
 
     Recall is the share of expected pages present; rank is the 1-based place of the first expected page (MRR = 1/rank).
     """
-    expected = set(question["pages"])
+    expected = expected_sources(question)
     if not expected or result["route"] != "pdf" or result["retrieval_mode"] != "search" or "context_pages" not in result:
         return None
     metrics = {}
     for name, key in (("context", "context"), ("candidates", "candidate")):
         # One span per chunk, so rank stays the chunk's rank however many pages it covers; older results: one per page.
         spans = result.get(key + "_spans") or [(filename, page, page) for filename, page in result[key + "_pages"]]
-        hits = [expected.intersection(range(start, max(start, end) + 1)) for _, start, end in spans]
+        hits = [
+            {(doc, page) for doc, page in expected
+             if doc in (None, filename) and start <= page <= max(start, end)}
+            for filename, start, end in spans
+        ]
         rank = next((i for i, hit in enumerate(hits, 1) if hit), None)
         metrics[name] = {"recall": round(len(set().union(*hits)) / len(expected), 3), "rank": rank,
                          "mrr": round(1 / rank, 3) if rank else 0.0}
@@ -98,7 +110,7 @@ def citation_metrics(question: dict, cited: set[tuple[str | None, int]], invalid
     if not question["pages"] or expect.get("route") != "pdf" or expect.get("insufficient") is True:
         return None
     doc = question.get("doc")
-    expected = {(doc, page) for page in question["pages"]}
+    expected = expected_sources(question)
     hit = cited & expected
     precision = len(hit) / len(cited) if cited else 0.0
     recall = len(hit) / len(expected)
@@ -137,9 +149,11 @@ def score(question: dict, result: dict) -> dict:
         checks["abstained"] = result["insufficient_context"] or not result["claims"]
     elif expect.get("insufficient") is False:
         checks["answered"] = not result["insufficient_context"] and bool(result["claims"])
-    if question["pages"]:
-        checks["cites_expected_page"] = bool(set(pages) & set(question["pages"]))
     citation = citation_metrics(question, *cited_pages(result["sources"], question.get("doc")))
+    if isinstance(question["pages"], dict):
+        checks["cites_all_sources"] = bool(citation and citation["all_expected"])
+    elif question["pages"]:
+        checks["cites_expected_page"] = bool(set(pages) & set(question["pages"]))
     return {
         "passed": all(checks.values()), "checks": checks, "retrieval": retrieval_metrics(question, result), "idea_score": round(len(hits) / len(question["must"]), 3)
         if question["must"] else None, "hits": hits, "missed": missed, "fabricated": bad, "cited_pages": pages,
@@ -219,6 +233,13 @@ def summarize(rows: list[dict]) -> None:
         print(f"\n== {label or '-'} / {provider}: passed {passed}/{len(scored)} runs, "
               f"ideas {sum(ideas) / max(len(ideas), 1):.0%}, errors {len(group) - len(scored)}, "
               f"median {sorted(r['seconds'] for r in group)[len(group) // 2]:.1f}s")
+        steps = defaultdict(list)
+        for row in group:
+            for node, sec in row.get("timings", {}).items():
+                steps[node].append(sec)
+        if steps:  # per graph node: median / max seconds over the runs that reached it
+            print("   per step (median/max s): " + ", ".join(
+                f"{node} {sorted(v)[len(v) // 2]:.1f}/{max(v):.1f}" for node, v in steps.items()))
         found = [row["score"]["retrieval"] for row in scored if row["score"].get("retrieval")]
         if found:
             mean = lambda part, key: sum(r[part][key] for r in found) / len(found)  # noqa: E731
@@ -324,6 +345,12 @@ async def main() -> None:
     if skipped := sorted({q["doc"] for q in questions} - notes.keys()):
         print("skipped (no dump): " + ", ".join(skipped), flush=True)
     questions = [q for q in questions if q["doc"] in notes]
+    for question in questions:
+        if isinstance(question["pages"], dict):
+            _, documents = notes[question["doc"]]
+            missing = question["pages"].keys() - {doc.filename for doc in documents}
+            if missing:
+                ap.error(f"{question['id']}: include {sorted(missing)} in the same dump as {question['doc']}")
     embedder = CachedEmbedder(GeminiEmbeddingClient(settings=settings))
     # Same choice as api/main.py: Cohere, then a local cross-encoder, else RRF order.
     if settings.cohere_api_key:
@@ -346,10 +373,11 @@ async def main() -> None:
                 row = {**config, "provider": provider, "id": question["id"], "doc": question["doc"],
                        "kind": question["kind"], "run": run}
                 started = time.time()
+                timings: dict[str, float] = {}
                 try:
                     result = await graphs[question["doc"]].run(
                         question=question["question"], history=question.get("history", []),
-                        filters=SearchFilters(), documents=documents, thinking=thinking,
+                        filters=SearchFilters(), documents=documents, thinking=thinking, timings=timings,
                     )
                     sources = [s.model_dump() if hasattr(s, "model_dump") else s for s in result["sources"]]
                     result = {**result, "sources": sources, "claims": [c.model_dump() for c in result["claims"]]}
@@ -361,6 +389,7 @@ async def main() -> None:
                 except Exception as exc:  # one failing question must not stop the whole run
                     row["error"] = f"{type(exc).__name__}: {exc}"
                 row["seconds"] = round(time.time() - started, 1)
+                row["timings"] = timings
                 rows.append(row)
                 with open(args.out, "a", encoding="utf-8") as f:
                     f.write(json.dumps(row, ensure_ascii=False) + "\n")
