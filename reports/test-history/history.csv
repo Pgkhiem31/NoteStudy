@@ -15,3 +15,6 @@ run,commit,branch,dirty,tests,failures,errors,skipped,seconds,frontend,note
 20261212T141238Z,e6d0f55,fix/ask-history-save-failure,True,231,0,0,0,16.525,pass,
 20261212T142638Z,2af41ea,fix/ask-history-save-failure,True,229,0,0,0,4.674,pass,
 20261212T143600Z,74bd9f6,fix/ask-history-save-failure,True,230,0,0,0,4.745,pass,
+20261213T143451Z,571900b,fix/ask-history-save-failure,False,375,0,0,0,26.234,pass,Minh chứng cho báo cáo cuối kỳ
+20261214T184218Z,3b2b5e7,fix/ask-history-save-failure,True,381,0,0,0,37.342,pass,Thêm 5 integration test hỏi đáp (test_integration_ask.py)
+20261214T191051Z,e8c173c,fix/ask-history-save-failure,True,387,0,0,0,79.045,pass,"Full run: unit, mocked integration (test_integration_ask), live (test_live) and system (test_system) tests"

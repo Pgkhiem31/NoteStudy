@@ -1,0 +1,13 @@
+{
+  "run": "20261214T191051Z",
+  "commit": "e8c173c",
+  "branch": "fix/ask-history-save-failure",
+  "dirty": true,
+  "tests": "387",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "seconds": "79.045",
+  "frontend": "pass",
+  "note": "Full run: unit, mocked integration (test_integration_ask), live (test_live) and system (test_system) tests"
+}

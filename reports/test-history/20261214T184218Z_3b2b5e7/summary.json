@@ -1,0 +1,13 @@
+{
+  "run": "20261214T184218Z",
+  "commit": "3b2b5e7",
+  "branch": "fix/ask-history-save-failure",
+  "dirty": true,
+  "tests": "381",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "seconds": "37.342",
+  "frontend": "pass",
+  "note": "Thêm 5 integration test hỏi đáp (test_integration_ask.py)"
+}
