@@ -137,6 +137,18 @@ Chỉ 1 mẫu mỗi câu nên số này dao động khoảng 2–3 câu giữa c
 | WorkspaceAI_Report_Template_Cover.pdf | 24 | 26/27 | 100.0% | 97.9% | 80.6% | 95.8% | 84.7% | 91.7% | 58.3% | 2 | 15 | 3 | 0 |
 | Tổng | 101 | 111/118 | 100.0% | 98.8% | 74.7% | 95.4% | 80.5% | 90.1% | 47.5% | 10 | 73 | 17 | 2 |
 
+**Độ trễ của mốc này** (trường `seconds` trong `results_q4_120.jsonl`, từ lúc gửi câu hỏi đến lúc có câu trả lời, gồm cả một lần gọi embedding Gemini; tính từ 118 lượt không lỗi, không tính C201 và C113 vì chúng chạy khoảng 55 s rồi hỏng):
+
+| Nhóm | Lượt | p50 | p95 | Max |
+|---|---|---|---|---|
+| Tất cả | 118 | 10,6 s | 17,8 s | 159,1 s |
+| Hỏi đáp thường | 101 | 10,7 s | 16,4 s | 18,0 s |
+| Từ chối (abstain) | 12 | 8,9 s | 9,2 s | 9,3 s |
+| Tóm tắt | 4 | 72,1 s | 146,8 s | 159,1 s |
+| Xã giao (direct) | 1 | 4,3 s | | |
+
+Theo tài liệu (không tính tóm tắt), p50 nằm trong khoảng 10,1–11,0 s và p95 trong khoảng 14,2–17,4 s, nên không có tài liệu nào chậm bất thường. Câu tóm tắt chậm gấp khoảng 7 lần: H16 159 s, W17 77 s, C111 67 s, S16 29 s. Chỉ có 1 mẫu mỗi câu và 4 câu tóm tắt, nên p95 của nhóm tóm tắt chỉ mang tính tham khảo. Chưa đo thời gian theo từng bước hay thời gian đến token đầu tiên.
+
 Cột "Câu" là số câu có trang chuẩn; cột "Pass" tính cả lượt không có trang chuẩn (tóm tắt, từ chối, xã giao). Bảng tạo bằng `python -m evals.run_eval --questions test_foreveryone/eval_questions_120.yaml --report results_q4_120.jsonl`. Nếu bỏ `--questions` thì báo cáo đối chiếu với `evals/questions.yaml` (73 câu) và chỉ khớp 72 dòng, cho số khác.
 
 | Loại | Câu | Ghi chú |
