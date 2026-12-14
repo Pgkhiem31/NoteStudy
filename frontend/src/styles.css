@@ -997,3 +997,4 @@ summary.source-summary::after {
 body .katex { font-size: 1.08em; }
 .katex .base:has(.mfrac) { margin-block: 0.35em; }
 .katex .mfrac { margin-inline: 0.1em; }
+.icon--logo { fill: none; object-fit: contain; }

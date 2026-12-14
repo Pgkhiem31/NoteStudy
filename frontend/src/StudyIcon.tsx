@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import brandLogo from "./assets/logo.png";
 
 const icons = {
   logo: <><path d="M4.5 4.5h5a3 3 0 0 1 3 3v12a3 3 0 0 0-3-3h-5z" /><path d="M12.5 7.5a3 3 0 0 1 3-3h4v12h-4a3 3 0 0 0-3 3M7 8h2.5m-2.5 3h2.5" /></>,
@@ -26,5 +27,6 @@ const icons = {
 } satisfies Record<string, ReactNode>;
 
 export function StudyIcon({ name }: { name: keyof typeof icons }) {
+  if (name === "logo") return <img className="icon icon--logo" src={brandLogo} alt="" aria-hidden="true" />;
   return <svg className="icon" aria-hidden="true" viewBox="0 0 24 24">{icons[name]}</svg>;
 }
