@@ -25,3 +25,11 @@ Cột "Câu" là số câu có trang chuẩn; cột "Pass" tính cả lượt kh
 - Lỗi `invalid or incomplete content`: C201, C113.
 - Precision thấp (nhiều trang ngoài chuẩn) có thể một phần do chunk trải nhiều trang bị tính là trích dư; chưa kiểm chứng trên cả bộ.
 - Một mẫu mỗi câu nên dao động khoảng 2–3 câu giữa các lần chạy.
+
+## Các file kết quả lưu kèm
+
+- [results_q4_120.jsonl](results_q4_120.jsonl): `qwen3.5:9b`, thinking tắt.
+- [results_ollama_thinking_on_120.jsonl](results_ollama_thinking_on_120.jsonl): `qwen3.5:9b`, thinking bật (111/118 đạt, 2 lỗi Ollama).
+- [results_gemini_120.jsonl](results_gemini_120.jsonl): `--provider gemini` (112/120 đạt).
+
+Cả ba đều có nhãn `q4-120` trong file, cùng bộ 120 câu, Cohere rerank.

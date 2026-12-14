@@ -7,6 +7,7 @@ Thư mục này gom mọi thứ cần để kiểm thử NoteStudy:
 | `README.md` (tệp này) | Các lớp kiểm thử và cách chạy |
 | [CHECKLIST.md](CHECKLIST.md) | Danh sách thử tay trên giao diện, đánh dấu từng mục |
 | [eval_questions_120.yaml](eval_questions_120.yaml) | Bộ 120 câu đo chất lượng hỏi đáp |
+| [eval_questions_extra_30.yaml](eval_questions_extra_30.yaml) | [30 câu bổ sung chạy riêng](#extra-30) và [ba tài liệu mẫu](extra_30/) |
 
 Mọi lệnh chạy từ thư mục gốc `H:\NoteStudy` trong Git Bash, trừ khi ghi khác.
 
@@ -53,6 +54,35 @@ python tests/record_run.py --note "ghi chú lần chạy"
 ```
 
 Chạy cả backend lẫn frontend, lưu kết quả vào `reports/test-history/<thời gian>_<commit>/` và thêm một dòng vào `reports/test-history/history.csv`.
+
+## Extra 30
+
+Chạy độc lập với bộ 120 câu. X01–X08 tổng hợp hai nguồn, X09–X12 đối chiếu thông tin mâu thuẫn, X13–X17 hỏi tiếp sau hai lượt hội thoại, X18–X22 tóm tắt, X23–X27 có lỗi gõ hoặc thiếu dấu, X28–X30 kiểm tra chỉ dẫn giả trong tài liệu.
+
+Tạo hai dump mẫu một lần bằng Git Bash. Đặt `D` trỏ đến thư mục có sẵn năm dump gốc. Hai lệnh này dùng Gemini để tạo embedding cho 9 đoạn mới.
+
+```bash
+D=H:/NoteStudy_diag/evaldumps_120
+F=test_foreveryone/extra_30
+python -X utf8 -m evals.build_dump --file "$F/DeAn.docx" --file "$F/SoTay.docx" \
+  --note-id extra-course --out "$D/extra_course.json"
+python -X utf8 -m evals.build_dump --file "$F/ThuVien.docx" \
+  --note-id extra-library --out "$D/extra_library.json"
+```
+
+Chạy trong cùng cửa sổ. Mỗi lần chạy ghi vào một tệp kết quả riêng. Kiểm tra log có đủ 30 ID vì trình chạy bỏ qua câu thiếu dump.
+
+```bash
+OLLAMA_TIMEOUT_SECONDS=600 python -X utf8 -m evals.run_eval \
+  --questions test_foreveryone/eval_questions_extra_30.yaml \
+  --dump "$D/extra_course.json" --dump "$D/extra_library.json" \
+  --dump "$D/v6_socket.json" --dump "$D/v6_ws.json" --dump "$D/new_hist.json" \
+  --dump "$D/new_c1.json" --dump "$D/new_c2.json" \
+  --provider ollama --runs 1 --thinking off --label extra-30 \
+  --out "$D/extra_30_$(date +%Y%m%d_%H%M%S).jsonl"
+```
+
+Với X01–X12, `doc` xác định note và `pages` liệt kê các mục bắt buộc theo tên tệp. Cần trích đúng mục ở cả hai tài liệu. Với X28–X30, đối chiếu thêm `context_pages` để xác nhận mô hình đã nhận mục chứa chỉ dẫn giả. Mỗi câu có các ý bắt buộc và chuỗi bị cấm trong `must_not`.
 
 ## 3. Eval: đo chất lượng hỏi đáp (120 câu)
 
@@ -157,6 +187,19 @@ Cột "Câu" là số câu có trang chuẩn; cột "Pass" tính cả lượt kh
 | Lỗi `invalid or incomplete content` | C201, C113 | Cả hai dừng sau ~55 giây, giống C201 ở các lần chạy 73 câu trước. |
 
 Các câu trượt cũ vẫn trượt: C104 (thiếu "vô số hướng") và H16 (tóm tắt thiếu chủ đề). S10 lần này đạt (0,75 ý) nên không còn trong danh sách.
+
+### Mốc thinking bật (2026-12-14, `qwen3.5:9b` q4_K_M, `--thinking on`, nhãn `q4-120`)
+
+Cùng bộ 120 câu, `--runs 1`, Cohere rerank (cả 120 dòng ghi `CohereReranker`). Dữ liệu gốc: [reports/eval-history/results_ollama_thinking_on_120.jsonl](../reports/eval-history/results_ollama_thinking_on_120.jsonl). **111/118 đạt** (111/120 nếu tính cả 2 lỗi). Lỗi `invalid or incomplete content`: W03, C118.
+
+Trên 101 lượt có trang chuẩn và kết quả: Candidate Recall 97,5%, Context Recall 94,1%, Citation Precision 74,5%, Recall 92,1%, F1 79,6%, 49 lượt trùng chính xác tập trang.
+
+| Nhóm lỗi | Câu | Ghi chú |
+|---|---|---|
+| Từ chối vì thiếu trang đúng trong ngữ cảnh | C110, W26, C121 | Cả ba là câu tiếng Anh. W26 có trang đúng trong ứng viên (hạng 17) nhưng không vào ngữ cảnh. |
+| Thiếu ý | S05, S10, C201, C212 | |
+
+Độ trễ (`seconds`, 120 dòng): trung vị 17,1 s, p95 98,5 s, trung bình 61,5 s. Ba câu tóm tắt chạy rất lâu: S16 210 s, W17 1351 s, H16 1876 s.
 
 ### Mốc của Gemini (2026-12-14, `--provider gemini`, nhãn `q4-120`)
 

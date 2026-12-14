@@ -1130,3 +1130,30 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 - **Phạm vi** — Đã xác minh tab chính là `t.0` (710 đoạn gồm ô bảng), link ban đầu mở ghi chú feedback. Chỉ đánh giá tab chính, không sửa Google Docs. Tiếp theo đối chiếu tiêu chí đề, hai ảnh và minh chứng code/test.
 - **Đối chiếu** — Dùng rubric Academic 2026 tr. 7 và kiểm tra thêm bản CT tr. 6–7. Có 4 UC mô tả, FR/NFR theo 3 tính năng, 10 hình nhúng và đánh giá 6 câu. Cùng mốc e6d0f55 ghi 168 và 228 test nhưng cây Git của mốc này thiếu `tests/test_key_functions_matrix.py` và `evals/compare.py`. Lịch sử 375 test thuộc mốc khác (571900b). Cần kiểm tra hình và tổng hợp mức đáp ứng theo góp ý.
 - **Hoàn tất** — Đã xem sơ đồ, đối chiếu mốc trang và lưu [đánh giá chi tiết](output/Danh-gia-Report-Chinh-2026-12-14.md). Ước tính 71/100 theo minh chứng trong báo cáo, đáp ứng khoảng 67% góp ý (5 đạt, 6 một phần, 1 thiếu). Kiểm tra đường dẫn nội bộ và chạy lại 5 ca pytest đại diện tại f7a89f7, đều qua trong 1,68 giây. Chưa chạy benchmark live hay chấm demo. Ưu tiên chốt phiên bản, đối chiếu log, thêm phụ lục, sửa mục lục và số hình. Không sửa Google Docs hay mã nguồn.
+
+## Soạn Chapter 4 – Implementation (2026-12-14)
+
+- Đã tạo tab riêng `t.qlp46oulx3qi` ở cuối Google Docs, giữ nguyên REPORT CHÍNH. Đối chiếu mã 0af2a3a và kiểm tra ví dụ trước khi viết bản tiếng Anh.
+- Đã ghi và đọc lại đúng 98 đoạn, 23 tiêu đề, 4 listing, 9 liên kết test 4A–4I. Chạy 9 hàm pytest có tham số thành 11 ca offline, 11 passed trong 2,85 giây. Đang kiểm tra phân trang bản xuất PDF, lần tải đầu bị ngắt kết nối.
+- **Hoàn tất** — [Mở tab](https://docs.google.com/document/d/1sYuO0Gd0XQvNhqjUkH8QCKJJDGgLZeUtprkIEZQMHtc/edit?tab=t.qlp46oulx3qi). Đọc lại đủ 19 liên kết đến f7a89f7 trên origin/main, cùng nội dung các tệp dẫn với 0af2a3a đã chạy test. Không sửa tab chính. Chưa kiểm tra được ngắt trang PDF vì kết nối bị ngắt cả khi tải lại.
+
+## Thiết kế lại Chapter 3 – System Design (2026-12-14)
+
+- Tạo tab `t.107fiev9aw9i` ngay trước Chapter 4. Đang đối chiếu thiết kế với mã, các hình của nhóm và giao diện giữa ba tính năng.
+- **Hoàn tất** — [Chapter 3 – System Design](https://docs.google.com/document/d/1sYuO0Gd0XQvNhqjUkH8QCKJJDGgLZeUtprkIEZQMHtc/edit?tab=t.107fiev9aw9i) gồm kiến trúc, xác thực, ERD, định tuyến và mã giả, ôn tập, Gmail. Kiểm tra lại nội dung sau khi căn chỉnh các đoạn quanh hình, đúng 21 tiêu đề, 5 hình từ REPORT CHÍNH và 6 liên kết mã. Không thay đổi tab cũ. Chưa kiểm tra phân trang do kết nối tải PDF bị ngắt.
+
+## Đánh giá bộ eval 120 câu (2026-12-14)
+
+- Đã tìm thấy bộ câu hỏi, kết quả q4-120 và 5 dump trong H:/NoteStudy_diag/evaldumps_120. Tiếp theo kiểm tra độ phủ, quy tắc chấm và đối chiếu câu trả lời với nguồn.
+- Đã chạy lại báo cáo ngoại tuyến và đối chiếu 120 ID, tên tệp, trang, ý khớp. 73 câu gốc giữ nguyên, 47 câu mới. Qwen đạt 111/120, trong đó 9 câu đạt dù thiếu ý theo regex. Đang xác minh các ca chấm nhầm và trang ngoài đáp án.
+- **Kết quả** — `reports/eval-history/results_q4_120.jsonl` (qwen3.5:9b, Cohere, thinking off, 1 lượt) có 111/120 đạt (92,5%), 7 trượt và 2 lỗi Ollama C113/C201. 68/73 câu cũ và 43/47 câu mới đạt. 65 câu fact, chỉ 4 follow_up, 4 summary và 1 direct. Mỗi tài liệu nằm riêng. Trên 101 lượt có trang chuẩn và kết quả, Context Recall 98,8%, Citation F1 80,5%, 48 lượt trùng chính xác tập trang. Trong 73 lượt trang ngoài chuẩn, 41 chỉ xuất hiện trong nguồn nhiều trang và có nguồn chứa cả trang chuẩn. S01 trang 10 thực sự có UDP 9999 và chu kỳ 3 giây.
+- **Đọc lại** — W05, C104, C218 bị trừ vì cách diễn đạt hoặc ký hiệu tương đương. S12, H16, C212 thiếu nội dung, C112 dùng mũi tên thay dấu ≤. C213 được chấm đạt dù viết `\bigcup` thay ký hiệu tích phân. Thử đáp án sai trực tiếp với `score()` vẫn đạt ở C118 (bỏ dấu âm), H07 (3/4 tỉnh), S19 (lạc đề), S18 (rỗng), C116 (thiếu công thức). 13 nhãn ý thuộc 10 câu bị YAML tách tại dấu phẩy. 21 kiểm thử chấm điểm đạt. Đánh giá dựa trên dữ liệu đã lưu, chưa chạy lượt mô hình mới.
+- **Ưu tiên tiếp theo** — Sửa cách chấm công thức, kiểm tra từ chối và đáp án rỗng, đặt nhãn ý trong dấu nháy, bổ sung câu nhiều tài liệu và chạy lặp khi so sánh mô hình.
+
+## Bộ eval bổ sung 30 câu (2026-12-14)
+
+- Tạo bộ riêng gồm 8 câu nhiều tài liệu, 5 hội thoại, 5 tóm tắt, 5 cách viết khó, 4 xung đột và 3 câu có chỉ dẫn chèn trong tài liệu. Đã đối chiếu bộ 120 và luồng chạy. Công cụ hỗ trợ nhiều tệp trong một dump, cần kiểm tra nguồn theo cả tên tệp và trang cho các câu dùng hai tài liệu.
+- Đã viết X01–X30 trong `test_foreveryone/eval_questions_extra_30.yaml` và 3 tệp mẫu Word trong `extra_30/`. Đã khắc phục lỗi dấu tiếng Việt khi tạo mẫu bằng PowerShell và đọc lại tiêu đề. Tiếp theo kiểm thử nạp, chấm nguồn và các trường hợp sai.
+- **Hoàn tất** — X01–X12 dùng chung DeAn và SoTay, X13–X27 dùng 5 dump cũ, X28–X30 dùng ThuVien riêng. `evals/run_eval.py` hỗ trợ `pages` theo tên tệp, yêu cầu đủ nguồn và kiểm tra các tài liệu cùng dump. Hướng dẫn trong `test_foreveryone/README.md` mục Extra 30. Nạp thử ngoại tuyến bằng embedding giả được 9 đoạn, kiểm tra 150 ID và câu hỏi khác nhau, đủ nguồn, 30/30 đáp án mẫu đạt, ca thiếu nguồn, đảo số liệu và chèn chuỗi cấm bị loại. 23 test chấm điểm và tạo dump đạt, báo cáo q4-120 vẫn 111/118 và 2 lỗi. Chưa chạy mô hình thực cho 30 câu.
+
+- **Lưu 3 lượt chạy 120 câu (2026-12-15)** — `reports/eval-history/` có `results_q4_120.jsonl` (thinking tắt), `results_ollama_thinking_on_120.jsonl` (thinking bật: 111/118 đạt, lỗi W03 và C118) và `results_gemini_120.jsonl` (112/120). Bảng và số liệu thinking bật nằm trong `test_foreveryone/README.md`. Việc tiếp theo: dọn các dòng BLUEPRINT còn trỏ tới `eval_*.jsonl` cũ.
