@@ -1108,3 +1108,25 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 - **Đã làm** — `reports/final-report/NoteStudy_BaoCao_CuoiKy.docx` và `.pdf` (19 trang, A4, Times New Roman 12, theo template CSC10014). Kèm minh chứng: `evidence_*.txt`, `bench_offline.py` + `bench_offline_output.txt`, hình `fig_*.png` (`fig_flow_auth.png` vẽ mới). Lần chạy test làm minh chứng: `reports/test-history/20261213T143451Z_571900b` (375 passed, frontend pass).
 - **Còn để trống** — Họ tên, MSSV thành viên và cột "Phụ trách" ở Bảng 2.1 (`[TV]`). Tiến độ luồng 1 ghi "Cao" (bảng gốc để trống).
 - **Ghi chú trung thực** — Chồng lấn 150/50 ký tự và hiệu chỉnh ngưỡng τ chỉ là hướng phát triển, chưa có trong mã; mã hiện nối vùng qua trang bằng `_join_pdf_regions`.
+
+## Đối chiếu eval giữa hai máy (2026-12-14)
+
+- **Yêu cầu** — Hỏi vì sao máy khác chạy 373/375 test và eval cho kết quả khác máy chính.
+- **Kết luận** — 2 test lỗi do `D:\NoteStudy` thiếu `.venv` và code/commit có thể khác máy chính (chưa xác nhận commit). Eval khác nhau chủ yếu do lần chạy 13/12 dùng `--thinking off`, máy kia để mặc định; khi cùng `--thinking off` thì 72/74, sát máy chính. Không sửa mã.
+- **Hạn chế giữ nguyên** — S10 (so sánh UDP và TCP) hỏng ổn định với qwen3.5:9b ở cả hai máy; trang 6 bị cắt khỏi ngữ cảnh nhưng trang 7 vẫn có số cổng, nên phần lớn là lỗi sinh câu trả lời. Chi tiết và các hướng sửa đã cân nhắc nằm ở `reports/eval-history/README.md`, mục "Eval chạy trên máy thứ hai".
+- **Chưa làm** — Chưa kiểm tra file dump `v2_*` có đúng bản dùng ngày 13/12; chưa chạy Chuong 1, Chuong 2, Lịch sử 12 ở máy thứ hai; chưa thêm hạn chế S10 vào báo cáo `.docx`/`.pdf` cuối kỳ.
+
+## Bổ sung README kiểm thử (2026-12-14)
+
+- **Yêu cầu** — Ghép các phần còn thiếu (E2E, ad hoc, prompt injection với mô hình thật, integration với DB thật) vào mục "Chưa có" của `test_foreveryone/README.md` và thêm cách chạy.
+- **Đã làm** — Thêm 3 hàng vào bảng "Chưa có"; thêm mục "Cách chạy cho từng phần còn thiếu" (a–h) và bảng "Ghi chú thử ngẫu hứng". Mỗi mục ghi rõ chạy được ngay hay cần viết thêm.
+- **Chưa kiểm chứng** — Các lệnh so sánh cấu hình (`COHERE_API_KEY=` để bỏ reranker, `RERANK_TOP_N`) viết theo mã `evals/run_eval.py` và `config/settings.py`, chưa chạy thử. Hướng Playwright chỉ là đề xuất, chưa có trong repo.
+- **Ghi nhận** — Dump `v2_socket`/`v2_ws` là chunking cũ (30/122 đoạn); code hiện tại cho 29 đoạn với Socket, khớp `v6_socket`. Bộ 120 câu dùng `v6`, chép sẵn vào `H:\NoteStudy_diag\evaldumps_120\`.
+- **Mốc bộ 120 câu (2026-12-14)** — `qwen3.5:9b` q4_K_M, `--runs 1 --thinking off`, chạy trên máy RTX 5060 Ti: 111/118 đạt, 2 lỗi. Candidate Recall 100%, Context Recall 98,8%, Citation F1 80,5%. Trượt: S12, W05, H16, C104, C112, C212, C218, đều có trang chuẩn trong ngữ cảnh nên lỗi nằm ở bước sinh. Lỗi `invalid or incomplete content`: C201, C113. Đã ghi vào `test_foreveryone/README.md`. Chưa làm: sửa `reports/eval-history/README.md` (W03 là chấm hỏng, lỗi định dạng không riêng Gemma, thêm kết quả q8 và q4-rerun); điều tra lỗi ở `retrieval/ollama_client.py`; kiểm tra Precision thấp có do chunk trải nhiều trang.
+- **Model mặc định** — `qwen3.5:9b` q4_K_M. Hai lần chạy 5 dump cho 140/144 và 138/144 (lệch 2 câu, là dao động bình thường); S10, H16, C104 hỏng ở cả hai lần.
+
+## Đánh giá tab REPORT CHÍNH theo đề CSC10014 và feedback (2026-12-14)
+
+- **Phạm vi** — Đã xác minh tab chính là `t.0` (710 đoạn gồm ô bảng), link ban đầu mở ghi chú feedback. Chỉ đánh giá tab chính, không sửa Google Docs. Tiếp theo đối chiếu tiêu chí đề, hai ảnh và minh chứng code/test.
+- **Đối chiếu** — Dùng rubric Academic 2026 tr. 7 và kiểm tra thêm bản CT tr. 6–7. Có 4 UC mô tả, FR/NFR theo 3 tính năng, 10 hình nhúng và đánh giá 6 câu. Cùng mốc e6d0f55 ghi 168 và 228 test nhưng cây Git của mốc này thiếu `tests/test_key_functions_matrix.py` và `evals/compare.py`. Lịch sử 375 test thuộc mốc khác (571900b). Cần kiểm tra hình và tổng hợp mức đáp ứng theo góp ý.
+- **Hoàn tất** — Đã xem sơ đồ, đối chiếu mốc trang và lưu [đánh giá chi tiết](output/Danh-gia-Report-Chinh-2026-12-14.md). Ước tính 71/100 theo minh chứng trong báo cáo, đáp ứng khoảng 67% góp ý (5 đạt, 6 một phần, 1 thiếu). Kiểm tra đường dẫn nội bộ và chạy lại 5 ca pytest đại diện tại f7a89f7, đều qua trong 1,68 giây. Chưa chạy benchmark live hay chấm demo. Ưu tiên chốt phiên bản, đối chiếu log, thêm phụ lục, sửa mục lục và số hình. Không sửa Google Docs hay mã nguồn.
