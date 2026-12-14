@@ -158,6 +158,38 @@ Cột "Câu" là số câu có trang chuẩn; cột "Pass" tính cả lượt kh
 
 Các câu trượt cũ vẫn trượt: C104 (thiếu "vô số hướng") và H16 (tóm tắt thiếu chủ đề). S10 lần này đạt (0,75 ý) nên không còn trong danh sách.
 
+### Mốc của Gemini (2026-12-14, `--provider gemini`, nhãn `q4-120`)
+
+Cùng bộ 120 câu, `--runs 1`. Mô hình chat `gemini-3.1-flash-lite`. **112/120 đạt**, ý đạt 92%, 0 lỗi, trung vị 11,4 s. Dữ liệu gốc: [reports/eval-history/results_gemini_120.jsonl](../reports/eval-history/results_gemini_120.jsonl). Cả 120 dòng ghi `reranker: CohereReranker`, nên Cohere có bật. Nhãn trong file là `q4-120` (đặt trùng nhãn lần qwen; lần sau nên dùng `gemini-120`). Cả 8 lượt trượt đều trượt ở bước truy xuất hoặc ý: W04, W06, W08, C110, W23, C121 không có trang đúng trong ngữ cảnh hoặc mô hình từ chối trả lời dù có một phần trang; W23 có trang đúng trong ứng viên (hạng 10) nhưng bị rerank loại khỏi ngữ cảnh; C212 và C218 có trang trong ngữ cảnh nhưng thiếu ý.
+
+Truy xuất trên 103 lượt search: Context Recall 92%, MRR 0,79; Candidate Recall 96%, MRR 0,79. Cả 8 lượt trượt đều được công cụ xếp vào "thiếu trang chuẩn trong ngữ cảnh".
+
+| Dataset | Câu | Pass | Candidate Recall | Context Recall | Citation Precision | Citation Recall | Citation F1 | All Expected | Exact Match | Trang thiếu | Trang ngoài chuẩn | Không có nguồn chuẩn | Lỗi |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Chuong 1.pdf | 18 | 19/21 | 88.9% | 88.9% | 65.7% | 86.1% | 72.8% | 83.3% | 38.9% | 3 | 11 | 3 | 0 |
+| Chuong 2.pdf | 16 | 16/18 | 100.0% | 94.8% | 71.9% | 91.7% | 76.7% | 81.2% | 31.2% | 3 | 10 | 2 | 0 |
+| Cẩm nang kiến thức Lịch sử 12 cho học sinh mất gốc.pdf | 23 | 26/26 | 100.0% | 100.0% | 81.9% | 95.7% | 85.5% | 91.3% | 60.9% | 2 | 9 | 3 | 0 |
+| Report Socket .pdf | 22 | 28/28 | 100.0% | 94.7% | 82.6% | 92.4% | 84.7% | 81.8% | 54.5% | 4 | 11 | 6 | 0 |
+| WorkspaceAI_Report_Template_Cover.pdf | 24 | 23/27 | 89.6% | 81.2% | 67.4% | 79.2% | 71.2% | 75.0% | 54.2% | 8 | 14 | 3 | 0 |
+| Tổng | 103 | 112/120 | 95.6% | 91.7% | 74.3% | 88.8% | 78.4% | 82.5% | 49.5% | 20 | 55 | 17 | 0 |
+
+Theo loại câu: từ chối 12/12, xã giao 1/1, câu sự kiện 61/65, tiếng Anh 6/9, nối tiếp 4/4, nhiều ý 11/12, quy trình 4/4, tóm tắt 4/4, "vì sao" 9/9.
+
+Câu trượt:
+
+| Câu | Hỏng | Thiếu |
+|---|---|---|
+| W04 | ý, trang chuẩn | APPROVED, SENDING, SENT, DELIVERY_UNKNOWN |
+| W06 | ý, trả lời, trang chuẩn | 20 tệp, tổng 25 MiB |
+| W08 | ý, trả lời, trang chuẩn | 15 phút, dùng một lần |
+| W23 | ý, trả lời, trang chuẩn | HTTP 202, Redis |
+| C110 | ý, trả lời, trang chuẩn | độ dốc theo khoảng cách đường mức |
+| C121 | ý, trả lời, trang chuẩn | định nghĩa cực đại địa phương |
+| C212 | chỉ ý | 4 tính chất của tích phân kép |
+| C218 | chỉ ý | `0 ≤ r ≤ 1` |
+
+Nhận xét: điểm yếu là truy xuất, tập trung ở WorkspaceAI (Context Recall 81,2%, thiếu 8 trang) và các câu tiếng Anh (6/9). Hai câu C212 và C218 chỉ hỏng phần ý, không hỏng trang, nên số "8 lượt lỗi truy xuất" có thể lạc quan (6 lượt hỏng cả trang chuẩn). C218 có thể là chấm hỏng do cách viết công thức, chưa xem câu trả lời để xác nhận. Chỉ 1 mẫu mỗi câu nên dao động vài câu giữa các lần chạy.
+
 ## 4. Quyền dữ liệu trên Supabase
 
 `tests/account_rls.sql` kiểm tra người dùng này không đọc được Note, tệp hay lịch sử của người khác. Chạy trong một database Supabase dùng tạm, sau khi chạy `sql/004` đến `sql/011`. **Không chạy trên database thật.**
