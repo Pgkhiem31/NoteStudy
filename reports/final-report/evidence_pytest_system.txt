@@ -1,0 +1,31 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- D:\NoteStudy\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: D:\NoteStudy
+configfile: pyproject.toml
+plugins: anyio-4.16.0, langsmith-0.16.12, asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 1 item
+
+{"timestamp": "2026-12-15T09:08:16.218209+00:00", "level": "INFO", "logger": "notestudy.ingest", "message": "stage=ingest_commit status=ok", "stage": "ingest_commit", "status": "ok", "counts": {"pages": 2, "chunks": 1, "blank_pages": 1}, "duration_ms": 1448.67, "chunk_strategies": {"recursive": 1}}
+{"timestamp": "2026-12-15T09:08:20.308002+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=route_query status=ok", "request_id": "ad6a7fa8e7d0", "stage": "route_query", "status": "ok", "route": "pdf", "counts": {"extra_queries": 0, "english_query": 1}, "retrieval_mode": "search", "overview_overridden": false}
+{"timestamp": "2026-12-15T09:08:20.310962+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=rewrite_query status=ok", "request_id": "ad6a7fa8e7d0", "stage": "rewrite_query", "status": "ok", "counts": {"history_turns": 0}, "is_rewritten": false}
+{"timestamp": "2026-12-15T09:08:20.311987+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=apply_metadata_filter status=ok", "request_id": "ad6a7fa8e7d0", "stage": "apply_metadata_filter", "status": "ok", "is_filtered": true}
+{"timestamp": "2026-12-15T09:08:20.546736+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=keyword_search status=ok", "request_id": "ad6a7fa8e7d0", "stage": "keyword_search", "status": "ok", "counts": {"keyword_results": 1, "queries": 2}}
+{"timestamp": "2026-12-15T09:08:21.637838+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=vector_search status=ok", "request_id": "ad6a7fa8e7d0", "stage": "vector_search", "status": "ok", "counts": {"vector_results": 2, "queries": 2}}
+{"timestamp": "2026-12-15T09:08:21.637838+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=fuse_candidates status=ok", "request_id": "ad6a7fa8e7d0", "stage": "fuse_candidates", "status": "ok", "counts": {"fused_results": 1}}
+{"timestamp": "2026-12-15T09:08:22.265911+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=rerank_candidates status=ok", "request_id": "ad6a7fa8e7d0", "stage": "rerank_candidates", "status": "ok", "counts": {"reranked_chunks": 1}, "rerank_scores": [0.9065]}
+{"timestamp": "2026-12-15T09:08:22.265911+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=select_context status=ok", "request_id": "ad6a7fa8e7d0", "stage": "select_context", "status": "ok", "counts": {"final_chunks": 1}}
+{"timestamp": "2026-12-15T09:08:23.653549+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=generate_grounded_answer status=ok", "request_id": "ad6a7fa8e7d0", "stage": "generate_grounded_answer", "status": "ok", "counts": {"claims": 1, "sources": 1}}
+{"timestamp": "2026-12-15T09:08:25.860232+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=route_query status=ok", "request_id": "efe04b815594", "stage": "route_query", "status": "ok", "route": "pdf", "counts": {"extra_queries": 0, "english_query": 0}, "retrieval_mode": "search", "overview_overridden": false}
+{"timestamp": "2026-12-15T09:08:26.739666+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=rewrite_query status=ok", "request_id": "efe04b815594", "stage": "rewrite_query", "status": "ok", "counts": {"history_turns": 2}, "is_rewritten": true}
+{"timestamp": "2026-12-15T09:08:26.741305+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=apply_metadata_filter status=ok", "request_id": "efe04b815594", "stage": "apply_metadata_filter", "status": "ok", "is_filtered": true}
+{"timestamp": "2026-12-15T09:08:27.186653+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=keyword_search status=ok", "request_id": "efe04b815594", "stage": "keyword_search", "status": "ok", "counts": {"keyword_results": 2, "queries": 2}}
+{"timestamp": "2026-12-15T09:08:27.919058+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=vector_search status=ok", "request_id": "efe04b815594", "stage": "vector_search", "status": "ok", "counts": {"vector_results": 2, "queries": 2}}
+{"timestamp": "2026-12-15T09:08:27.920567+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=fuse_candidates status=ok", "request_id": "efe04b815594", "stage": "fuse_candidates", "status": "ok", "counts": {"fused_results": 1}}
+{"timestamp": "2026-12-15T09:08:28.304373+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=rerank_candidates status=ok", "request_id": "efe04b815594", "stage": "rerank_candidates", "status": "ok", "counts": {"reranked_chunks": 1}, "rerank_scores": [0.911]}
+{"timestamp": "2026-12-15T09:08:28.305895+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=select_context status=ok", "request_id": "efe04b815594", "stage": "select_context", "status": "ok", "counts": {"final_chunks": 1}}
+{"timestamp": "2026-12-15T09:08:29.800774+00:00", "level": "INFO", "logger": "notestudy.graph", "message": "stage=generate_grounded_answer status=ok", "request_id": "efe04b815594", "stage": "generate_grounded_answer", "status": "ok", "counts": {"claims": 1, "sources": 1}}
+tests/test_system.py::test_a_note_goes_from_upload_to_cited_answers_to_deletion PASSED
+
+============================= 1 passed in 26.26s ==============================

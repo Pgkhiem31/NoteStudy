@@ -1,0 +1,16 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- D:\NoteStudy\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: D:\NoteStudy
+configfile: pyproject.toml
+plugins: anyio-4.16.0, langsmith-0.16.12, asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 5 items
+
+tests/test_live.py::test_supabase_auth_service_answers_to_the_publishable_key PASSED [ 20%]
+tests/test_live.py::test_gemini_embeds_a_vietnamese_query_to_a_fixed_size_vector PASSED [ 40%]
+tests/test_live.py::test_cohere_ranks_the_relevant_passage_first PASSED  [ 60%]
+tests/test_live.py::test_ollama_routes_a_greeting_and_a_document_question PASSED [ 80%]
+tests/test_live.py::test_a_real_pdf_is_indexed_and_answered_with_its_page_cited PASSED [100%]
+
+============================= 5 passed in 44.67s ==============================
