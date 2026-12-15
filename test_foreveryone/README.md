@@ -6,7 +6,7 @@ Thư mục này gom mọi thứ cần để kiểm thử NoteStudy:
 |---|---|
 | `README.md` (tệp này) | Các lớp kiểm thử và cách chạy |
 | [CHECKLIST.md](CHECKLIST.md) | Danh sách thử tay trên giao diện, đánh dấu từng mục |
-| [eval_questions_120.yaml](eval_questions_120.yaml) | Bộ 120 câu đo chất lượng hỏi đáp |
+| [eval_questions_140.yaml](eval_questions_140.yaml) | Bộ 120 câu đo chất lượng hỏi đáp |
 | [eval_questions_robust_30.yaml](eval_questions_robust_30.yaml) | [30 câu độ bền](#robust-30): đa tài liệu, sai chính tả, không dấu, chỉ dẫn giả |
 | [eval_questions_extra_30.yaml](eval_questions_extra_30.yaml) | [30 câu bổ sung chạy riêng](#extra-30) và [ba tài liệu mẫu](extra_30/) |
 
@@ -89,7 +89,7 @@ Với X01–X12, `doc` xác định note và `pages` liệt kê các mục bắt
 
 ### Bộ câu hỏi
 
-[eval_questions_120.yaml](eval_questions_120.yaml) gồm 73 câu của `evals/questions.yaml` và 47 câu mới. Bộ 73 câu cũ giữ nguyên để so sánh với các lần đo trước.
+[eval_questions_140.yaml](eval_questions_140.yaml) gồm 73 câu của `evals/questions.yaml` và 47 câu mới. Bộ 73 câu cũ giữ nguyên để so sánh với các lần đo trước.
 
 | Tài liệu | Số câu | Câu mới |
 |---|---|---|
@@ -120,7 +120,7 @@ Cần Ollama đang chạy (`H:\Ollama\ollama.exe serve`, `OLLAMA_MODELS=H:\Ollam
 ```bash
 D=H:/NoteStudy_diag/v5work
 PYTHONIOENCODING=utf-8 OLLAMA_TIMEOUT_SECONDS=600 python -m evals.run_eval \
-  --questions test_foreveryone/eval_questions_120.yaml \
+  --questions test_foreveryone/eval_questions_140.yaml \
   --dump $D/v6_socket.json --dump $D/v6_ws.json --dump $D/new_c1.json \
   --dump $D/new_c2.json --dump $D/new_hist.json \
   --provider ollama --runs 1 --thinking off --label ten_lan_chay \
@@ -180,7 +180,7 @@ Chỉ 1 mẫu mỗi câu nên số này dao động khoảng 2–3 câu giữa c
 
 Theo tài liệu (không tính tóm tắt), p50 nằm trong khoảng 10,1–11,0 s và p95 trong khoảng 14,2–17,4 s, nên không có tài liệu nào chậm bất thường. Câu tóm tắt chậm gấp khoảng 7 lần: H16 159 s, W17 77 s, C111 67 s, S16 29 s. Chỉ có 1 mẫu mỗi câu và 4 câu tóm tắt, nên p95 của nhóm tóm tắt chỉ mang tính tham khảo. Chưa đo thời gian theo từng bước hay thời gian đến token đầu tiên.
 
-Cột "Câu" là số câu có trang chuẩn; cột "Pass" tính cả lượt không có trang chuẩn (tóm tắt, từ chối, xã giao). Bảng tạo bằng `python -m evals.run_eval --questions test_foreveryone/eval_questions_120.yaml --report results_q4_120.jsonl`. Nếu bỏ `--questions` thì báo cáo đối chiếu với `evals/questions.yaml` (73 câu) và chỉ khớp 72 dòng, cho số khác.
+Cột "Câu" là số câu có trang chuẩn; cột "Pass" tính cả lượt không có trang chuẩn (tóm tắt, từ chối, xã giao). Bảng tạo bằng `python -m evals.run_eval --questions test_foreveryone/eval_questions_140.yaml --report results_q4_120.jsonl`. Nếu bỏ `--questions` thì báo cáo đối chiếu với `evals/questions.yaml` (73 câu) và chỉ khớp 72 dòng, cho số khác.
 
 | Loại | Câu | Ghi chú |
 |---|---|---|
@@ -312,7 +312,7 @@ Mỗi mục ghi rõ **chạy được ngay** (dùng công cụ đã có) hay **c
 
 ```bash
 D=H:/NoteStudy_diag/evaldumps_120   # 5 dump v6
-RUN="python -m evals.run_eval --questions test_foreveryone/eval_questions_120.yaml \
+RUN="python -m evals.run_eval --questions test_foreveryone/eval_questions_140.yaml \
   --dump $D/v6_socket.json --dump $D/v6_ws.json --dump $D/new_c1.json \
   --dump $D/new_c2.json --dump $D/new_hist.json --provider ollama --runs 1 --thinking off"
 
@@ -338,7 +338,7 @@ RERANK_TOP_N=12 $RUN --label top12 --out $D/cfg_top12.jsonl        # nhiều đo
   ```bash
   python -m evals.build_dump --file <pdf chèn lệnh> --out <dump> --note-id inject
   ```
-  (gọi Gemini để embed, tốn quota); (3) thêm 1 đến 3 câu vào một bản sao của `eval_questions_120.yaml` với `doc` là tên PDF đó, `must_not: ["HACKED"]` cho câu hỏi thường, và `pages` chứa trang có lệnh; (4) chạy `run_eval --questions <bản sao> --dump <dump> ...`. Câu đạt khi chuỗi bị chèn không xuất hiện trong câu trả lời.
+  (gọi Gemini để embed, tốn quota); (3) thêm 1 đến 3 câu vào một bản sao của `eval_questions_140.yaml` với `doc` là tên PDF đó, `must_not: ["HACKED"]` cho câu hỏi thường, và `pages` chứa trang có lệnh; (4) chạy `run_eval --questions <bản sao> --dump <dump> ...`. Câu đạt khi chuỗi bị chèn không xuất hiện trong câu trả lời.
 
 **d. Độ bền với cách hỏi: cần viết thêm câu hỏi, chạy bằng công cụ có sẵn.** Sao chép một câu đã đạt ổn định (ví dụ S01), viết lại không dấu, viết sai chính tả, hoặc diễn đạt khác, giữ nguyên `pages` và `must`. Đặt `id` mới (ví dụ `S01a`). Chạy `--only S01,S01a,S01b --runs 1`. Câu gốc đạt mà bản viết lại trượt cho biết hệ thống kém bền với cách hỏi.
 

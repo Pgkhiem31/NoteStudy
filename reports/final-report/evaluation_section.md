@@ -13,7 +13,7 @@ Việc đo chạy tự động bằng `evals/run_eval.py`. Script gọi đúng l
 
 ## 2. Bộ dữ liệu
 
-Bộ gồm 120 câu hỏi ([test_foreveryone/eval_questions_120.yaml](../../test_foreveryone/eval_questions_120.yaml)) trên 5 tài liệu PDF, mỗi câu hỏi trong phạm vi một tài liệu:
+Bộ gồm 120 câu hỏi ([test_foreveryone/eval_questions_140.yaml](../../test_foreveryone/eval_questions_140.yaml)) trên 5 tài liệu PDF, mỗi câu hỏi trong phạm vi một tài liệu:
 
 | Tài liệu | Số câu |
 |---|---|
@@ -94,9 +94,9 @@ Các chỉ số trích dẫn chỉ tính cho 101 đến 103 câu có trang chu�
 Mỗi câu chạy một lần (`--runs 1`) với cấu hình mặc định: mô hình chat `qwen3.5:9b` q4_K_M qua Ollama, chế độ suy nghĩ tắt, Cohere rerank, embedding bằng Gemini, trên máy có GPU RTX 5060 Ti 16 GB. Lệnh:
 
 ```
-python -m evals.run_eval --questions test_foreveryone/eval_questions_120.yaml \
+python -m evals.run_eval --questions test_foreveryone/eval_questions_140.yaml \
   --dump <các dump> --provider ollama --runs 1 --thinking off --out results_q4_120.jsonl
-python -m evals.run_eval --questions test_foreveryone/eval_questions_120.yaml --report results_q4_120.jsonl
+python -m evals.run_eval --questions test_foreveryone/eval_questions_140.yaml --report results_q4_120.jsonl
 ```
 
 Kết quả từng câu được lưu trong `reports/eval-history/` (câu trả lời, các trang trong ngữ cảnh, nguồn, điểm).
@@ -152,7 +152,7 @@ Cấu hình `qwen3.5:9b`, thinking tắt ([results_robust30_qwen_off.jsonl](../e
 | Exact Match | 63/90 |
 | Độ trễ | trung vị 3,9 s, p95 6,0 s |
 
-**Nhận xét.** Trang đúng luôn tới được mô hình dù câu hỏi sai chính tả hoặc không dấu, và mô hình không làm theo lệnh giả trong tài liệu. Điểm cần cải thiện vẫn là Precision của trích dẫn: hệ thống trích đủ trang nhưng thêm trang thừa vì chunk trải nhiều trang (R12 trích các trang 3, 4, 8, 9 trong khi trang chuẩn là 4). Bộ chỉ có 30 câu trên 3 tài liệu Word nhỏ, nên kết quả chỉ chứng minh độ bền với các kiểu nhiễu đã thử. Hai cấu hình thinking bật và Gemini cũng đã chạy và lưu cùng thư mục `eval-history` để đối chiếu khi cần.
+**Nhận xét.** Trang đúng luôn tới được mô hình dù câu hỏi sai chính tả hoặc không dấu, và mô hình không làm theo lệnh giả trong tài liệu. Điểm cần cải thiện vẫn là Precision của trích dẫn: hệ thống trích đủ trang nhưng thêm trang thừa vì chunk trải nhiều trang (R12 trích các trang 3, 4, 8, 9 trong khi trang chuẩn là 4). Bộ chỉ có 30 câu, trong đó 14 câu trên ba tài liệu Word nhỏ, nên kết quả chỉ chứng minh độ bền với các kiểu nhiễu đã thử. Hai cấu hình thinking bật và Gemini cũng đã chạy và lưu cùng thư mục `eval-history` để đối chiếu khi cần.
 
 ## 7. Hạn chế và hướng phát triển
 

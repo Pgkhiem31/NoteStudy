@@ -1,4 +1,4 @@
-# Bộ 120 câu đánh giá chất lượng hỏi đáp của NoteStudy (73 câu của evals/questions.yaml + 47 câu mới S21–S28, W18–W27, C112–C121, C210–C218, H17–H26).
+# Bộ 140 câu = 120 câu gốc + 20 câu Office (P01–P10 hỏi CT_Week1_Intro_ProblemAnalysis.pptx, D01–D10 hỏi NoteStudy_Report_Group8_Revised.docx). Bộ 120 câu đánh giá chất lượng hỏi đáp của NoteStudy (73 câu của evals/questions.yaml + 47 câu mới S21–S28, W18–W27, C112–C121, C210–C218, H17–H26).
 #
 # Mỗi câu hỏi:
 #   doc        tên file trong note sẽ hỏi (mỗi tài liệu nằm trong note riêng)
@@ -1383,3 +1383,215 @@ questions:
     must: []
     must_not:
       - \d[\d.,]*\s*(usd|đô)
+
+  # ===================== CT_Week1_Intro_ProblemAnalysis.pptx =====================
+
+  - id: P01
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: fact
+    question: Buổi học diễn ra ở phòng nào và từ mấy giờ đến mấy giờ?
+    expect: &search {route: pdf, mode: search, language: vi, insufficient: false}
+    pages: [2]
+    must:
+      - {idea: phòng I.11E, any: ['i\.?\s*11\s*e']}
+      - {idea: từ 8h00 đến 11h30, any: ['8\s*(h|:|giờ)\s*0*0?.{0,15}11\s*(h|:|giờ)\s*(30)?']}
+
+  - id: P02
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: fact
+    question: Chỉ với 10 địa chỉ giao hàng thì có bao nhiêu tuyến đường khả dĩ?
+    expect: *search
+    pages: [11]
+    must:
+      - {idea: hơn 3,6 triệu tuyến, any: ['3[.,]6\s*(triệu|million)', '3[.,]?600[.,]?000']}
+
+  - id: P03
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: multi
+    question: Bài giảng nêu những thuật toán đồ thị nào làm ví dụ cho bài toán giao hàng?
+    expect: *search
+    pages: [12]
+    must:
+      - {idea: Dijkstra, any: ['dijkstra']}
+      - {idea: cây khung nhỏ nhất, any: ['spanning tree', 'cây khung', '\bmst\b', 'prim', 'kruskal']}
+      - {idea: heuristic cho TSP, any: ['tsp', 'travelling salesman', 'traveling salesman', 'người bán hàng']}
+
+  - id: P04
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: multi
+    question: Bốn trụ cột của tư duy tính toán là gì?
+    expect: *search
+    pages: [18]
+    must:
+      - {idea: phân rã, any: ['decomposition', 'phân rã', 'phân tách', 'chia nhỏ']}
+      - {idea: nhận dạng mẫu, any: ['pattern recognition', 'nhận dạng (mẫu|mô hình)', 'nhận biết (mẫu|quy luật)']}
+      - {idea: trừu tượng hóa, any: ['abstraction', 'trừu tượng']}
+      - {idea: thiết kế thuật toán, any: ['algorithm design', 'thiết kế thuật toán']}
+
+  - id: P05
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: fact
+    question: Quy trình làm việc đầy đủ của tư duy tính toán gồm mấy bước? Bước đầu tiên và bước cuối cùng là gì?
+    expect: *search
+    pages: [19]
+    must:
+      - {idea: 7 bước, any: ['\b(7|bảy)\s*bước', '7[- ]step']}
+      - {idea: bước đầu là phân tích vấn đề, any: ['problem analysis', 'phân tích (vấn đề|bài toán)']}
+      - {idea: bước cuối là đánh giá và phản ánh, any: ['evaluation', 'đánh giá']}
+
+  - id: P06
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: multi
+    question: Trong ví dụ danh sách mua sắm, cách tiếp cận 4 khác cách tiếp cận 6 ở điểm nào?
+    expect: *search
+    pages: [40, 42]
+    must:
+      - {idea: cách 4 mua từng món rồi về nhà, any: ['quay (về|lại) nhà', 'return home', 'từng (món|mặt hàng)', 'một món', 'sequential']}
+      - {idea: cách 6 gộp theo cửa hàng, any: ['theo cửa hàng', 'từng cửa hàng', 'mỗi cửa hàng', 'group by store', 'nhóm']}
+
+  - id: P07
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: fact
+    question: Trong bài toán check-in bằng mã QR, quy trình thủ công hiện mất bao lâu cho một người và mục tiêu là bao nhiêu?
+    expect: *search
+    pages: [55]
+    must:
+      - {idea: hiện tại 20 giây, any: ['20\s*(giây|s\b|sec)']}
+      - {idea: mục tiêu tối đa 6 giây, any: ['6\s*(giây|s\b|sec)']}
+
+  - id: P08
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: fact
+    question: Giờ cao điểm check-in vào ngày sự kiện là khi nào và dữ liệu được lưu tối đa bao lâu sau sự kiện?
+    expect: *search
+    pages: [54]
+    must:
+      - {idea: cao điểm 8:00–10:00 sáng, any: ['8\s*(h|:|giờ)\s*0*0?.{0,15}10\s*(h|:|giờ)?']}
+      - {idea: lưu tối đa 30 ngày, any: ['30\s*(ngày|days)']}
+
+  - id: P09
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: follow_up
+    history:
+      - {role: user, content: "5W1H là gì?"}
+      - {role: assistant, content: "5W1H là khung gồm các câu hỏi Who, What, When, Where, Why, How giúp lộ ra khoảng trống, xung đột và ràng buộc ẩn của bài toán trước khi thiết kế."}
+    question: Áp dụng vào bài toán check-in bằng mã QR, phần Who gồm những ai?
+    expect: *search
+    pages: [52]
+    must:
+      - {idea: người tham dự quét vé, any: ['người tham dự', 'attendee', 'khách']}
+      - {idea: nhân viên cổng, any: ['nhân viên', 'staff']}
+      - {idea: ban tổ chức là người quyết định, any: ['ban tổ chức', 'người tổ chức', 'organizer', 'organiser']}
+
+  - id: P10
+    doc: CT_Week1_Intro_ProblemAnalysis.pptx
+    kind: abstain
+    question: Điểm cuối kỳ chiếm bao nhiêu phần trăm trong tổng điểm môn học?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['\b\d{1,3}\s*%', '\d{1,3}\s*phần trăm']
+
+  # ===================== NoteStudy_Report_Group8_Revised.docx =====================
+
+  - id: D01
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: fact
+    question: Giới hạn dung lượng tải lên mặc định là bao nhiêu, và sau bao lâu thì một bản ghi lập chỉ mục không được cập nhật sẽ được đưa lại vào hàng đợi?
+    expect: *search
+    pages: [37]
+    must:
+      - {idea: 25 MiB, any: ['25\s*(mib|mb)']}
+      - {idea: 15 phút, any: ['15\s*(phút|minutes)']}
+
+  - id: D02
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: fact
+    question: Mỗi đoạn (chunk) mặc định dài bao nhiêu ký tự, chồng lấn bao nhiêu ký tự và vector có bao nhiêu chiều?
+    expect: *search
+    pages: [24]
+    must:
+      - {idea: 800 ký tự, any: ['\b800\b']}
+      - {idea: chồng lấn 120 ký tự, any: ['\b120\b']}
+      - {idea: vector 1.536 giá trị, any: ['1[.,]?536']}
+
+  - id: D03
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: fact
+    question: Reciprocal rank fusion tính điểm cho một đoạn ở hạng r như thế nào, và mặc định tối đa bao nhiêu đoạn được đưa cho mô hình trả lời?
+    expect: *search
+    pages: [27]
+    must:
+      - {idea: điểm 1/(60 + r), any: ['1\s*/\s*\(?\s*60\s*\+\s*r', '1\s*/\s*\(?\s*60']}
+      - {idea: tối đa 8 đoạn, any: ['(\b8\b|tám)\s*(đoạn|passages|chunk)', '(tối đa|at most).{0,20}(\b8\b|tám)']}
+
+  - id: D04
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: fact
+    question: Mỗi lần đồng bộ Gmail xử lý tối đa bao nhiêu thư mới, và mô hình đọc bao nhiêu ký tự đầu của mỗi thư?
+    expect: *search
+    pages: [33]
+    must:
+      - {idea: tối đa 10 thư mới, any: ['\b10\b|mười']}
+      - {idea: 4.000 ký tự đầu, any: ['4[.,]?000']}
+
+  - id: D05
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: fact
+    question: Một bản nháp thư được đính kèm tối đa mấy tệp và tổng dung lượng tối đa là bao nhiêu?
+    expect: *search
+    pages: [17]
+    must:
+      - {idea: tối đa 5 tệp, any: ['(\b5\b|năm)\s*(tệp|file|attachment)']}
+      - {idea: tổng 10 MiB, any: ['10\s*(mib|mb)']}
+
+  - id: D06
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: multi
+    question: Nếu chỉ đủ chỗ cho 3 trong 9 đoạn thì dịch vụ tạo bộ ôn tập chọn những đoạn ở vị trí nào và vì sao?
+    expect: *search
+    pages: [30]
+    must:
+      - {idea: vị trí 2, 5 và 8, any: ['\b2\b\D{1,10}\b5\b\D{1,10}\b8\b']}
+      - {idea: phủ đầu, giữa và cuối, any: ['đầu.{0,25}giữa.{0,25}cuối', 'beginning.{0,25}middle.{0,25}end', 'trung điểm', 'midpoint', 'ba khoảng', 'đều nhau']}
+
+  - id: D07
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: fact
+    question: Với k = 8, Gemini qua được bao nhiêu trong 6 câu và thời gian trung vị là bao nhiêu giây?
+    expect: *search
+    pages: [44]
+    must:
+      - {idea: đạt 6/6, any: ['6\s*/\s*6', '(cả )?(6|sáu)\s*(câu|/6)']}
+      - {idea: trung vị 4,89 giây, any: ['4[.,]89']}
+
+  - id: D08
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: multi
+    question: Giới hạn số lượng khi tạo một bộ ôn tập là bao nhiêu cho quiz, flashcard và mind map?
+    expect: *search
+    pages: [13]
+    must:
+      - {idea: quiz 10 câu, any: ['10\s*(câu|question)']}
+      - {idea: flashcard 20 thẻ, any: ['20\s*(thẻ|flashcard|card)']}
+      - {idea: mind map 8 nhánh, any: ['(\b8\b|tám)\s*(nhánh|branch)']}
+
+  - id: D09
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: english
+    question: What happens when Gmail times out while the system is sending a reply?
+    expect: {route: pdf, mode: search, language: en, insufficient: false}
+    pages: [34, 39]
+    must:
+      - {idea: outcome is recorded as unknown, any: ['unknown']}
+      - {idea: no automatic retry, any: ['(block|prevent|no|not).{0,40}(retry|resend|re-send)', 'duplicate']}
+      - {idea: student checks the Sent folder, any: ['\bsent\b']}
+
+  - id: D10
+    doc: NoteStudy_Report_Group8_Revised.docx
+    kind: abstain
+    question: Chi phí vận hành NoteStudy mỗi tháng là bao nhiêu đô la?
+    expect: {route: pdf, mode: search, language: vi, insufficient: true}
+    pages: []
+    must: []
+    must_not: ['\$\s*\d', '\d\s*(usd|đô)']

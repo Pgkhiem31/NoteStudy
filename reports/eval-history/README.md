@@ -2,11 +2,11 @@
 
 Chỉ giữ kết quả lần chạy gần nhất, cả bảng lẫn file `.jsonl`. Các lần chạy cũ (qwen3:4b, thử nghiệm chunker, reranker, so sánh model) đã bỏ khỏi file này và còn trong lịch sử git.
 
-Bộ chạy: `python -m evals.run_eval` (xem `evals/run_eval.py`). Mỗi dòng của file `.jsonl` là một câu: `score` (passed, checks, idea_score, hits, missed, retrieval, citation), `answer`, `context_pages`, `sources`, `seconds`. Tính lại bảng từ file đã lưu: `python -m evals.run_eval --questions test_foreveryone/eval_questions_120.yaml --report <file.jsonl>`.
+Bộ chạy: `python -m evals.run_eval` (xem `evals/run_eval.py`). Mỗi dòng của file `.jsonl` là một câu: `score` (passed, checks, idea_score, hits, missed, retrieval, citation), `answer`, `context_pages`, `sources`, `seconds`. Tính lại bảng từ file đã lưu: `python -m evals.run_eval --questions test_foreveryone/eval_questions_140.yaml --report <file.jsonl>`.
 
 ## Kết quả bộ 120 câu (2026-12-14, máy thứ hai)
 
-`test_foreveryone/eval_questions_120.yaml`, dump `v6_socket`, `v6_ws`, `new_c1`, `new_c2`, `new_hist`, `qwen3.5:9b` q4_K_M, `--runs 1 --thinking off`, Cohere. Kết quả chi tiết: [results_q4_120.jsonl](results_q4_120.jsonl) (120 dòng, nằm cạnh file này).
+`test_foreveryone/eval_questions_140.yaml`, dump `v6_socket`, `v6_ws`, `new_c1`, `new_c2`, `new_hist`, `qwen3.5:9b` q4_K_M, `--runs 1 --thinking off`, Cohere. Kết quả chi tiết: [results_q4_120.jsonl](results_q4_120.jsonl) (120 dòng, nằm cạnh file này).
 
 - **111/118 đạt, cộng 2 lỗi (tổng 120).** Candidate Recall 100%, Context Recall 98,8%; Citation Precision 74,7%, Recall 95,4%, F1 80,5%, All Expected 90,1%, Exact Match 47,5%; 10 trang thiếu, 73 trang ngoài chuẩn.
 
@@ -19,7 +19,7 @@ Bộ chạy: `python -m evals.run_eval` (xem `evals/run_eval.py`). Mỗi dòng c
 | WorkspaceAI_Report_Template_Cover.pdf | 24 | 26/27 | 100.0% | 97.9% | 80.6% | 95.8% | 84.7% | 91.7% | 58.3% | 2 | 15 | 3 | 0 |
 | Tổng | 101 | 111/118 | 100.0% | 98.8% | 74.7% | 95.4% | 80.5% | 90.1% | 47.5% | 10 | 73 | 17 | 2 |
 
-Cột "Câu" là số câu có trang chuẩn; cột "Pass" tính cả lượt không có trang chuẩn (tóm tắt, từ chối, xã giao). Bảng tạo bằng `python -m evals.run_eval --questions test_foreveryone/eval_questions_120.yaml --report results_q4_120.jsonl`. Nếu bỏ `--questions` thì báo cáo đối chiếu với `evals/questions.yaml` (73 câu) và chỉ khớp 72 dòng, cho số khác.
+Cột "Câu" là số câu có trang chuẩn; cột "Pass" tính cả lượt không có trang chuẩn (tóm tắt, từ chối, xã giao). Bảng tạo bằng `python -m evals.run_eval --questions test_foreveryone/eval_questions_140.yaml --report results_q4_120.jsonl`. Nếu bỏ `--questions` thì báo cáo đối chiếu với `evals/questions.yaml` (73 câu) và chỉ khớp 72 dòng, cho số khác.
 
 - Trượt: S12, W05, H16, C104, C112, C212, C218. Cả 7 đều có trang chuẩn trong ngữ cảnh nên lỗi nằm ở bước sinh câu trả lời. W05 và C218 nhiều khả năng là chấm hỏng (câu trả lời có nêu "yêu cầu lại phê duyệt" và `0 ≤ r ≤ 1`); chưa sửa quy tắc chấm.
 - Lỗi `invalid or incomplete content`: C201, C113.
