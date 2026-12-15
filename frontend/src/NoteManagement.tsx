@@ -2,6 +2,7 @@ import { noteHref } from "./AppNav";
 import { useEffect, useRef, useState } from "react";
 import { createNote, deleteNote, listNotes, renameNote } from "./api";
 import type { Note } from "./api";
+import { filterNotes } from "./noteSearch";
 import { StudyIcon } from "./StudyIcon";
 import { ButtonLabel, LoadingStatus } from "./Loading";
 
@@ -66,6 +67,8 @@ export function Brand() {
 
 export function NoteManagement() {
   const [notes, setNotes] = useState<Note[]>([]);
+  const [query, setQuery] = useState("");
+  const visibleNotes = filterNotes(notes, query);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [retryKey, setRetryKey] = useState(0);
   const [dialog, setDialog] = useState<{ kind: "new" } | { kind: "rename" | "delete"; note: Note } | null>(null);
@@ -89,6 +92,11 @@ export function NoteManagement() {
               <h2 id="notesTitle">NoteStudy của bạn</h2>
               <p>Mỗi sổ chứa tài liệu của một môn, để bạn hỏi đáp có trích dẫn và tạo quiz, flashcard, mindmap.</p>
             </div>
+            <label className="note-search">
+              <StudyIcon name="search" />
+              <input type="search" placeholder="Tìm sổ tay…" aria-label="Tìm sổ tay theo tên"
+                value={query} onChange={event => setQuery(event.target.value)} />
+            </label>
             <button type="button" className="btn" onClick={() => setDialog({ kind: "new" })}><StudyIcon name="plus" />Tạo NoteStudy</button>
           </div>
           {status === "loading" && <LoadingStatus className="note-list-state loading-center" label="Đang tải danh sách NoteStudy" />}
@@ -100,9 +108,15 @@ export function NoteManagement() {
           {status === "ready" && notes.length === 0 && (
             <div className="note-list-state"><h3>Chưa có NoteStudy</h3><p>Tạo một NoteStudy để thêm tài liệu và bắt đầu hỏi đáp.</p></div>
           )}
-          {notes.length > 0 && (
+          {notes.length > 0 && visibleNotes.length === 0 && (
+            <div className="note-list-state" role="status">
+              <h3>Không tìm thấy sổ tay phù hợp</h3>
+              <button type="button" className="btn btn-quiet" onClick={() => setQuery("")}>Xóa tìm kiếm</button>
+            </div>
+          )}
+          {visibleNotes.length > 0 && (
             <ul className="note-list" aria-label="Danh sách NoteStudy">
-              {notes.map((note) => (
+              {visibleNotes.map((note) => (
                 <li className="note-row" key={note.id}>
                   <span className="note-row-icon"><StudyIcon name="library" /></span>
                   <div className="note-row-info">
@@ -131,7 +145,7 @@ export function NoteManagement() {
         </section>
       {dialog?.kind === "new" && (
         <ActionDialog title="Tạo NoteStudy" initialName="" submitLabel="Tạo" onClose={() => setDialog(null)}
-          onSubmit={async (name) => { const note = await createNote(name); setNotes((items) => [note, ...items]); }} />
+          onSubmit={async (name) => { const note = await createNote(name); setQuery(""); setNotes((items) => [note, ...items]); }} />
       )}
       {dialog?.kind === "rename" && (
         <ActionDialog title="Đổi tên NoteStudy" initialName={dialog.note.name} submitLabel="Lưu tên" onClose={() => setDialog(null)}
