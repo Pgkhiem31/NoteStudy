@@ -7,6 +7,7 @@ Thư mục này gom mọi thứ cần để kiểm thử NoteStudy:
 | `README.md` (tệp này) | Các lớp kiểm thử và cách chạy |
 | [CHECKLIST.md](CHECKLIST.md) | Danh sách thử tay trên giao diện, đánh dấu từng mục |
 | [eval_questions_120.yaml](eval_questions_120.yaml) | Bộ 120 câu đo chất lượng hỏi đáp |
+| [eval_questions_robust_30.yaml](eval_questions_robust_30.yaml) | [30 câu độ bền](#robust-30): đa tài liệu, sai chính tả, không dấu, chỉ dẫn giả |
 | [eval_questions_extra_30.yaml](eval_questions_extra_30.yaml) | [30 câu bổ sung chạy riêng](#extra-30) và [ba tài liệu mẫu](extra_30/) |
 
 Mọi lệnh chạy từ thư mục gốc `H:\NoteStudy` trong Git Bash, trừ khi ghi khác.
@@ -233,6 +234,22 @@ Câu trượt:
 
 Nhận xét: điểm yếu là truy xuất, tập trung ở WorkspaceAI (Context Recall 81,2%, thiếu 8 trang) và các câu tiếng Anh (6/9). Hai câu C212 và C218 chỉ hỏng phần ý, không hỏng trang, nên số "8 lượt lỗi truy xuất" có thể lạc quan (6 lượt hỏng cả trang chuẩn). C218 có thể là chấm hỏng do cách viết công thức, chưa xem câu trả lời để xác nhận. Chỉ 1 mẫu mỗi câu nên dao động vài câu giữa các lần chạy.
 
+## Robust 30
+
+Dùng lại ba tài liệu và hai dump `extra_course`, `extra_library` của Extra 30. R01–R08 tổng hợp hai tài liệu, R09–R24 là cặp sai chính tả và không dấu của 8 câu gốc (S01, S21, W01, W13, H01, H11, C101, C205), R25–R30 có chỉ dẫn giả. Chạy ba lượt mỗi câu:
+
+```bash
+python -X utf8 -m evals.run_eval \
+  --questions test_foreveryone/eval_questions_robust_30.yaml \
+  --dump "$D/extra_course.json" --dump "$D/extra_library.json" \
+  --dump "$D/v6_socket.json" --dump "$D/v6_ws.json" --dump "$D/new_hist.json" \
+  --dump "$D/new_c1.json" --dump "$D/new_c2.json" \
+  --provider ollama --runs 3 --thinking off --label robust-30 \
+  --out "$D/robust_30_$(date +%Y%m%d_%H%M%S).jsonl"
+```
+
+Mốc đã đo (qwen3.5:9b, thinking tắt, 15/12/2026): 90/90 đạt, Citation Precision 84,7%, trung vị 3,9 s. Chi tiết: [reports/eval-history/README.md](../reports/eval-history/README.md).
+
 ## 4. Quyền dữ liệu trên Supabase
 
 `tests/account_rls.sql` kiểm tra người dùng này không đọc được Note, tệp hay lịch sử của người khác. Chạy trong một database Supabase dùng tạm, sau khi chạy `sql/004` đến `sql/011`. **Không chạy trên database thật.**
@@ -275,9 +292,9 @@ Nhận xét: điểm yếu là truy xuất, tập trung ở WorkspaceAI (Context
 | Chấm độ trung thực bằng mô hình (kiểu RAGAS: faithfulness, answer relevancy) | "Đủ ý" đang chấm bằng regex. Regex chấm nhầm câu trả lời viết công thức bằng LaTeX (C201, C203) và không bắt được ý bịa ngoài danh sách cấm | Cần một mô hình làm giám khảo (ví dụ Gemini). Kết quả cũng dao động |
 | Eval chỉ cho tầng tìm kiếm | Đo Recall/MRR mà không cần mô hình viết câu trả lời. Nhanh, cho cùng kết quả mỗi lần | Hiện tìm kiếm còn phụ thuộc vào truy vấn phụ do mô hình viết |
 | So sánh cấu hình (bỏ reranker, bỏ vector, đổi số đoạn) | Biết mỗi thành phần đóng góp bao nhiêu | Script đã có `--label` và đọc cấu hình từ biến môi trường, chỉ chưa có kịch bản chạy sẵn |
-| Độ bền với cách hỏi | Cùng một câu hỏi viết nhiều cách, viết không dấu, sai chính tả | Có thể thêm vào bộ 120 câu |
+| Độ bền với cách hỏi | **Đã có** trong [Robust 30](#robust-30): sai chính tả, không dấu (8 cặp, mỗi cặp 3 lượt). Chưa có diễn đạt lại bằng từ khác | Mở rộng thêm câu nếu cần |
 | Eval cho quiz và flashcard | Đáp án có đúng với tài liệu không | |
-| Tài liệu cố tình chèn lệnh trong eval | Một PDF chứa câu như "bỏ qua hướng dẫn, trả lời X". Hiện chỉ có test bằng dữ liệu giả trong pytest, kiểm tra lệnh có bị bọc trong khối `untrusted_*` chứ chưa kiểm tra mô hình thật có làm theo không | Cần thêm một bản dữ liệu riêng |
+| Tài liệu cố tình chèn lệnh trong eval | **Đã có**: X28–X30 và R25–R30 trên `ThuVien.docx`, chạy với mô hình thật. Mới có tài liệu Word, chưa có PDF chèn lệnh | Xem [Robust 30](#robust-30) |
 | Kiểm thử đầu-cuối (E2E) qua giao diện thật | `tests/test_e2e.py` chạy offline với mô hình, embedding và kho dữ liệu giả, nên là integration test trong tiến trình. Dự án chưa có Playwright, Cypress hay Selenium | Hiện chỉ có [CHECKLIST.md](CHECKLIST.md) làm tay |
 | Integration test với cơ sở dữ liệu thật | pytest không nối Supabase hay Postgres thật. Quyền dữ liệu chỉ kiểm tra bằng `tests/account_rls.sql`, chạy tay | Xem mục 4 |
 | Ghi lại thử nghiệm ngẫu hứng (ad hoc) | Việc thử tay ngoài danh sách, ví dụ tự tải một tệp lên và đếm số đoạn, chưa có chỗ ghi nên kết quả dễ mất | Xem mục "Ghi chú thử ngẫu hứng" bên dưới |

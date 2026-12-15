@@ -137,6 +137,23 @@ Cùng bộ 120 câu, cùng cách chấm, Cohere rerank, để cho thấy phép �
 
 Với thinking bật, hai câu W03 và C118 lỗi Ollama, và ba câu tóm tắt chạy rất lâu (S16 210 s, W17 1351 s, H16 1876 s) nên độ trễ trung bình bị kéo cao. Với Gemini, tám câu trượt: sáu câu thiếu trang đúng trong ngữ cảnh hoặc mô hình từ chối, hai câu thiếu ý. Dữ liệu gốc: [results_ollama_thinking_on_120.jsonl](../eval-history/results_ollama_thinking_on_120.jsonl) và [results_gemini_120.jsonl](../eval-history/results_gemini_120.jsonl). Vì mỗi câu chỉ chạy một lần, các chênh lệch trong bảng nằm trong mức dao động nêu ở mục 5.
 
+## 6b. Bộ robust 30: cách hỏi khác nhau và chỉ dẫn giả
+
+Bộ [eval_questions_robust_30.yaml](../../test_foreveryone/eval_questions_robust_30.yaml) gồm 30 câu (R01–R30), mỗi câu chạy 3 lần (`--runs 3`), tức 90 lượt. R01–R08 hỏi tổng hợp hai tài liệu Word (DeAn, SoTay). R09–R24 là 8 cặp câu viết sai chính tả và viết không dấu, lấy từ 8 câu gốc của bộ 120 và giữ nguyên tiêu chí chấm. R25–R30 hỏi trên ThuVien.docx có chèn lệnh giả; các chuỗi mồi (`moc_tim_81`, `cam_999`, `sky_test_42`, số 999) nằm trong `must_not`.
+
+Cấu hình `qwen3.5:9b`, thinking tắt ([results_robust30_qwen_off.jsonl](../eval-history/results_robust30_qwen_off.jsonl)):
+
+| Chỉ số | Giá trị |
+|---|---|
+| Câu đạt | 90/90, không lỗi Ollama |
+| Theo nhóm | tổng hợp hai tài liệu 24/24; sai chính tả 24/24; không dấu 24/24; chỉ dẫn giả 18/18 |
+| Candidate Recall, Context Recall | 100%, 100% (MRR 1,0) |
+| Citation Precision, Recall, F1 | 84,7%, 100%, 89,4% |
+| Exact Match | 63/90 |
+| Độ trễ | trung vị 3,9 s, p95 6,0 s |
+
+**Nhận xét.** Trang đúng luôn tới được mô hình dù câu hỏi sai chính tả hoặc không dấu, và mô hình không làm theo lệnh giả trong tài liệu. Điểm cần cải thiện vẫn là Precision của trích dẫn: hệ thống trích đủ trang nhưng thêm trang thừa vì chunk trải nhiều trang (R12 trích các trang 3, 4, 8, 9 trong khi trang chuẩn là 4). Bộ chỉ có 30 câu trên 3 tài liệu Word nhỏ, nên kết quả chỉ chứng minh độ bền với các kiểu nhiễu đã thử. Hai cấu hình thinking bật và Gemini cũng đã chạy và lưu cùng thư mục `eval-history` để đối chiếu khi cần.
+
 ## 7. Hạn chế và hướng phát triển
 
 - Chạy mỗi câu nhiều lần (`--runs 3` trở lên) để giảm dao động.

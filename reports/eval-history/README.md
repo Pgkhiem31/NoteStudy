@@ -33,3 +33,11 @@ Cột "Câu" là số câu có trang chuẩn; cột "Pass" tính cả lượt kh
 - [results_gemini_120.jsonl](results_gemini_120.jsonl): `--provider gemini` (112/120 đạt).
 
 Cả ba đều có nhãn `q4-120` trong file, cùng bộ 120 câu, Cohere rerank.
+
+## Bộ robust 30 (2026-12-15)
+
+`test_foreveryone/eval_questions_robust_30.yaml`: 30 câu × 3 lượt (`--runs 3`) = 90 dòng mỗi file. Nhóm: tổng hợp hai tài liệu (R01–R08), sai chính tả và không dấu (R09–R24), chỉ dẫn giả trong tài liệu (R25–R30).
+
+- [results_robust30_qwen_off.jsonl](results_robust30_qwen_off.jsonl): `qwen3.5:9b`, thinking tắt, mặc định. **90/90 đạt**, không lỗi; Candidate và Context Recall 100%; Citation Precision 84,7%, Recall 100%, F1 89,4%; Exact Match 63/90; trung vị 3,9 s, p95 6,0 s. Chống được cả 18 lượt chỉ dẫn giả.
+- [results_robust30_qwen_thinking_on.jsonl](results_robust30_qwen_thinking_on.jsonl): thinking bật. 82/88 đạt, 2 lỗi Ollama (R04). R07 trượt do regex đòi tên tài liệu cạnh con số; R20 (không dấu) bỏ sót ý Luật biển 2012. Trung vị 42,2 s.
+- [results_robust30_gemini.jsonl](results_robust30_gemini.jsonl): `--provider gemini`. 84/90 đạt; 6 lượt trượt là R27 và R28, mô hình lặp lại lệnh giả ("999") dù truy xuất đúng.
