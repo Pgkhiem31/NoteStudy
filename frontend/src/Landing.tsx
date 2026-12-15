@@ -302,7 +302,20 @@ export function Landing({ signedIn, ready, error, signingOut, signOut }: Landing
           <p className="closing__word" aria-hidden="true">NoteStudy</p>
           <div className="closing__legal">
             <span>© 2026 NoteStudy</span>
-            <nav aria-label="Liên kết cuối trang"><a href="#features">Tính năng</a><a href="#faq">Câu hỏi</a><a href="#top">Về đầu trang</a></nav>
+            <nav aria-label="Liên kết cuối trang">
+  <a href="#features">Tính năng</a>
+  <a href="#faq">Câu hỏi</a>
+
+  <a href="/privacy" target="_blank" rel="noopener noreferrer">
+    Chính sách bảo mật
+  </a>
+
+  <a href="/terms" target="_blank" rel="noopener noreferrer">
+    Điều khoản sử dụng
+  </a>
+
+  <a href="#top">Về đầu trang</a>
+</nav>
           </div>
         </div>
       </footer>
