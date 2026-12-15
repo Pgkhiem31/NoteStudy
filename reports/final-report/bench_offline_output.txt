@@ -1,0 +1,7 @@
+Bước | Kích thước | Trung vị (ms) | Lớn nhất (ms)
+BM25 top-20 | 100 đoạn | 0.61 | 1.84
+BM25 top-20 | 400 đoạn | 2.77 | 3.25
+BM25 top-20 | 1000 đoạn | 9.57 | 25.25
+BM25 top-20 | 4000 đoạn | 45.02 | 73.61
+Tokenize 1 đoạn | ~800 ký tự | 0.040 | 0.112
+RRF fuse | 4 truy vấn x 2 nhánh x 20 | 0.222 | 0.369
