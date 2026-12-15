@@ -129,6 +129,21 @@ def create_app(*, settings: Settings | None = None, account_router: APIRouter) -
             raise HTTPException(status_code=404, detail="Chưa có bản build giao diện. Chạy npm run build trong frontend.")
         return FileResponse(index, media_type="text/html")
 
+    # NoteStudy legal pages (public, no authentication).
+    @app.get("/privacy", include_in_schema=False)
+    async def serve_privacy() -> FileResponse:
+        page = _FRONTEND_DIST / "privacy.html"
+        if not page.is_file():
+            raise HTTPException(status_code=404, detail="Chưa có trang chính sách bảo mật.")
+        return FileResponse(page, media_type="text/html")
+
+    @app.get("/terms", include_in_schema=False)
+    async def serve_terms() -> FileResponse:
+        page = _FRONTEND_DIST / "terms.html"
+        if not page.is_file():
+            raise HTTPException(status_code=404, detail="Chưa có trang điều khoản.")
+        return FileResponse(page, media_type="text/html")
+
     assets = _FRONTEND_DIST / "assets"
     if assets.is_dir():
         app.mount("/assets", StaticFiles(directory=assets), name="frontend-assets")
