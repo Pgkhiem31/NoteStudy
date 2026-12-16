@@ -415,7 +415,15 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                 <label htmlFor="questionInput" className="sr-only">Câu hỏi</label>
                 <textarea ref={questionInput} id="questionInput" className="chat-textarea" rows={2} maxLength={8000}
                   placeholder="Đặt câu hỏi về tài liệu…" value={question} onKeyDown={questionKey}
-                  onChange={(event) => setQuestion(event.currentTarget.value)} />
+                  onChange={(event) => setQuestion(event.currentTarget.value)} />{thinking && (
+                  <div className="thinking-warning" role="status">
+                    <span aria-hidden="true">ⓘ</span>
+                    <span>
+                      Chế độ suy luận có thể làm tăng thời gian phản hồi,
+                      đặc biệt với các yêu cầu phức tạp.
+                    </span>
+                  </div>
+                )}
                 <div className="chat-options">
                   <ModelPicker value={provider} onChange={setProvider} disabled={busy} up />
                   <div className="composer-actions">

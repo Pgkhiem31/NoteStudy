@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { AuthDialog, type AuthMode } from "./AuthDialog";
 import { AppNav } from "./AppNav";
 import { Brand } from "./NoteManagement";
@@ -13,9 +13,6 @@ import geminiLogo from "./assets/logos/gemini.svg";
 import ollamaLogo from "./assets/logos/ollama.svg";
 import classroomLogo from "./assets/logos/classroom.svg";
 
-/* Layout and components follow a ChronoTask-style landing page: framed dotted hero with floating cards,
-   pill section labels, a lit product frame, bento features, tile grid, rounded Q&A cards. */
-
 interface LandingProps {
   signedIn: boolean;
   ready: boolean;
@@ -24,24 +21,16 @@ interface LandingProps {
   signOut: () => void;
 }
 
-function Pill({ children }: { children: string }) {
-  return <span className="pill">{children}</span>;
-}
-
-function SectionTitle({ id, first, second }: { id: string; first: string; second?: string }) {
-  return <h2 id={id} className="section__title">{first}{second && <><br /><span>{second}</span></>}</h2>;
-}
-
 /** Cards that float around the hero headline. Decorative: the same facts are in the sections below. */
 function HeroCards() {
   return (
     <div className="float" aria-hidden="true">
       <div className="float__note">
-        <p>Mẹo ôn bài: gấp sách lại, viết ra những gì còn nhớ, rồi mới mở ra đối chiếu.</p>
+        <p>Gấp sách lại, viết những gì bạn nhớ rồi mở sách ra đối chiếu.</p>
         <span className="tile float__check"><StudyIcon name="shield" /></span>
       </div>
       <div className="float__reminder">
-        <b>Hạn sắp tới</b>
+        <b>Sắp đến hạn</b>
         <div className="float__row">
           <span>Nộp tiểu luận chương 4</span>
           <small>Thư của giảng viên</small>
@@ -84,11 +73,11 @@ function Showcase() {
             <span className="mock-file"><b>PDF</b>Đề cương học phần.pdf</span>
           </div>
           <div className="mock-chat">
-            <p className="mock-q">Ôn bài bằng cách tự nhớ lại thì bắt đầu thế nào?</p>
+            <p className="mock-q">Làm sao để tự nhớ lại kiến thức khi ôn bài?</p>
             <div className="mock-a">
               <strong>Tự trả lời trước, đối chiếu sau</strong>
-              <p>Gấp tài liệu lại và viết ra những gì bạn còn nhớ về bài. <span className="mock-cite">[1]</span></p>
-              <p>Mở tài liệu ra xem mình thiếu hoặc nhớ sai chỗ nào. <span className="mock-cite">[2]</span></p>
+              <p>Gấp tài liệu lại và viết ra những gì bạn nhớ. <span className="mock-cite">[1]</span></p>
+              <p>Mở tài liệu để kiểm tra xem bạn bỏ sót hoặc nhớ sai ý nào. <span className="mock-cite">[2]</span></p>
               <p>Lặp lại sau một ngày, rồi sau một tuần. <span className="mock-cite">[3]</span></p>
             </div>
             <div className="mock-input">Hỏi tiếp về tài liệu…<span className="mock-model">Gemini</span></div>
@@ -106,60 +95,95 @@ function Showcase() {
   );
 }
 
-const principles = [
-  { icon: "explain", text: "Câu trả lời nào cũng chỉ rõ trang, mục hoặc slide, để bạn tự mở ra đối chiếu." },
-  { icon: "shield", text: "Tài liệu không nhắc tới thì NoteStudy nói thẳng là không thấy, không đoán bừa." },
-  { icon: "calendar", text: "Thư nhắc hạn nộp từ Gmail cũng nằm ngay trong sổ tay, bạn không phải lục lại hộp thư." },
-] as const;
-
 const features = [
   {
-    icon: "explain",
-    tag: "Hỏi đáp",
-    title: "Hỏi gì cũng có nguồn kèm theo",
-    body: "Hỏi trong một tệp hay cả sổ đều được. Mỗi ý trả lời đi kèm trang PDF, mục Word hoặc slide mà nó lấy từ đó.",
+    id: "features", tag: "Hỏi đáp", icon: "explain", noteIcon: "shield",
+    title: "Đối chiếu câu trả lời với tài liệu gốc",
+    body: "Bạn có thể hỏi về một tệp hoặc cả sổ tay. Mở trích dẫn để xem từng ý dựa trên trang PDF, mục trong Word hay slide PowerPoint nào.",
+    note: "Nếu không tìm thấy thông tin phù hợp, NoteStudy sẽ báo cho bạn biết.",
+    art: <Showcase />,
+  },
+  {
+    id: "review", tag: "Ôn tập", icon: "cards", noteIcon: "explain",
+    title: "Tạo quiz, flashcard và sơ đồ tư duy",
+    body: "Chọn tệp để tạo bộ câu hỏi, thẻ ghi nhớ hoặc sơ đồ tư duy (mindmap). Bạn có thể xem lại các bộ đã tạo.",
+    note: "Khi ôn bài, hãy mở trang nguồn trên câu hỏi hoặc thẻ để kiểm tra đáp án.",
     art: (
-      <div className="frag frag--source">
-        <span className="frag__label">Bài 4 · Trí nhớ.pptx · Slide 12</span>
-        <p>Trí nhớ ngắn hạn giữ khoảng <mark>7 ± 2 mục</mark> trong vài chục giây nếu không được lặp lại.</p>
+      <div className="feature__panel">
+        <div className="frag frag--source">
+          <span className="frag__label">Bài 4 · Trí nhớ.pptx · Slide 12</span>
+          <p>Trí nhớ ngắn hạn giữ khoảng <mark>7 ± 2 mục</mark> trong vài chục giây nếu không được lặp lại.</p>
+        </div>
+        <div className="frag frag--quiz">
+          <span className="frag__label">Câu 2 / 5</span>
+          <strong>Trí nhớ ngắn hạn giữ được khoảng bao nhiêu mục?</strong>
+          <span className="frag__opt">A · 3 ± 1 mục</span>
+          <span className="frag__opt is-right">B · 7 ± 2 mục</span>
+          <span className="frag__opt">C · 15 mục</span>
+        </div>
       </div>
     ),
   },
   {
-    icon: "cards",
-    tag: "Ôn tập",
-    title: "Tạo quiz, flashcard và mindmap từ tài liệu",
-    body: "Chọn tệp rồi bấm tạo. Câu hỏi nào, thẻ nào cũng ghi trang nguồn, và bạn xem lại được các bộ đã tạo.",
+    id: "gmail", tag: "Gmail", icon: "mail", noteIcon: "calendar",
+    title: "Theo dõi hạn nộp bài từ Gmail",
+    body: "Kết nối tài khoản Gmail và chọn người gửi, chẳng hạn như LMS, giảng viên hoặc nhà trường. NoteStudy sắp xếp hạn nộp theo ngày và nhắc bạn ngay trong sổ tay.",
+    note: "Bạn cần duyệt bản nháp trước khi NoteStudy gửi thư.",
     art: (
-      <div className="frag frag--quiz">
-        <span className="frag__label">Câu 2 / 5</span>
-        <strong>Trí nhớ ngắn hạn giữ được khoảng bao nhiêu mục?</strong>
-        <span className="frag__opt">A · 3 ± 1 mục</span>
-        <span className="frag__opt is-right">B · 7 ± 2 mục</span>
-        <span className="frag__opt">C · 15 mục</span>
-      </div>
-    ),
-  },
-  {
-    icon: "mail",
-    tag: "Hộp thư",
-    title: "Hạn nộp từ Gmail, xếp sẵn theo ngày",
-    body: "Kết nối Gmail bạn muốn dùng. NoteStudy đọc thư từ LMS, giáo viên và trường, rồi nhắc bạn việc nào sắp tới hạn.",
-    art: (
-      <div className="frag frag--due">
-        <span className="frag__label">Sắp đến hạn</span>
-        <span className="is-urgent"><b>Nộp bài tập 3</b><em>Ngày mai</em></span>
-        <span className="is-soon"><b>Thi giữa kỳ Giải tích</b><em>Còn 3 ngày</em></span>
-        <span><b>Báo cáo nhóm</b><em>Còn 9 ngày</em></span>
+      <div className="feature__panel">
+        <div className="frag frag--due">
+          <span className="frag__label">Sắp đến hạn</span>
+          <span className="is-urgent"><b>Nộp bài tập 3</b><em>Ngày mai</em></span>
+          <span className="is-soon"><b>Thi giữa kỳ Giải tích</b><em>Còn 3 ngày</em></span>
+          <span><b>Báo cáo nhóm</b><em>Còn 9 ngày</em></span>
+        </div>
       </div>
     ),
   },
 ] as const;
+
+const links = [
+  ...features.map(({ id, tag }) => [id, tag]),
+  ["formats", "Định dạng"],
+  ["faq", "FAQ"],
+];
+
+function SectionNav() {
+  const [active, setActive] = useState("");
+  useEffect(() => {
+    const sections = document.querySelectorAll(".landing main > section");
+    let observer: IntersectionObserver;
+    function observe() {
+      observer?.disconnect();
+      const inset = Math.floor(window.innerHeight / 2) - 1;
+      observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) setActive(entry.target.id);
+        }
+      }, { rootMargin: `-${inset}px 0px` });
+      sections.forEach(section => observer.observe(section));
+    }
+    observe();
+    window.addEventListener("resize", observe);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", observe);
+    };
+  }, []);
+
+  return (
+    <nav className="site-nav__links" aria-label="Điều hướng chính">
+      {links.map(([id, label]) => (
+        <a key={id} href={"#" + id} aria-current={active === id ? "location" : undefined}>{label}</a>
+      ))}
+    </nav>
+  );
+}
 
 const facts = [
   ["PDF, DOCX, PPTX", "mỗi tệp tối đa 25 MB"],
-  ["Gemini hoặc Ollama", "đổi mô hình cho từng câu hỏi"],
-  ["Gmail do bạn chọn", "ngắt kết nối là thư đã lưu bị xóa hết"],
+  ["Gemini hoặc Ollama", "Chọn mô hình cho từng câu hỏi"],
+  ["Tài khoản Gmail bạn chọn", "Khi ngắt kết nối, NoteStudy xóa toàn bộ thư đã lưu trong ứng dụng."],
 ];
 
 /* Logos are the services' own marks (SVG files in assets/logos); glow is the brand colour shown on hover. */
@@ -175,12 +199,12 @@ const formats = [
 ] as const;
 
 const questions = [
-  ["NoteStudy đọc được những loại tệp nào?", "PDF, Word (.docx) và PowerPoint (.pptx), mỗi tệp tối đa 25 MB."],
-  ["Câu trả lời lấy từ đâu?", "Chỉ từ những đoạn NoteStudy tìm thấy trong tệp bạn đã tải lên. Mỗi ý kèm trang, mục hoặc slide để bạn kiểm tra."],
-  ["Nếu tài liệu không nói gì về điều tôi hỏi?", "NoteStudy sẽ báo là không tìm thấy trong tài liệu, chứ không tự đoán."],
-  ["Hộp thư học tập đọc những thư nào?", "Chỉ thư của những người gửi bạn đã chọn, như LMS, giảng viên hay phòng đào tạo. NoteStudy không xóa thư nào, và chỉ gửi thư khi bạn đã duyệt bản nháp. Ngắt kết nối là toàn bộ thư đã lưu bị xóa."],
-  ["Tôi đăng nhập bằng gì?", "Bằng tài khoản Google, hoặc email và mật khẩu."],
-  ["Xóa một NoteStudy thì mất những gì?", "Tài liệu, chỉ mục tìm kiếm và lịch sử hỏi đáp của sổ đó sẽ bị xóa."],
+  ["Tôi có thể tải lên những loại tệp nào?", "PDF, Word (.docx) và PowerPoint (.pptx). Mỗi tệp tối đa 25 MB."],
+  ["NoteStudy dựa vào đâu để trả lời?", "NoteStudy chỉ dùng các đoạn tìm được trong tệp bạn tải lên làm nguồn. Bạn có thể đối chiếu từng ý với trang, mục hoặc slide được trích dẫn."],
+  ["Nếu tài liệu không có thông tin tôi cần thì sao?", "Khi không tìm thấy thông tin phù hợp, NoteStudy được thiết kế để báo cho bạn biết thay vì suy đoán."],
+  ["NoteStudy đọc và gửi thư Gmail khi nào?", "NoteStudy chỉ đọc thư từ người gửi bạn chọn, như hệ thống quản lý học tập (LMS), giảng viên hoặc phòng đào tạo. Ứng dụng chỉ gửi thư sau khi bạn duyệt bản nháp. Khi bạn ngắt kết nối, NoteStudy xóa toàn bộ bản lưu trong ứng dụng. Thư gốc trong Gmail vẫn được giữ nguyên."],
+  ["Tôi có thể đăng nhập bằng cách nào?", "Bạn có thể dùng tài khoản Google hoặc đăng nhập bằng email và mật khẩu."],
+  ["Khi tôi xóa một sổ tay, dữ liệu nào sẽ mất?", "NoteStudy sẽ xóa tài liệu, chỉ mục tìm kiếm và lịch sử hỏi đáp của sổ đó."],
 ];
 
 export function Landing({ signedIn, ready, error, signingOut, signOut }: LandingProps) {
@@ -189,20 +213,16 @@ export function Landing({ signedIn, ready, error, signingOut, signOut }: Landing
   const mainAction = (className: string) => signedIn
     ? <a className={className} href="#notes">Mở sổ tay</a>
     : <button className={className} onClick={() => setDialog("sign-up")} disabled={!ready}>
-      <ButtonLabel pending={!ready ? "Đang khởi tạo phiên" : undefined}>Bắt đầu học</ButtonLabel>
+      <ButtonLabel pending={!ready ? "Đang tải" : undefined}>Tạo tài khoản</ButtonLabel>
     </button>;
 
   return (
     <div className="landing" id="top">
-      <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
+      <a className="skip-link" href="#main">Đến nội dung chính</a>
       <header className="site-nav">
         <div className="wrap site-nav__bar">
           <Brand />
-          {signedIn ? <AppNav route={{ page: "home" }} /> : <nav className="site-nav__links" aria-label="Điều hướng chính">
-            <a href="#features">Tính năng</a>
-            <a href="#formats">Định dạng</a>
-            <a href="#faq">Câu hỏi</a>
-          </nav>}
+          {signedIn ? <AppNav route={{ page: "home" }} /> : <SectionNav />}
           <div className="site-nav__actions">
             {signedIn ? <button className="btn btn-quiet" onClick={signOut} disabled={signingOut}>
                 <ButtonLabel pending={signingOut ? "Đang đăng xuất" : undefined}>Đăng xuất</ButtonLabel>
@@ -218,52 +238,39 @@ export function Landing({ signedIn, ready, error, signingOut, signOut }: Landing
           <HeroCards />
           <div className="hero__text">
             <span className="tile hero__logo" aria-hidden="true"><StudyIcon name="logo" /></span>
-            <h1 id="landingTitle">Hỏi bài từ tài liệu của bạn<br /><span>và biết nó nằm ở trang nào</span></h1>
-            <p className="hero__lead">Tải PDF, Word hay PowerPoint của môn học lên rồi cứ hỏi.
-              Câu trả lời nào cũng ghi rõ trang, mục hoặc slide, nên bạn mở ra kiểm tra lại được ngay.</p>
+            <h1 id="landingTitle">Hỏi ngay trên tài liệu<br /><span>Xem lại trang nguồn</span></h1>
+            <p className="hero__lead">Tải lên tệp PDF, Word hoặc PowerPoint của môn học và đặt câu hỏi. Bạn có thể mở trang, mục hoặc slide được trích dẫn để kiểm tra câu trả lời.</p>
             <div className="btn-row">
               {mainAction("btn btn-lg")}
-              <a className="btn btn-lg btn-secondary" href="#features">Xem tính năng</a>
+              <a className="btn btn-lg btn-secondary" href="#features">Xem ví dụ hỏi đáp</a>
             </div>
-            <p className="hero__proof">Có cả ôn tập và hộp thư học tập. Bạn chọn Gemini hay Ollama để trả lời.</p>
+            <p className="hero__proof">Chọn Gemini hoặc Ollama để hỏi đáp. Bạn cũng có thể ôn bài và theo dõi thư học tập.</p>
             {error && <p className="landing-auth-status" role="alert">{error}</p>}
           </div>
         </section>
 
-        <section id="features" className="section" aria-labelledby="featuresTitle">
-          <div className="wrap">
-            <div className="section__head">
-              <Pill>Tính năng</Pill>
-              <SectionTitle id="featuresTitle" first="Hỏi bài, ôn bài" second="và không lỡ hạn nộp" />
+        {features.map(({ id, tag, icon, title, body, note, noteIcon, art }) => (
+          <section key={id} id={id} className="section" aria-labelledby={id + "Title"}>
+            <div className="wrap split">
+              <div className="section__head">
+                <span className="feature__tag"><StudyIcon name={icon} />{tag}</span>
+                <h2 className="section__title" id={id + "Title"}>{title}</h2>
+                <p>{body}</p>
+                <p className="feature__note"><StudyIcon name={noteIcon} />{note}</p>
+              </div>
+              {art}
             </div>
-            <ul className="principles">
-              {principles.map(({ icon, text }) => <li key={text}><StudyIcon name={icon} /><p>{text}</p></li>)}
-            </ul>
-            <Showcase />
-            <div className="bento">
-              {features.map((feature) => (
-                <article className={"feature feature--" + feature.icon} key={feature.title}>
-                  <div className="feature__panel">{feature.art}</div>
-                  <span className="feature__tag"><StudyIcon name={feature.icon} />{feature.tag}</span>
-                  <h3>{feature.title}</h3>
-                  <p>{feature.body}</p>
-                </article>
-              ))}
-              <article className="feature feature--facts">
-                <h3>Bạn tự chọn cách dùng</h3>
-                <ul className="fact-row">
-                  {facts.map(([fact, note]) => <li key={fact}><strong>{fact}</strong><span>{note}</span></li>)}
-                </ul>
-              </article>
-            </div>
-          </div>
-        </section>
+          </section>
+        ))}
 
         <section id="formats" className="section" aria-labelledby="formatsTitle">
-          <div className="wrap">
+          <div className="wrap split">
             <div className="section__head">
-              <Pill>Định dạng</Pill>
-              <SectionTitle id="formatsTitle" first="Làm việc với những gì có sẵn" second="tệp học tập, Gmail, tài khoản Google" />
+              <span className="pill">Định dạng</span>
+              <h2 id="formatsTitle" className="section__title">Tệp học tập và dịch vụ hỗ trợ</h2>
+              <ul className="fact-row">
+                {facts.map(([fact, note]) => <li key={fact}><strong>{fact}</strong><span>{note}</span></li>)}
+              </ul>
             </div>
             <div className="hub">
               <span className="tile hub__logo" aria-hidden="true"><StudyIcon name="logo" /></span>
@@ -280,32 +287,37 @@ export function Landing({ signedIn, ready, error, signingOut, signOut }: Landing
 
         <section id="faq" className="section" aria-labelledby="faqTitle">
           <div className="wrap">
-            <div className="section__head">
-              <Pill>Câu hỏi</Pill>
-              <SectionTitle id="faqTitle" first="Câu hỏi thường gặp" second="trước khi tải tài liệu đầu tiên lên" />
+            <div className="split">
+              <div>
+                <h2 className="section__title" id="faqTitle">Câu hỏi thường gặp</h2>
+                <div className="faq">
+                  {questions.map(([question, answer]) => (
+                    <details key={question}>
+                      <summary>{question}</summary>
+                      <p>{answer}</p>
+                    </details>
+                  ))}
+                </div>
+              </div>
+              <div className="closing__cta">
+                <h2>Tạo sổ tay cho môn<br /><span>bạn đang học</span></h2>
+                {mainAction("btn btn-lg")}
+              </div>
             </div>
-            <dl className="faq">
-              {questions.map(([question, answer]) => (
-                <div className="faq__item" key={question}><dt>{question}</dt><dd>{answer}</dd></div>
-              ))}
-            </dl>
+            <p className="closing__word" aria-hidden="true">NoteStudy</p>
+            <footer className="closing__legal">
+              <span>© 2026 NoteStudy</span>
+              <nav aria-label="Liên kết cuối trang">
+                <a href="#features">Tính năng</a>
+                <a href="#faq">Câu hỏi thường gặp</a>
+                <a href="/privacy" target="_blank" rel="noopener noreferrer">Chính sách bảo mật</a>
+                <a href="/terms" target="_blank" rel="noopener noreferrer">Điều khoản sử dụng</a>
+                <a href="#top">Về đầu trang</a>
+              </nav>
+            </footer>
           </div>
         </section>
       </main>
-
-      <footer className="closing">
-        <div className="wrap">
-          <div className="closing__cta">
-            <h2>Mở một sổ cho môn<br /><span>bạn đang học</span></h2>
-            {mainAction("btn btn-lg")}
-          </div>
-          <p className="closing__word" aria-hidden="true">NoteStudy</p>
-          <div className="closing__legal">
-            <span>© 2026 NoteStudy</span>
-            <nav aria-label="Liên kết cuối trang"><a href="#features">Tính năng</a><a href="#faq">Câu hỏi</a><a href="#top">Về đầu trang</a></nav>
-          </div>
-        </div>
-      </footer>
       {dialog && !signedIn && <AuthDialog initialMode={dialog} close={() => setDialog(undefined)} />}
     </div>
   );
