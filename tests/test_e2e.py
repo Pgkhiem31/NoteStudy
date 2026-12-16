@@ -164,14 +164,7 @@ async def test_index_ask_and_cite_the_actual_indexed_page(test_settings, monkeyp
         direct = await ollama.run(question="Xin chào")
         assert direct["answer"] == "Xin chào từ Ollama!"
         assert ollama_calls[-2:] == ["RouteDecision", None]
-        assert {think for _, think in thoughts} == {False}  # a thinking model never thinks unless the student asks
-
-        # Thinking, when asked for, is only for the calls that write the answer.
-        thoughts.clear()
-        await ollama.run(**ask, thinking=True)
-        await ollama.run(question="Xin chào", thinking=True)
-        assert thoughts == [("RouteDecision", False), ("RewriteResult", False), ("GroundedAnswerPayload", True),
-                            ("RouteDecision", False), (None, True)]
+        assert {think for _, think in thoughts} == {False}  # a thinking model never thinks
 
         async def ollama_offline(*args, **kwargs):
             raise httpx.ConnectError("Simulated connection failure")

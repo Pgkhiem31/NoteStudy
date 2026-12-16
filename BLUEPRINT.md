@@ -4,6 +4,10 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 ## Prompt đang theo dõi
 
+### P-20261216-01 — Bỏ chức năng thinking
+
+- **Hoàn tất (16/12)** — Gỡ nút "Suy nghĩ kỹ" + cảnh báo (`NoteWorkspace.tsx`, `api.ts`, `styles.css`), trường `thinking` (`api/models.py`, `account_routes.py`, `graph/state.py`, `graph/service.py`, `graph/builder.py`), tham số `think` ở `interfaces.py`, `gemini_clients.py` (bỏ `thinking_config`), `ollama_client.py` (mô hình biết nghĩ luôn gửi `think:false`, `num_predict` cố định 3072). Test cập nhật. pytest 356 passed, 6 skipped; `tsc`, `vite build` đạt. Mục P-20261213-10 ở dưới chỉ còn là lịch sử. Chưa commit.
+
 ### P-20261213-10 — Chế độ thinking bật/tắt cho mọi mô hình
 
 - **Yêu cầu** — Người dùng muốn bật/tắt thinking cho cả Gemini lẫn mô hình cục bộ, tùy mô hình đang chọn. Trước đây chỉ có qwen3 bị tắt thinking (`think: false`), Gemini dùng mức mặc định của mô hình.
@@ -1172,3 +1176,20 @@ Dùng file này để lưu mốc bàn giao cho từng yêu cầu cần tiếp t�
 
 - Tạo tab riêng `t.yo7rgzbl5ed6` trước Chapter 3. Đang soạn lại tiếng Anh, đối chiếu mã yêu cầu, tiêu chí và liên kết đến các nguồn.
 - **Hoàn tất** — [Chapters 1–2](https://docs.google.com/document/d/1sYuO0Gd0XQvNhqjUkH8QCKJJDGgLZeUtprkIEZQMHtc/edit?tab=t.yo7rgzbl5ed6). Đọc lại đúng 72 đoạn văn và tiêu đề, 93/93 ô trong 5 bảng và 4 hình nhúng. Đã tách 15 FR, 6 NFR, 10 UC, nêu cách đo và số liệu tham chiếu Gemini. Không chỉnh REPORT CHÍNH. Chưa kiểm tra bố cục PDF.
+
+## Liên kết minh chứng Testing (2026-12-15)
+
+- Đã đọc Testing t.delkjrtyug2, xác định các mục 5.1–5.4. Drive fetch báo 404, list_folder rỗng. Đang kiểm tra quyền truy cập qua trình duyệt.
+- Gắn và đọc lại liên kết thư mục người dùng cung cấp tại “Evidence index by test level” ở bảng 5.1. Google yêu cầu đăng nhập lại. Sau xác minh, cần lấy URL từng file trong thư mục và gắn vào các hàng minh chứng, log, bộ câu hỏi và tài liệu chỉ số.
+- Sau đăng nhập đã đọc được reports trên Drive, kiểm tra 2 JUnit XML, log pytest, benchmark và 9 JSONL (690 dòng). Tổng số lượt đạt khớp bảng 5.3a. Thư mục chưa chứa hai bộ câu hỏi YAML. Tiếp theo gắn link trong tab Testing và kiểm tra lại.
+- **Hoàn tất** — Tab Testing có 34 vị trí liên kết đến 21 tệp và 2 thư mục. Đọc lại đủ 33 nhãn/URL vừa gắn và liên kết bảng 5.1. Bảng 5.3a tách log PDF 120, Office 20, robust 30 cho từng cấu hình. Giữ nguyên hai đường dẫn YAML chưa có tệp trên Drive và số liệu báo cáo.
+
+## Đánh giá Evaluation theo hệ thống (2026-12-15)
+
+- Đã đọc tab Testing và chấm lại thống kê 690 lượt từ 9 log Drive theo mã fc9d89b. Đang kiểm tra mẫu số refusal, nhóm câu lỗi và phạm vi benchmark.
+- **Hoàn tất** — Pass và F1 khớp. Nếu mỗi ID có cùng trọng số và lỗi tính trượt, Qwen off 158/170 và Gemini 159/170. Có 13 ca bắt buộc từ chối, S19 cho phép hai hành vi. Citation tính theo 149/147/151 ID, H16 là tóm tắt, D03 bị regex chấm trượt. Chưa có benchmark chất lượng riêng cho ôn tập và Gmail. Không sửa báo cáo, không gọi lại model.
+
+## Cách kiểm thử Feature 2 và 3 (2026-12-15)
+
+- Đã đối chiếu CHECKLIST, README và test ôn tập, tiến độ, Gmail tại fc9d89b. Đang chạy lại test offline và lưu log riêng, không gửi email.
+- **Hoàn tất** — `output/f23-20261215-201145/` lưu pytest.txt, results.xml, progress.txt và Phieu-cham.md. 13 test study, 48 test trong ba tệp mail, 4 test Node tiến độ đều đạt. Chưa chạy AI, trình duyệt hoặc Gmail thật. Phiếu chấm đề xuất 5 tệp, 30 thư thử.

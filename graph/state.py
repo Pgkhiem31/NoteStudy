@@ -90,7 +90,6 @@ class GraphState(TypedDict, total=False):
     history: list[dict[str, str]]
     metadata_filter: SearchFilters
     documents: list[DocumentMetadata]
-    thinking: bool | None  # the student's choice for the calls that write the answer; None keeps the model default
 
     # Routing & Rewriting
     route: Literal["pdf", "direct"]

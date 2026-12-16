@@ -13,9 +13,6 @@ from retrieval.interfaces import TModel
 from retrieval.structured_json import repair_latex_escapes
 
 
-_THINKING_TOKENS = 6144
-
-
 class OllamaChatClient:
     """Run chat completions through Ollama's native API."""
 
@@ -25,13 +22,12 @@ class OllamaChatClient:
         self._can_think: dict[str, bool] = {}
 
     async def complete_structured(
-        self, *, system_prompt: str, user_prompt: str, schema: type[TModel], think: bool | None = None
+        self, *, system_prompt: str, user_prompt: str, schema: type[TModel]
     ) -> TModel:
         content = await self._chat(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             format_schema=schema.model_json_schema(),
-            think=think,
         )
         try:
             return schema.model_validate_json(repair_latex_escapes(content))
@@ -41,8 +37,8 @@ class OllamaChatClient:
                 log_message=f"Ollama response failed {schema.__name__} validation",
             ) from exc
 
-    async def complete_text(self, *, system_prompt: str, user_prompt: str, think: bool | None = None) -> str:
-        return await self._chat(system_prompt=system_prompt, user_prompt=user_prompt, think=think)
+    async def complete_text(self, *, system_prompt: str, user_prompt: str) -> str:
+        return await self._chat(system_prompt=system_prompt, user_prompt=user_prompt)
 
     async def _thinks(self, model: str) -> bool:
         """Whether the model can think, from Ollama's own list of its capabilities; asked once per model."""
@@ -69,9 +65,7 @@ class OllamaChatClient:
         system_prompt: str,
         user_prompt: str,
         format_schema: dict[str, Any] | None = None,
-        think: bool | None = None,
     ) -> str:
-        """think: True when the student asked for it; None or False keep a thinking model from thinking."""
         model = self._settings.ollama_chat_model
         thinks = await self._thinks(model)
         payload: dict[str, Any] = {
@@ -84,14 +78,13 @@ class OllamaChatClient:
             "options": {"num_ctx": self._settings.ollama_num_ctx},
         }
         if thinks:
-            # A model that cannot think gets no flag: Ollama refuses it.
-            payload["think"] = bool(think)
+            # Thinking is always off; a model that cannot think gets no flag: Ollama refuses it.
+            payload["think"] = False
         if format_schema is not None:
             payload["format"] = format_schema
             payload["options"]["temperature"] = 0
-            # Bounds a run-away repetition loop; the longest real answer is under 2,000 tokens. Thinking tokens
-            # count too, so a thinking call gets room for them.
-            payload["options"]["num_predict"] = 3072 + (_THINKING_TOKENS if thinks and think else 0)
+            # Bounds a run-away repetition loop; the longest real answer is under 2,000 tokens.
+            payload["options"]["num_predict"] = 3072
 
         try:
             if self._http is None:

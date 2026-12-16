@@ -79,7 +79,6 @@ class GraphService:
         filters: SearchFilters | None = None,
         documents: list[DocumentMetadata] | None = None,
         progress: Callable[[str], None] | None = None,
-        thinking: bool | None = None,
         timings: dict[str, float] | None = None,
     ) -> dict[str, Any]:
         """Execute a student query and return structured answers, claims, and verified citations.
@@ -90,7 +89,6 @@ class GraphService:
             "question": question,
             "history": history or [],
             "metadata_filter": filters or SearchFilters(),
-            "thinking": thinking,
         }
         if documents is not None:
             initial_state["documents"] = documents

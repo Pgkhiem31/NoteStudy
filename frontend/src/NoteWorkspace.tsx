@@ -54,8 +54,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
     try { return JSON.parse(localStorage.getItem(excludedKey(noteId)) ?? "[]"); } catch { return []; }
   });
   const [removing, setRemoving] = useState<NoteUpload | null>(null);
-  const [provider, setProvider] = useState<Provider>("ollama");
-  const [thinking, setThinking] = useState(false);
+  const [provider, setProvider] = useState<Provider>("gemini");
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
@@ -211,7 +210,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
           if (request.signal.aborted) return;
           if (event.type === "stage") setStage(event.text);
           else setParts(current => [...current, event.text]);
-        }, request.signal, thinking);
+        }, request.signal);
       if (request.signal.aborted) return;
       const [savedQuestion, answer] = exchangeMessages(exchange);
       // An unsaved exchange has id 0 for every answer, so its answer takes the draft's id to stay unique.
@@ -415,23 +414,10 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
                 <label htmlFor="questionInput" className="sr-only">Câu hỏi</label>
                 <textarea ref={questionInput} id="questionInput" className="chat-textarea" rows={2} maxLength={8000}
                   placeholder="Đặt câu hỏi về tài liệu…" value={question} onKeyDown={questionKey}
-                  onChange={(event) => setQuestion(event.currentTarget.value)} />{thinking && (
-                  <div className="thinking-warning" role="status">
-                    <span aria-hidden="true">ⓘ</span>
-                    <span>
-                      Chế độ suy luận có thể làm tăng thời gian phản hồi,
-                      đặc biệt với các yêu cầu phức tạp.
-                    </span>
-                  </div>
-                )}
+                  onChange={(event) => setQuestion(event.currentTarget.value)} />
                 <div className="chat-options">
                   <ModelPicker value={provider} onChange={setProvider} disabled={busy} up />
                   <div className="composer-actions">
-                    <button type="button" className={"icon-toggle think-btn" + (thinking ? " is-on" : "")} aria-pressed={thinking}
-                      disabled={busy} onClick={() => setThinking(!thinking)} aria-label="Suy nghĩ kỹ"
-                      title={"Suy nghĩ kỹ: " + (thinking ? "đang bật" : "đang tắt") + ". Chậm hơn, có thể tốt hơn với câu hỏi cần suy luận nhiều bước."}>
-                      <StudyIcon name="brain" />
-                    </button>
                     {/* One button, so focus stays on it when sending turns it into "stop". */}
                     <button type={busy ? "button" : "submit"} className={"btn send-btn" + (busy ? " is-stop" : "")}
                       onClick={busy ? stop : undefined} disabled={!busy && !question.trim()}

@@ -231,12 +231,6 @@ def _format_pdf_context_xml(chunks: Mapping[str, EvidenceChunk], use_vietnamese_
     return "\n".join(lines)
 
 
-def _thinking(state: GraphState) -> dict[str, bool]:
-    """Only the calls that write the answer follow the student's thinking choice; routing, rewriting and checks
-    stay fast. Nothing is passed when there is no choice, so a provider without the option still works."""
-    return {"think": state["thinking"]} if state.get("thinking") is not None else {}
-
-
 def build_notestudy_graph(
     *,
     settings: Settings,
@@ -622,14 +616,15 @@ def build_notestudy_graph(
                         system_prompt=rag_system,
                         user_prompt=user_prompt,
                         schema=GroundedAnswerPayload,
-                        **_thinking(state),
                     )
                 except (ExternalServiceError, ValueError) as error:
                     if not overview:
                         raise
                     # One slow or malformed batch should not discard the ideas of the other batches.
                     log_stage_event(logger, "generate_grounded_answer", counts={"batch_chunks": len(batch)},
-                                    status="overview_batch_failed")
+                                    status="overview_batch_failed",
+                                    extra={"reason": getattr(error, "log_message", type(error).__name__),
+                                           "prompt_chars": len(user_prompt)})
                     return error
 
         # Results come back in batch order, so the ideas keep the reading order of each file.
@@ -777,7 +772,6 @@ def build_notestudy_graph(
         answer_text = await chat_provider.complete_text(
             system_prompt=direct_system,
             user_prompt=user_prompt,
-            **_thinking(state),
         )
 
         log_stage_event(logger, "generate_direct_answer", route="direct")

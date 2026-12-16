@@ -324,7 +324,7 @@ def build_account_router(
 
             result = await graph.run(
                 question=question, history=turns[-settings.max_history_turns:], documents=documents,
-                thinking=request.thinking, filters=SearchFilters(doc_id=request.doc_id, doc_ids=request.doc_ids, tags=[note_tag(key)]),
+                filters=SearchFilters(doc_id=request.doc_id, doc_ids=request.doc_ids, tags=[note_tag(key)]),
                 **({"progress": progress} if emit else {}),
             )
             answer = AskResponse.model_validate({**result, "chat_provider": request.chat_provider})
