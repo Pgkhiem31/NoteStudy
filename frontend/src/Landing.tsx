@@ -238,13 +238,12 @@ export function Landing({ signedIn, ready, error, signingOut, signOut }: Landing
           <HeroCards />
           <div className="hero__text">
             <span className="tile hero__logo" aria-hidden="true"><StudyIcon name="logo" /></span>
-            <h1 id="landingTitle">Hỏi ngay trên tài liệu<br /><span>Xem lại trang nguồn</span></h1>
-            <p className="hero__lead">Tải lên tệp PDF, Word hoặc PowerPoint của môn học và đặt câu hỏi. Bạn có thể mở trang, mục hoặc slide được trích dẫn để kiểm tra câu trả lời.</p>
+            <h1 id="landingTitle">NoteStudy</h1>
+            <p className="hero__lead">Sổ tay học tập của riêng bạn</p>
             <div className="btn-row">
               {mainAction("btn btn-lg")}
               <a className="btn btn-lg btn-secondary" href="#features">Xem ví dụ hỏi đáp</a>
             </div>
-            <p className="hero__proof">Chọn Gemini hoặc Ollama để hỏi đáp. Bạn cũng có thể ôn bài và theo dõi thư học tập.</p>
             {error && <p className="landing-auth-status" role="alert">{error}</p>}
           </div>
         </section>
