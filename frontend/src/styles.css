@@ -509,7 +509,6 @@ summary.source-summary::after {
 .model-item img { flex: none; inline-size: 24px; block-size: 24px; }
 .model-item-text { display: grid; gap: 1px; flex: 1; }
 .model-item-text strong { font-size: 14px; }
-.model-item-text small { color: var(--muted); font-size: 12px; }
 .model-check { flex: none; color: var(--accent); visibility: hidden; }
 .model-item[aria-selected="true"] .model-check { visibility: visible; }
 .composer-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }

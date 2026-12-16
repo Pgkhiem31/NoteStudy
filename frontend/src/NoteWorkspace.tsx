@@ -54,7 +54,7 @@ export function NoteWorkspace({ userId, noteId, view }: { userId: string; noteId
     try { return JSON.parse(localStorage.getItem(excludedKey(noteId)) ?? "[]"); } catch { return []; }
   });
   const [removing, setRemoving] = useState<NoteUpload | null>(null);
-  const [provider, setProvider] = useState<Provider>("ollama");
+  const [provider, setProvider] = useState<Provider>("gemini");
   const [thinking, setThinking] = useState(false);
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
