@@ -4,10 +4,10 @@ import type { Provider } from "./api";
 import geminiLogo from "./assets/logos/gemini.svg";
 import ollamaLogo from "./assets/logos/ollama.svg";
 
-// Ollama first: it runs on this computer and is the one to try first.
-const models: { value: Provider; name: string; note: string; logo: string }[] = [
-  { value: "ollama", name: "Ollama", note: "Chạy trên máy này, không gửi tài liệu ra ngoài", logo: ollamaLogo },
-  { value: "gemini", name: "Gemini", note: "Mô hình của Google, cần kết nối Internet", logo: geminiLogo },
+// Gemini first: it is the default model.
+const models: { value: Provider; name: string; logo: string }[] = [
+  { value: "gemini", name: "Gemini", logo: geminiLogo },
+  { value: "ollama", name: "Ollama", logo: ollamaLogo },
 ];
 
 /** Which model answers: a button showing the current one that drops down the list (a listbox, keyboard included).
@@ -78,7 +78,7 @@ export function ModelPicker({ value, onChange, disabled, up = false }: {
         aria-selected={model.value === value} className={"model-item" + (index === active ? " is-active" : "")}
         onPointerMove={() => setActive(index)} onClick={() => choose(index)}>
         <img src={model.logo} alt="" />
-        <span className="model-item-text"><strong>{model.name}</strong><small>{model.note}</small></span>
+        <span className="model-item-text"><strong>{model.name}</strong></span>
         <svg className="model-check" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" /></svg>
       </li>)}
     </ul>}
